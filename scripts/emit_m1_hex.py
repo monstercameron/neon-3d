@@ -16,7 +16,12 @@ Direct AArch64 machine-code hex emitter for neon-3d (Milestone 2 — 18-Core TBD
        Phong Tessellation (--tess, --tess-id) + Configurable Resolution (--res) & Threads (-j/--threads)
        + Native Hyprland Wayland (`wp_viewporter`) + Top-Right FPS/Frametime HUD.
 """
-import struct
+import os, struct, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from emit_ecs_jolt import (
+    emit_ecs_jolt_subsystem, OFF_ECS_HDR, OFF_ECS_COMP, OFF_VERT_EID,
+    ECS_POS, ECS_PREV_POS, ECS_ROT_MAT, ECS_PREV_MAT
+)
 
 class A64HexBuilder:
     def __init__(self, base_va=0x00b0):
@@ -554,7 +559,18 @@ ST_LAST_NS       = 0x628  # u64: previous frame timestamp (ns)
 ST_TURNTABLE     = 0x630  # u32: 1 = --turntable showroom mode (level spin planted on studio floor!)
 ST_Y_LIFT        = 0x634  # f32: object world Y offset (+0.45 default floating, -1.21 turntable!)
 ST_EXT_TEX_PTR   = 0x638  # u64: optional CLI --tex <path.ppm> filename pointer (0 = procedural PBR)
-ST_PPM_ROW     = 0x640  # 48 KiB
+# SoA ECS + Jolt Physics v5.7.0 State (0x640..0x68F, cache-isolated from worker atomics!):
+ST_ECS_PTR       = 0x640  # u64: optional CLI --ecs <path.ecs> ("NECS") scene descriptor
+ST_ECS_ON        = 0x648  # u32: 1 = SoA ECS + Jolt rigid-body physics active!
+ST_PHYS_SIM_T    = 0x64C  # f32: optional headless --phys-sim <sec> scripted shot + physics rollout (<0 = off)
+ST_PLR_VY        = 0x650  # f32: player vertical velocity (jump / gravity)
+ST_PLR_GND       = 0x654  # u32: 1 = player grounded (can Space-jump!)
+ST_PLR_EYE_OFF   = 0x658  # f32: smoothed eye height above feet (1.65m stand / 0.90m crouch)
+ST_HIT_SPARK_T   = 0x65C  # f32: HDR bullet-impact spark flash timer
+ST_HIT_X         = 0x660  # f32: impact spark world X
+ST_HIT_Y         = 0x664  # f32: impact spark world Y
+ST_HIT_Z         = 0x668  # f32: impact spark world Z
+ST_PPM_ROW       = 0x700  # 48 KiB
 
 b = A64HexBuilder(base_va=0x00b0)
 def st_ldr(rt, field, w=False): b.ldr_u(rt, 27, field, w=w)
@@ -604,7 +620,12 @@ st_str(31, ST_EXT_TEX_PTR)
 st_str(31, ST_EXT_ORM_PTR)
 st_str(31, ST_EXT_NRM_PTR)
 st_str(31, ST_ANIM_PTR)
-b.load_f32(0, -1.0);        st_str_s(0, ST_SKEL_TIME)
+st_str(31, ST_ECS_PTR)
+st_str(31, ST_ECS_ON, w=True)
+b.movz(1, 1, w=True); st_str(1, ST_PLR_GND, w=True)
+b.load_f32(0, -1.0);        st_str_s(0, ST_SKEL_TIME); st_str_s(0, ST_PHYS_SIM_T)
+b.load_f32(0, 1.65);        st_str_s(0, ST_PLR_EYE_OFF)
+b.load_f32(0, 0.0);         st_str_s(0, ST_PLR_VY); st_str_s(0, ST_HIT_SPARK_T)
 b.load_f32(0, 0.0);         st_str_s(0, ST_BLOOM_INT); st_str_s(0, ST_CAS_AMT); st_str_s(0, ST_CA_AMT); st_str_s(0, ST_GRAIN_AMT)
 b.load_f32(0, 0.0);         st_str_s(0, ST_PLR_X); st_str_s(0, ST_PLR_X_P); st_str_s(0, ST_ACTION_T); st_str_s(0, ST_MUZZLE_T)
 b.load_f32(0, 0.40);        st_str_s(0, ST_PLR_Y); st_str_s(0, ST_PLR_Y_P) # standing eye height 1.65m above floor (-1.25)
@@ -668,6 +689,7 @@ b.b("arg_tess")
 
 b.label("arg_chk_p")
 b.ldrb_u(3, 10, 3); b.cmp_imm(3, ord('i'), w=True); b.bcc("eq", "arg_pitch")
+b.cmp_imm(3, ord('h'), w=True); b.bcc("eq", "arg_phys_sim")
 b.b("arg_ppm")
 
 b.label("arg_chk_d")
@@ -689,6 +711,7 @@ b.b("arg_chk_no")
 
 b.label("arg_chk_e")
 b.ldrb_u(3, 10, 3); b.cmp_imm(3, ord('m'), w=True); b.bcc("eq", "arg_emissive")
+b.cmp_imm(3, ord('c'), w=True); b.bcc("eq", "arg_ecs")
 b.b("arg_exposure")
 
 b.label("arg_chk_f")
@@ -757,6 +780,16 @@ b.label("arg_normal")
 b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
 b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
 st_str(10, ST_EXT_NRM_PTR); b.b("arg_next")
+
+b.label("arg_ecs")
+b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
+b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
+st_str(10, ST_ECS_PTR); b.b("arg_next")
+
+b.label("arg_phys_sim")
+b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
+b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
+b.bl("parse_f32"); st_str_s(0, ST_PHYS_SIM_T); b.b("arg_next")
 
 b.label("arg_lights");    b.movz(0, 1, w=True); st_str(0, ST_LIGHTS_ON, w=True); b.b("arg_next")
 b.label("arg_no_lights"); st_str(31, ST_LIGHTS_ON, w=True); b.b("arg_next")
@@ -981,6 +1014,7 @@ b.bl("load_ext_nrm")
 b.bl("load_skel")
 b.bl("compute_vertex_normals")
 b.bl("run_tessellation_pass")
+b.bl("load_ecs")
 
 # Spawn persistent N-1 OS worker threads via raw Linux clone() + Prime-first core pinning!
 b.bl("spawn_workers")
@@ -994,6 +1028,39 @@ b.mov(20, 0); b.movz(25, 0)
 st_ldr(14, ST_HEADLESS, w=True)
 b.cmp_imm(14, 2, w=True); b.bcc("eq", "run_seq_mode")
 b.cmp_imm(14, 3, w=True); b.bcc("eq", "run_bench_mode")
+
+# Optional headless scripted Jolt Physics rollout (--phys-sim <sec>):
+# Fires P320 shots into right crate pyramid + left bullseye target + kinetic push and steps 60Hz Jolt solver!
+st_ldr(0, ST_ECS_ON, w=True); b.cbz(0, "ppm_no_psim")
+st_ldr_s(0, ST_PHYS_SIM_T); b.fcmp_zero(0); b.bcc("lt", "ppm_no_psim")
+# Use callee-saved x24 (i) & x26 (total frames) across ecs_* calls!
+b.load_f32(1, 60.0, tmp_w=0); b.fmul(0, 0, 1); b.fcvtzs_w_s(26, 0) # w26 = total sim frames
+b.movz(24, 0, w=True)
+b.label("ppm_ps_lp")
+b.cmp_reg(24, 26, w=True); b.bcc("hs", "ppm_ps_done")
+b.cmp_imm(24, 1, w=True); b.bcc("ne", "ppm_ps_s2")
+# Shot 1 & 2: blast right ammo crate pyramid + left bullseye target (save/restore camera yaw/pitch on stack!)
+b.sub_imm(31, 31, 16)
+st_ldr(0, ST_CAM_YAW, w=True);   b.str_u(0, 31, 0, w=True)
+st_ldr(0, ST_CAM_PITCH, w=True); b.str_u(0, 31, 4, w=True)
+b.load_f32(0, 0.52, tmp_w=0); st_str_s(0, ST_CAM_YAW)
+b.load_f32(0, 0.14, tmp_w=0); st_str_s(0, ST_CAM_PITCH)
+b.load_f32(0, 26.0, tmp_w=0); b.bl("ecs_fire_raycast")
+b.load_f32(0, -0.25, tmp_w=0); st_str_s(0, ST_CAM_YAW)
+b.load_f32(0, -0.02, tmp_w=0); st_str_s(0, ST_CAM_PITCH)
+b.load_f32(0, 22.0, tmp_w=0); b.bl("ecs_fire_raycast")
+b.ldr_u(0, 31, 0, w=True); st_str(0, ST_CAM_YAW, w=True)
+b.ldr_u(0, 31, 4, w=True); st_str(0, ST_CAM_PITCH, w=True)
+b.add_imm(31, 31, 16)
+b.label("ppm_ps_s2")
+b.cmp_imm(24, 4, w=True); b.bcc("ne", "ppm_ps_step")
+b.bl("ecs_kinetic_push")
+b.label("ppm_ps_step")
+b.load_f32(0, 1.0/60.0, tmp_w=0); b.bl("ecs_physics_step")
+b.add_imm(24, 24, 1, w=True); b.b("ppm_ps_lp")
+b.label("ppm_ps_done")
+b.movz(24, 0); b.movz(26, 0)
+b.label("ppm_no_psim")
 
 # In --ppm mode: if TAA or Motion Blur is ON, step 8 frames at 120 FPS smoothly ending at t = 0.50!
 st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True)
@@ -1130,10 +1197,11 @@ st_ldr_s(4, ST_DOF_APERTURE); b.fadd(4, 4, 3); b.load_f32(6, 2.0, tmp_w=0); b.fm
 b.movz(6, 1, w=True); st_str(6, ST_DOF_ON, w=True)
 b.b("keys_done")
 
-# --- FIRST-PERSON PLAYER CONTROLLER (--fps): WASD Move, Shift Sprint, Ctrl Crouch, Arrows Aim, Fire/Reload! ---
+# --- FIRST-PERSON PLAYER CONTROLLER (--fps): WASD Move, Shift Sprint, Ctrl Crouch, Space Jump, Arrows Aim, Fire/Reload! ---
 b.label("fps_ctrl_upd")
-# 1) Decay muzzle flash timer & advance one-shot Fire/Reload animation timer (dt in s0!)
+# 1) Decay muzzle flash + impact spark timers & advance one-shot Fire/Reload animation timer (dt in s0!)
 st_ldr_s(3, ST_MUZZLE_T); b.fsub(3, 3, 0); b.load_f32(4, 0.0, tmp_w=6); b.fmax(3, 3, 4); st_str_s(3, ST_MUZZLE_T)
+st_ldr_s(3, ST_HIT_SPARK_T); b.fsub(3, 3, 0); b.fmax(3, 3, 4); st_str_s(3, ST_HIT_SPARK_T)
 st_ldr(6, ST_ACTION_CLIP, w=True); b.cbz(6, "fps_no_act")
 st_ldr_s(3, ST_ACTION_T); b.fadd(3, 3, 0); st_str_s(3, ST_ACTION_T)
 b.load_f32(4, 0.46, tmp_w=7); b.cmp_imm(6, 3, w=True); b.bcc("eq", "fps_act_chk")
@@ -1159,7 +1227,8 @@ b.movz(6, 32768, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_n15")
 st_ldr_s(4, ST_CAM_PITCH); b.fadd(4, 4, 3); b.load_f32(6, 1.05, tmp_w=6); b.fmin(4, 4, 6); st_str_s(4, ST_CAM_PITCH)
 b.label("fk_n15")
 
-# 3) Smooth Ctrl Crouch (bit 11 = 2048): eye Y eases smoothly between +0.40 (standing 1.65m) and -0.35 (crouched 0.90m)!
+# 3) Smooth Ctrl Crouch (bit 11 = 2048) — skipped when ECS physics is ON (ecs_player_collide handles crouch + gravity + Jump!)
+st_ldr(6, ST_ECS_ON, w=True); b.cbnz(6, "fk_ecs_skip_cy")
 b.load_f32(3, 0.40, tmp_w=6) # standing eye height
 b.movz(6, 2048, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_stnd")
 b.load_f32(3, -0.35, tmp_w=6) # crouched eye height (cleanly behind 1.16m concrete cover!)
@@ -1167,6 +1236,7 @@ b.label("fk_stnd")
 st_ldr_s(4, ST_PLR_Y); b.fsub(6, 3, 4)
 b.load_f32(7, 11.0, tmp_w=6); b.fmul(7, 7, 0); b.load_f32(8, 1.0, tmp_w=6); b.fmin(7, 7, 8)
 b.fmadd(4, 6, 7, 4); st_str_s(4, ST_PLR_Y)
+b.label("fk_ecs_skip_cy")
 
 # 4) WASD First-Person Movement + Shift Sprint (bit 10 = 1024) + Automatic Idle/Walk/Run Clip Switching!
 b.load_f32(3, 3.4, tmp_w=6)  # normal walk speed (3.4 m/s)
@@ -1211,6 +1281,16 @@ b.load_f32(2, -9.5, tmp_w=6); b.fmax(8, 8, 2); b.load_f32(2, 23.0, tmp_w=6); b.f
 b.fmov_s_s(0, 9) # restore dt in s0!
 
 b.label("fk_dof_keys")
+# Step Jolt Physics v5.7.0 + Capsule-vs-ECS-AABB Player Collision when --ecs is active!
+st_ldr(6, ST_ECS_ON, w=True); b.cbz(6, "fk_no_ecs")
+b.stp_pre(5, 14, 31, -16)
+b.fmov_s_s(9, 0) # save dt
+b.bl("ecs_player_collide")
+b.fmov_s_s(0, 9)
+b.bl("ecs_physics_step")
+b.fmov_s_s(0, 9) # restore dt
+b.ldp_post(5, 14, 31, 16)
+b.label("fk_no_ecs")
 # Keep [/] focus and ,/. aperture working in FPS mode too!
 b.load_f32(3, 2.8, tmp_w=6); b.fmul(3, 3, 0)
 b.movz(6, 64, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_n6")
@@ -2436,6 +2516,21 @@ b.label("usb_ret")
 b.ret()
 
 # =========================================================================
+# SoA ECS (Flecs/EnTT-style) + Jolt Physics v5.7.0 Rigid-Body Solver (Pure AArch64 NEON!)
+# =========================================================================
+emit_ecs_jolt_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, {
+    "ST_ECS_PTR": ST_ECS_PTR, "ST_ECS_ON": ST_ECS_ON, "ST_PHYS_SIM_T": ST_PHYS_SIM_T,
+    "ST_PLR_X": ST_PLR_X, "ST_PLR_Y": ST_PLR_Y, "ST_PLR_Z": ST_PLR_Z,
+    "ST_PLR_VY": ST_PLR_VY, "ST_PLR_GND": ST_PLR_GND, "ST_PLR_EYE_OFF": ST_PLR_EYE_OFF,
+    "ST_CAM_YAW": ST_CAM_YAW, "ST_CAM_PITCH": ST_CAM_PITCH,
+    "ST_CAM_COSP": ST_CAM_COSP, "ST_CAM_SINP": ST_CAM_SINP,
+    "ST_SINY": ST_SINY, "ST_COSY": ST_COSY,
+    "ST_HIT_SPARK_T": ST_HIT_SPARK_T, "ST_HIT_X": ST_HIT_X, "ST_HIT_Y": ST_HIT_Y, "ST_HIT_Z": ST_HIT_Z,
+    "ST_MUZZLE_T": ST_MUZZLE_T, "ST_ACTION_CLIP": ST_ACTION_CLIP, "ST_ACTION_T": ST_ACTION_T,
+    "ST_NOODLE_VERTS": ST_NOODLE_VERTS,
+}, OFF_VERTS)
+
+# =========================================================================
 # update_tiled_lights: Update 6 dynamic Point/Spot Lights in OFF_LIGHTS (6 x 64B)
 # + build exact per-64x64-tile active-light bitmask in OFF_TILE_LMASK (16 KiB)!
 # =========================================================================
@@ -2557,6 +2652,18 @@ b.load_f32(5, -2.0, tmp_w=0); b.str_s(5, 10, 28)
 b.label("utl_fps_nomuz")
 # Balanced tactical overhead bay lighting downrange (never blasting into player's face!)
 st_ldr_s(0, ST_MUZZLE_T); b.fcmp_zero(0); b.bcc("gt", "utl_fps_l1")
+# If bullet just hit an ECS target/crate, place blazing golden-white impact spark flash at P_hit!
+st_ldr_s(0, ST_HIT_SPARK_T); b.fcmp_zero(0); b.bcc("le", "utl_fps_l0std")
+st_ldr_s(0, ST_HIT_X); b.str_s(0, 10, 0)
+st_ldr_s(0, ST_HIT_Y); b.str_s(0, 10, 4)
+st_ldr_s(0, ST_HIT_Z); b.str_s(0, 10, 8)
+b.load_f32(0, 5.5, tmp_w=0); b.load_f32(1, 1.0/30.25, tmp_w=0); b.str_s(0, 10, 48); b.str_s(1, 10, 12)
+b.load_f32(0, 24.0, tmp_w=0); b.str_s(0, 10, 16)
+b.load_f32(0, 16.0, tmp_w=0); b.str_s(0, 10, 20)
+b.load_f32(0, 5.0,  tmp_w=0); b.str_s(0, 10, 24)
+b.load_f32(0, -2.0, tmp_w=0); b.str_s(0, 10, 28)
+b.b("utl_fps_l1")
+b.label("utl_fps_l0std")
 b.load_f32(0, 0.0, tmp_w=0);  b.str_s(0, 10, 0)
 b.load_f32(0, 3.6, tmp_w=0);  b.str_s(0, 10, 4)
 b.load_f32(0, 5.5, tmp_w=0);  b.str_s(0, 10, 8)
@@ -3530,9 +3637,27 @@ b.fmul(3, 3, 23); b.fmul(5, 5, 23); b.fmul(6, 6, 23); b.fmul(20, 20, 23)
 b.str_s(3, 13, 0); b.str_s(5, 13, 4); b.str_s(6, 13, 8); b.str_s(20, 13, 12)
 b.b("p1_v_next")
 
-# --- PATH B: Walkable 3D Tactical Shooting Range World (v_id >= ST_VM_VERTS) ---
+# --- PATH B: Walkable 3D Tactical Shooting Range World + Dynamic SoA ECS Entities (v_id >= ST_VM_VERTS) ---
 b.label("p1_fps_world")
-b.fmov_s_s(3, 0); b.fmov_s_s(5, 1); b.fmov_s_s(6, 2) # world (wx, wy, wz)
+b.movn(4, 0, w=True) # w4 = 0xFFFFFFFF (static world default!)
+st_ldr(0, ST_ECS_ON, w=True); b.cbz(0, "p1_fw_stat")
+b.mov_imm64(1, OFF_VERT_EID); b.add_reg(1, 19, 1); b.add_reg(1, 1, 14, lsl=2)
+b.ldr_u(4, 1, 0, w=True) # w4 = entity_id (or 0xFFFFFFFF if static)
+b.movn(2, 0, w=True); b.cmp_reg(4, 2, w=True); b.bcc("eq", "p1_fw_stat")
+# Dynamic ECS Entity Transform: world_pos = ECS_POS[eid] + ECS_ROT_MAT[eid] * local_pos(s0, s1, s2)!
+b.mov_imm64(1, OFF_ECS_COMP + ECS_ROT_MAT); b.add_reg(1, 19, 1); b.add_reg(1, 1, 4, lsl=6)
+b.mov_imm64(2, OFF_ECS_COMP + ECS_POS);     b.add_reg(2, 19, 2); b.add_reg(2, 2, 4, lsl=4)
+b.ldr_s(7, 2, 0); b.ldr_s(8, 2, 4); b.ldr_s(9, 2, 8)
+b.ldr_s(10, 1, 0);  b.ldr_s(11, 1, 4);  b.ldr_s(12, 1, 8)
+b.fmadd(3, 10, 0, 7); b.fmadd(3, 11, 1, 3); b.fmadd(3, 12, 2, 3) # wx
+b.ldr_s(10, 1, 16); b.ldr_s(11, 1, 20); b.ldr_s(12, 1, 24)
+b.fmadd(5, 10, 0, 8); b.fmadd(5, 11, 1, 5); b.fmadd(5, 12, 2, 5) # wy
+b.ldr_s(10, 1, 32); b.ldr_s(11, 1, 36); b.ldr_s(12, 1, 40)
+b.fmadd(6, 10, 0, 9); b.fmadd(6, 11, 1, 6); b.fmadd(6, 12, 2, 6) # wz
+b.b("p1_fw_wpos")
+b.label("p1_fw_stat")
+b.fmov_s_s(3, 0); b.fmov_s_s(5, 1); b.fmov_s_s(6, 2) # static world (wx, wy, wz)
+b.label("p1_fw_wpos")
 b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0); b.add_reg(0, 0, 14, lsl=4)
 b.str_s(3, 0, 0); b.str_s(5, 0, 4); b.str_s(6, 0, 8)
 # Camera space: (P - PLR_POS) rotated by (-yaw, +pitch)!
@@ -3557,10 +3682,27 @@ b.fmul(1, 15, 28); b.fmadd(1, 1, 23, 30)
 b.fmul(2, 16, 29); b.fmsub(2, 2, 23, 31)
 b.fmul(7, 20, 23)
 b.str_s(1, 12, 0); b.str_s(2, 12, 4); b.str_s(23, 12, 8); b.str_s(7, 12, 12)
-# Previous-frame FPS world screen position for exact WASD/turn TAA + 180-deg MBlur!
+# Previous-frame FPS world screen position (uses ECS_PREV_POS + ECS_PREV_MAT for tumbling crates 180-deg MBlur!)
+b.movn(2, 0, w=True); b.cmp_reg(4, 2, w=True); b.bcc("eq", "p1_fw_pstat")
+b.ldr_s(0, 10, 0); b.ldr_s(1, 10, 4); b.ldr_s(2, 10, 8) # reload local_pos
+b.mov_imm64(1, OFF_ECS_COMP + ECS_PREV_MAT); b.add_reg(1, 19, 1); b.add_reg(1, 1, 4, lsl=6)
+b.mov_imm64(2, OFF_ECS_COMP + ECS_PREV_POS); b.add_reg(2, 19, 2); b.add_reg(2, 2, 4, lsl=4)
+b.ldr_s(7, 2, 0); b.ldr_s(8, 2, 4); b.ldr_s(9, 2, 8)
+b.ldr_s(10, 1, 0);  b.ldr_s(11, 1, 4);  b.ldr_s(12, 1, 8)
+b.fmadd(7, 10, 0, 7); b.fmadd(7, 11, 1, 7); b.fmadd(7, 12, 2, 7)
+b.ldr_s(10, 1, 16); b.ldr_s(11, 1, 20); b.ldr_s(12, 1, 24)
+b.fmadd(8, 10, 0, 8); b.fmadd(8, 11, 1, 8); b.fmadd(8, 12, 2, 8)
+b.ldr_s(10, 1, 32); b.ldr_s(11, 1, 36); b.ldr_s(12, 1, 40)
+b.fmadd(9, 10, 0, 9); b.fmadd(9, 11, 1, 9); b.fmadd(9, 12, 2, 9)
+st_ldr_s(0, ST_PLR_X_P); b.fsub(7, 7, 0)
+st_ldr_s(0, ST_PLR_Y_P); b.fsub(8, 8, 0)
+st_ldr_s(0, ST_PLR_Z_P); b.fsub(9, 9, 0)
+b.b("p1_fw_pgo")
+b.label("p1_fw_pstat")
 st_ldr_s(7, ST_PLR_X_P); b.fsub(7, 3, 7)
 st_ldr_s(8, ST_PLR_Y_P); b.fsub(8, 5, 8)
 st_ldr_s(9, ST_PLR_Z_P); b.fsub(9, 6, 9)
+b.label("p1_fw_pgo")
 st_ldr_s(10, ST_COSY_PREV); st_ldr_s(11, ST_SINY_PREV)
 b.fmul(15, 7, 10); b.fmsub(15, 9, 11, 15) # prev rx
 b.fmul(12, 7, 11); b.fmadd(12, 9, 10, 12) # prev rz
@@ -3579,8 +3721,20 @@ b.load_f32(0, 64.0, tmp_w=0); b.load_f32(4, 512.0, tmp_w=0); b.fmadd(2, 2, 0, 4)
 b.load_f32(0, 0.4500, tmp_w=0); b.fmul(4, 3, 0); b.load_f32(0, 0.7800, tmp_w=0); b.fmadd(4, 5, 0, 4); b.load_f32(0, -0.4349, tmp_w=0); b.fmadd(4, 6, 0, 4)
 b.str_s(1, 16, 0); b.str_s(2, 16, 4); b.str_s(4, 16, 8)
 b.fmul(1, 1, 23); b.fmul(2, 2, 23); b.fmul(4, 4, 23); b.str_s(1, 17, 0); b.str_s(2, 17, 4); b.str_s(4, 17, 8)
-# World normal
-b.ldr_s(3, 11, 0); b.ldr_s(5, 11, 4); b.ldr_s(6, 11, 8); b.ldr_s(20, 11, 12)
+# World normal (rotated by ECS_ROT_MAT[eid] for live specular highlights on tumbling crates/targets!)
+b.ldr_s(0, 11, 0); b.ldr_s(1, 11, 4); b.ldr_s(2, 11, 8); b.ldr_s(20, 11, 12)
+b.movn(2, 0, w=True); b.cmp_reg(4, 2, w=True); b.bcc("eq", "p1_fw_nstat")
+b.mov_imm64(1, OFF_ECS_COMP + ECS_ROT_MAT); b.add_reg(1, 19, 1); b.add_reg(1, 1, 4, lsl=6)
+b.ldr_s(10, 1, 0);  b.ldr_s(11, 1, 4);  b.ldr_s(12, 1, 8)
+b.fmul(3, 10, 0); b.fmadd(3, 11, 1, 3); b.fmadd(3, 12, 2, 3)
+b.ldr_s(10, 1, 16); b.ldr_s(11, 1, 20); b.ldr_s(12, 1, 24)
+b.fmul(5, 10, 0); b.fmadd(5, 11, 1, 5); b.fmadd(5, 12, 2, 5)
+b.ldr_s(10, 1, 32); b.ldr_s(11, 1, 36); b.ldr_s(12, 1, 40)
+b.fmul(6, 10, 0); b.fmadd(6, 11, 1, 6); b.fmadd(6, 12, 2, 6)
+b.b("p1_fw_nst")
+b.label("p1_fw_nstat")
+b.fmov_s_s(3, 0); b.fmov_s_s(5, 1); b.fmov_s_s(6, 2)
+b.label("p1_fw_nst")
 b.fmul(3, 3, 23); b.fmul(5, 5, 23); b.fmul(6, 6, 23); b.fmul(20, 20, 23)
 b.str_s(3, 13, 0); b.str_s(5, 13, 4); b.str_s(6, 13, 8); b.str_s(20, 13, 12)
 
@@ -6241,11 +6395,14 @@ b.label("wl_ptr_btn")
 b.ldr_u(0, 10, 16, w=True); b.ldr_u(1, 10, 20, w=True) # btn, state
 b.cbz(1, "wl_next"); b.cmp_imm(0, 272, w=True); b.bcc("ne", "wl_next") # BTN_LEFT (0x110 = 272)
 st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_next")
-# Left-click Fire P320: trigger Clip 3 (Fire blowback) + HDR Muzzle Flash + subtle pitch recoil!
+# Left-click Fire P320: trigger Clip 3 (Fire blowback) + HDR Muzzle Flash + subtle pitch recoil + Jolt Ballistic Raycast!
 b.movz(2, 3, w=True); st_str(2, ST_ACTION_CLIP, w=True)
 b.load_f32(0, 0.0, tmp_w=2);   st_str_s(0, ST_ACTION_T)
 b.load_f32(0, 0.065, tmp_w=2); st_str_s(0, ST_MUZZLE_T)
-st_ldr_s(0, ST_CAM_PITCH); b.load_f32(1, 0.028, tmp_w=2); b.fsub(0, 0, 1); st_str_s(0, ST_CAM_PITCH)
+b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
+b.load_f32(0, 22.0, tmp_w=2); b.bl("ecs_fire_raycast")
+b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16)
+st_ldr_s(0, ST_CAM_PITCH); b.load_f32(1, 0.024, tmp_w=2); b.fsub(0, 0, 1); st_str_s(0, ST_CAM_PITCH)
 b.b("wl_next")
 
 b.label("wl_chk_kbd17")
@@ -6293,15 +6450,35 @@ b.cbz(1, "wl_next")
 # Esc (1) -> clean exit!
 b.cmp_imm(0, 1, w=True); b.bcc("ne", "wl_k_sp")
 b.movz(2, 4); b.orr_reg(26, 26, 2); b.b("wl_next")
-# Space (57) -> in FPS mode FIRE P320 (Clip 3 + Muzzle Flash!), else toggle auto-spin!
+# Space (57) -> in FPS+ECS mode JUMP! In FPS-only FIRE P320; else toggle auto-spin!
 b.label("wl_k_sp")
-b.cmp_imm(0, 57, w=True); b.bcc("ne", "wl_k_f")
+b.cmp_imm(0, 57, w=True); b.bcc("ne", "wl_k_x")
 st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_k_sp_shw")
+st_ldr(2, ST_ECS_ON, w=True); b.cbz(2, "wl_k_sp_fire")
+st_ldr(2, ST_PLR_GND, w=True); b.cbz(2, "wl_next")
+b.load_f32(0, 5.8, tmp_w=2); st_str_s(0, ST_PLR_VY)
+st_str(31, ST_PLR_GND, w=True); b.b("wl_next")
+b.label("wl_k_sp_fire")
 b.movz(2, 3, w=True); st_str(2, ST_ACTION_CLIP, w=True)
 b.load_f32(0, 0.0, tmp_w=2);   st_str_s(0, ST_ACTION_T)
 b.load_f32(0, 0.065, tmp_w=2); st_str_s(0, ST_MUZZLE_T)
 st_ldr_s(0, ST_CAM_PITCH); b.load_f32(1, 0.028, tmp_w=2); b.fsub(0, 0, 1); st_str_s(0, ST_CAM_PITCH)
 b.b("wl_next")
+# X (45) / Backspace (14) -> Reset ECS Jolt Physics Scene! | T (20) -> Kinetic Force Push!
+b.label("wl_k_x")
+b.cmp_imm(0, 45, w=True); b.bcc("eq", "wl_k_x_do")
+b.cmp_imm(0, 14, w=True); b.bcc("ne", "wl_k_t")
+b.label("wl_k_x_do")
+st_ldr(2, ST_ECS_ON, w=True); b.cbz(2, "wl_next")
+b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
+b.movz(0, 0, w=True); b.bl("ecs_load_from_raw")
+b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16); b.b("wl_next")
+b.label("wl_k_t")
+b.cmp_imm(0, 20, w=True); b.bcc("ne", "wl_k_f")
+st_ldr(2, ST_ECS_ON, w=True); b.cbz(2, "wl_next")
+b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
+b.bl("ecs_kinetic_push")
+b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16); b.b("wl_next")
 b.label("wl_k_sp_shw")
 st_ldr_s(0, ST_CAM_SPIN); b.fcmp_zero(0); b.bcc("ne", "wl_k_sp0")
 b.load_f32(0, 0.65, tmp_w=2); st_str_s(0, ST_CAM_SPIN); b.b("wl_next")

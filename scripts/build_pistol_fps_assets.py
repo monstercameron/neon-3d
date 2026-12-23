@@ -17,6 +17,7 @@ OUT_SKL  = os.path.join(ROOT, "assets/pistol.skl")
 OUT_ALB  = os.path.join(ROOT, "assets/pistol_albedo.ppm")
 OUT_ORM  = os.path.join(ROOT, "assets/pistol_orm.ppm")
 OUT_NRM  = os.path.join(ROOT, "assets/pistol_normal.ppm")
+OUT_ECS  = os.path.join(ROOT, "assets/pistol_range.ecs")
 
 # --- 4x4 row-major matrix & quaternion helpers ---
 def mat4_id():
@@ -488,14 +489,22 @@ clip_meta.append((st, nf, 30.0, 0))
 
 print(f"Sampled 5 FPS clips: {[ (i, m[1], m[2]) for i, m in enumerate(clip_meta) ]}, total frames={len(all_frames)}")
 
-# --- 4) Append Walkable 3D Tactical Shooting Range Arena (obj_id = 200) ---
+# --- 4) Append Walkable 3D Tactical Shooting Range Arena + SoA ECS Entities ("NECS") ---
 # Floor sits at y = -1.25 in showroom coordinates! So ground_y = -1.25; eye standing = +0.40 (1.65m above floor), crouch = -0.35 (0.90m)!
 GY = -1.25
 w_pos = []
 w_uv  = []
 w_faces = []
+ecs_entities = [] # list of (comp_mask, body_flags, v_start, v_count, (cx,cy,cz), inv_mass, rest, (hx,hy,hz))
 
-def add_box(cx, cy, cz, sx, sy, sz, u0, v0, u1, v1, obj_id=200):
+COMP_TRANSFORM = 1
+COMP_RIGIDBODY = 2
+COMP_COLLIDER  = 4
+COMP_MESH      = 8
+COMP_TARGET    = 16
+
+def add_box(cx, cy, cz, sx, sy, sz, u0, v0, u1, v1, obj_id=200, dynamic=False, mass=4.0, rest=0.28, is_target=False, collider=True):
+    v_start = n_vm_verts + len(w_pos)
     hx, hy, hz = sx*0.5, sy*0.5, sz*0.5
     corners = [
         (cx-hx, cy-hy, cz-hz), (cx+hx, cy-hy, cz-hz), (cx+hx, cy+hy, cz-hz), (cx-hx, cy+hy, cz-hz),
@@ -518,6 +527,12 @@ def add_box(cx, cy, cz, sx, sy, sz, u0, v0, u1, v1, obj_id=200):
             w_uv.append(ui)
         w_faces.append((obj_id, bv, bv+1, bv+2))
         w_faces.append((obj_id, bv, bv+2, bv+3))
+    v_count = (n_vm_verts + len(w_pos)) - v_start
+    if collider:
+        cmask = COMP_TRANSFORM | COMP_COLLIDER | COMP_MESH | (COMP_RIGIDBODY if dynamic else 0) | (COMP_TARGET if is_target else 0)
+        bflags = 1 if dynamic else 0
+        inv_m = (1.0 / mass) if dynamic else 0.0
+        ecs_entities.append((cmask, bflags, v_start, v_count, (cx, cy, cz), inv_m, rest, (hx, hy, hz)))
 
 # UV rectangles inside Cell 7 (x=1536..2047, y=1024..2047) with 4-texel bilinear gutter!
 UV_FLOOR   = (1540/ATLAS_SZ, 1028/ATLAS_SZ, 2044/ATLAS_SZ, 1532/ATLAS_SZ) # clean poured architectural concrete
@@ -525,34 +540,47 @@ UV_BARRIER = (1540/ATLAS_SZ, 1540/ATLAS_SZ, 1788/ATLAS_SZ, 1788/ATLAS_SZ) # cove
 UV_CRATE   = (1540/ATLAS_SZ, 1796/ATLAS_SZ, 1788/ATLAS_SZ, 2044/ATLAS_SZ) # military olive-drab steel crate
 UV_TARGET  = (1796/ATLAS_SZ, 1540/ATLAS_SZ, 2044/ATLAS_SZ, 2044/ATLAS_SZ) # crisp high-res bullseye target!
 
-# Waist-high tactical concrete cover barriers (1.15m tall -> press Ctrl to crouch cleanly behind cover!)
+# --- STATIC SOLID ECS ENTITIES (Concrete Cover Barriers, Columns, Gantry Beams, Backstop) ---
 add_box(-2.4, GY + 0.58,  3.2, 2.4, 1.16, 0.45, *UV_BARRIER)
 add_box( 2.6, GY + 0.58,  4.8, 2.4, 1.16, 0.45, *UV_BARRIER)
 add_box(-0.2, GY + 0.52,  7.2, 2.8, 1.04, 0.45, *UV_BARRIER)
 add_box(-4.2, GY + 0.58, 10.5, 2.6, 1.16, 0.45, *UV_BARRIER)
 add_box( 4.0, GY + 0.58, 11.2, 2.6, 1.16, 0.45, *UV_BARRIER)
 
-# Tall architectural concrete columns framing the shooting lanes
 for cx in (-7.2, 7.2):
     for cz in (2.0, 9.0, 16.0, 23.0):
         add_box(cx, GY + 2.4, cz, 0.95, 4.8, 0.95, *UV_FLOOR)
-# Overhead range gantry beams
 for cz in (9.0, 16.0, 23.0):
-    add_box(0.0, GY + 4.75, cz, 15.2, 0.55, 0.65, *UV_FLOOR)
-# Backstop wall at z = 25.0 (4 clean tiled architectural concrete bays so zero UV stretching!)
+    add_box(0.0, GY + 4.75, cz, 15.2, 0.55, 0.65, *UV_FLOOR, collider=False)
 for bx in (-6.0, -2.0, 2.0, 6.0):
     add_box(bx, GY + 2.2, 25.5, 4.0, 4.4, 0.8, *UV_FLOOR)
 
-# Olive-drab tactical ammo crates (great crouch/peek cover!)
-add_box(-3.6, GY + 0.42,  2.8, 0.95, 0.84, 0.95, *UV_CRATE)
-add_box( 3.9, GY + 0.42,  4.4, 0.95, 0.84, 0.95, *UV_CRATE)
-add_box( 3.9, GY + 1.24,  4.4, 0.82, 0.80, 0.82, *UV_CRATE) # stacked double crate!
-add_box(-2.8, GY + 0.42, 10.1, 0.95, 0.84, 0.95, *UV_CRATE)
+# --- DYNAMIC JOLT RIGID-BODY ECS ENTITIES (Shoot, Push, Tumble, Bounce & Stack!) ---
+# 1) Right-Lane 6-Crate Pyramid (3-2-1 stacked olive-drab steel ammo crates -> blast the base to collapse!)
+S = 0.72
+for bx in (1.75, 2.52, 3.29):
+    add_box(bx, GY + S*0.5,       3.1, S, S, S, *UV_CRATE, dynamic=True, mass=3.2, rest=0.28)
+for bx in (2.13, 2.91):
+    add_box(bx, GY + S*1.5 + 0.005, 3.1, S, S, S, *UV_CRATE, dynamic=True, mass=2.8, rest=0.28)
+add_box(2.52,   GY + S*2.5 + 0.010, 3.1, S, S, S, *UV_CRATE, dynamic=True, mass=2.4, rest=0.30)
 
-# Shooting range bullseye targets on steel stands at 5.8m, 9.5m, 14.5m, 19.5m!
+# 2) Center-Lane 2-Crate Stack (right in center sightline in front of cover!)
+add_box( 0.55, GY + 0.36, 4.5, 0.72, 0.72, 0.72, *UV_CRATE, dynamic=True, mass=3.0, rest=0.28)
+add_box( 0.55, GY + 1.09, 4.5, 0.68, 0.68, 0.68, *UV_CRATE, dynamic=True, mass=2.4, rest=0.30)
+
+# 3) Left-Lane 3-Crate Tower (push with Shift+W or shoot apart!)
+add_box(-3.6, GY + 0.40, 2.5, 0.80, 0.80, 0.80, *UV_CRATE, dynamic=True, mass=3.5, rest=0.26)
+add_box(-3.6, GY + 1.21, 2.5, 0.72, 0.72, 0.72, *UV_CRATE, dynamic=True, mass=2.8, rest=0.28)
+add_box(-3.6, GY + 1.94, 2.5, 0.64, 0.64, 0.64, *UV_CRATE, dynamic=True, mass=2.2, rest=0.32)
+
+# 4) Mid-Range Domino Crate Pair
+add_box(-2.8, GY + 0.42, 9.6, 0.84, 0.84, 0.84, *UV_CRATE, dynamic=True, mass=3.2, rest=0.28)
+add_box(-2.8, GY + 1.27, 9.6, 0.76, 0.76, 0.76, *UV_CRATE, dynamic=True, mass=2.6, rest=0.28)
+
+# 5) 5 Dynamic Knockdown Bullseye Shooting Targets on Static Posts!
 for tx, tz in ((-1.8, 5.8), (1.9, 9.5), (-0.1, 14.5), (-3.8, 17.0), (3.6, 18.5)):
-    add_box(tx, GY + 0.42, tz, 0.14, 0.84, 0.14, *UV_FLOOR)   # dark steel/concrete post
-    add_box(tx, GY + 1.32, tz, 0.78, 1.15, 0.08, *UV_TARGET)  # bullseye board!
+    add_box(tx, GY + 0.37, tz, 0.22, 0.74, 0.22, *UV_FLOOR, dynamic=False) # solid support pedestal
+    add_box(tx, GY + 1.32, tz, 0.78, 1.14, 0.14, *UV_TARGET, dynamic=True, mass=1.8, rest=0.34, is_target=True) # dynamic knockdown target!
 
 # Crisp 2m x 2m tiled architectural poured-concrete floor (16x20 grid -> uniform ~256 texels/m, zero near-plane dropout!)
 for gx in range(-8, 8):
@@ -598,3 +626,20 @@ with open(OUT_SKL, "wb") as f:
         for m in fm:
             f.write(struct.pack("<12f", *m[:12]))
 print(f"Wrote {OUT_SKL}: {os.path.getsize(OUT_SKL)} bytes ({n_joints} joints, {len(all_frames)} frames, vm_verts={n_vm_verts})")
+
+# Write binary SoA ECS scene file: assets/pistol_range.ecs ("NECS", 32B header + N * 112B 16B-aligned records!)
+n_dyn = sum(1 for e in ecs_entities if e[1] != 0)
+with open(OUT_ECS, "wb") as f:
+    f.write(struct.pack("<4I2f2I", 0x5343454E, len(ecs_entities), n_dyn, 0, -9.81, GY, 0, 0))
+    for cmask, bflags, v_start, v_count, (cx, cy, cz), inv_m, rest, (hx, hy, hz) in ecs_entities:
+        f.write(struct.pack(
+            "<4I 4f 4f 4f 4f 4f 4f",
+            cmask, bflags, v_start, v_count,
+            cx, cy, cz, 1.0,             # pos
+            0.0, 0.0, 0.0, 1.0,          # unit quat identity
+            0.0, 0.0, 0.0, inv_m,        # vel + inv_mass
+            0.0, 0.0, 0.0, rest,         # ang_vel + restitution
+            hx, hy, hz, 0.0,             # half_extents + shape(0=OBB)
+            100.0, 0.0, 0.0, 0.0,        # hp + pad
+        ))
+print(f"Wrote {OUT_ECS}: {os.path.getsize(OUT_ECS)} bytes ({len(ecs_entities)} ECS entities: {n_dyn} dynamic rigid bodies, {len(ecs_entities)-n_dyn} static colliders)")
