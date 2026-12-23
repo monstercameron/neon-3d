@@ -814,3 +814,46 @@ Next (from Claude Opus 5.6's ranked roadmap toward **1,000+ FPS**): **Baked Unsh
   - **120-Frame Benchmark (`--fps --ecs --fx-ultra` Full AAA):** **`85 FPS | 11.72 ms`**
   - **512×512 Ferrari Bit-Exact Regression Check:** `CRC32C=0x9c584b12` (100% unchanged).
   - Visually verified 4-frame physics rollout (`t = 0.00s, 0.18s, 0.42s, 0.85s`) in `build/ecs_jolt_physics_sheet.png` and `build/ecs_jolt_physics_hero.png`: stable resting crate pyramids, exploding targets, mid-air spinning crates with 180° motion blur, and moving cast shadows.
+
+---
+
+## 36. Engineering War Stories & Interesting Challenges (Pure-`zerolang` Post-Mortem)
+
+Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processing + Wayland pointer-lock FPS + SoA ECS + Jolt Physics rigid-body engine **directly in hand-emitted AArch64 hex (zero C, zero assembler, zero libc)** surfaced a set of unforgettable low-level bugs and architectural discoveries:
+
+### 1. The 0.00050 Normal Crush That Turned a Black Steel Pistol Into a Pink Mirror
+- **Symptom:** Even after loading rich dark `2048×2048` P320 & Oakley glove textures (mean RGB `55..70`), the pistol and hands rendered as a washed-out pinkish-white frosted ghost—while vertical walls right behind them looked razor-sharp.
+- **Root Cause:** The glTF-to-viewmodel matrix `M_vm` scaled every bone matrix by `diag(-0.00050, +0.00050, +0.00050)`. Skinning unit vertex normals through `M_vm` both inverted them (`det < 0`) and shrank their length to `0.00050` (`||N||² = 2.5e-7`). When `phase4_tiles` normalized with `fast_rsqrt(||N||² + 1e-6)`, the `1e-6` epsilon dominated `2.5e-7` by `4×`, crushing `||N||` to `< 0.45`. That drove `NdotV → 0.05` everywhere on the gun, sending Schlick Fresnel `(1 - 0.05)⁵` to **`0.785`**—so **78.5% of every pixel on the gun was a pure mirror reflection of the bright peach sunset HDRI!**
+- **Companion Floor Bug:** In showroom mode `V` was fixed to `(0, 0, -1)`, so any horizontal concrete surface (`N = (0, +1, 0)`) ALSO had `NdotV = 0.05 → F = 0.78`, turning matte concrete into solid glare.
+- **Fix:** Scaled & renormalized viewmodel normals by `-2000.0` + `fast_rsqrt` in `p1_fps_vtx`, computed a true 360° per-pixel world view vector `V = normalize(PLR_POS - PW)` in `--fps` mode, and applied physically-based roughness Fresnel attenuation `f5 *= (1 - rough)²`.
+
+### 2. `fast_sincos` Clobbering `s3/s4` Reversed WASD Into Chaos
+- **Symptom:** Pressing `W/A/S/D` in the live FPS window moved in completely wrong/reversed directions.
+- **Root Cause:** Without a compiler's register allocator, `fps_ctrl_upd` kept `step` in `s3` and `fwd` in `s4` across `bl fast_sincos`—which used `s2..s4` as polynomial scratch (`-0.5` and `1.0`). Every movement frame silently overwrote `step = -0.5` and `fwd = +1.0`.
+- **Lesson:** Treat every hand-emitted subroutine's clobber set as an explicit ABI contract; save live scalars into high FP/callee-saved slots (`s9..s12`) or stack frames before any `bl`.
+
+### 3. The Accidental 52,696-Substep Physics Stress Test
+- **Symptom:** `--phys-sim 0.18` appeared to hang after Frame 0 rendered cleanly.
+- **Root Cause:** Interrupting under `gdb` revealed the Jolt Physics solver was actually cruising smoothly through **frame `13,174` (`52,696` substeps = 220 simulated seconds!)** with `73` active contacts and zero NaNs or crashes—because `ppm_ps_lp` had stored its loop counter in caller-saved `x14/x15`, which `ecs_physics_step` overwrote with an arena pointer `0xfffff3e0d840`!
+- **Fix:** Switched `ppm_ps_lp` to callee-saved `x24/x26` and stack-saved `ST_CAM_YAW/PITCH`; all 4 time-lapse frames then rendered in under 2 seconds total.
+
+### 4. Register Aliasing in `FRECPE`/`FRSQRTE` Newton-Raphson & `ldr_q` 16-Byte Alignment
+- **FP Aliasing (`fast_rcp(sd, sn, stmp)`):** When a call site accidentally passed `sd == sn`, `frecpe sd, sn` overwrote `sn` before `frecps stmp, sn, sd`, producing `2×` energy blowup in Kawase Bloom and rainbow overflow in Bokeh DoF. Adding compile-time `assert sd != sn and sd != stmp and sn != stmp` in `A64HexBuilder` permanently eliminated the entire bug class.
+- **128-Bit `LDR Q` Offset Alignment:** AArch64 unsigned-immediate `ldr q0, [x14, #imm]` encodes `imm >> 4`, so `imm` MUST be a multiple of 16. Designing the binary `"NECS"` entity record as `112 B` with a `16 B` header (`mask, flags, v_start, v_count`) followed by five `16 B`-aligned `float[4]` vectors kept every vector load 128-bit aligned.
+
+### 5. Raw Wayland Pointer Lock & Relative Mouse Look Without `libwayland`
+- **Challenge:** Standard `wl_pointer.motion` clamps to window edges, making 360° FPS turning impossible.
+- **Solution:** Probed Hyprland's live `/run/user/1000/wayland-1` registry and hand-encoded the raw binary wire protocol for **`zwp_relative_pointer_manager_v1`** (`get_relative_pointer` → object `20`), **`zwp_pointer_constraints_v1`** (`lock_pointer`, `PERSISTENT` → object `22`), and **`wl_pointer.set_cursor(NULL)`** (hides OS cursor), plus shifting rotating `wl_surface.frame` callback IDs to `23..1046` to avoid object-ID collisions with the compositor.
+
+### 6. Oryon Hardware Reality Checks (SME vs NEON, `FPCR.AH=1`, & Preemption-Proof Barriers)
+- **Why We Dropped SME for Shading:** Benchmarking on our 18-core Qualcomm Oryon proved the 512-bit SME unit is shared cluster-wide (`~15` FMA lanes/cycle across 6 cores vs **`96` FMA lanes/cycle** for per-core 128-bit NEON), plus ~65 cycles for `SMSTART/SMSTOP`. Staying in pure per-core NEON was `~6×` faster under full multicore load.
+- **Hidden Precision Boost (`FPCR.AH=1`):** Setting Alternate Handling bit `1` in `FPCR` per thread unlocked Oryon's RPRES higher-precision reciprocal estimate tables for **free**—jumping 1-step Newton `FRECPE`/`FRSQRTE` accuracy from `16.9 / 15.9` bits to **`22.5 / 22.2` bits** with zero cycle cost.
+- **Preemption-Proof Ticket Barrier + Futex Sleep:** A naive spin barrier collapsed under Hyprland/background load whenever one pinned worker was descheduled for a scheduler slice. Switching to a 64-bit `(epoch<<32 | item_idx)` `CASAL` ticket, counting completed items (`ST_ITEMS_DONE`) on an isolated 64B cache line, opening thread affinity across all 18 cores (`0x3FFFF`), and sleeping workers via `FUTEX_WAIT_PRIVATE` during VSync wait delivered rock-solid frame pacing and 0% idle CPU.
+
+### 7. Exact World Rotated Inertia Tensor in 12 Instructions
+- **Challenge:** Computing the full $3\times 3$ world inverse inertia tensor $I_w^{-1} = R I_{\text{loc}}^{-1} R^T$ explicitly per contact would eat registers and code size.
+- **Trick:** In `ecs_angular_k` and `ecs_apply_impulse`, we never materialize $I_w^{-1}$—we project torque/lever-arm into body-local space via $u = R^T (r \times n)$, scale by diagonal $I_{\text{loc}}^{-1}$, and either dot with $u$ directly (for scalar effective mass $K$) or rotate back by $R$ (for $\Delta \boldsymbol{\omega}$). Exact 3D anisotropic rigid-body dynamics in ~22 AArch64 instructions, reused across ground contacts, box-box PGS, Coulomb friction, and 9mm ballistic raycasts.
+
+### 8. Shell & CLI Gotchas Worth Remembering
+- **`pkill -f neon3d_m1_obj` suicide:** Running `pkill -f <name>` inside a chained bash command whose own command string contains `<name>` kills the shell itself; always use `pkill -x <name>`.
+- **Single-byte CLI prefix dispatch:** Hand-rolled `--flag` dispatchers checking 1–2 characters can collide (`--obj` matched `o` → `--orm`; `--crc` matched `cr` → `--crouch`; `--bench 40` treated `40` as a positional `.obj` path). Always verify CLI flags against the exact parser table before trusting a surprising benchmark!
