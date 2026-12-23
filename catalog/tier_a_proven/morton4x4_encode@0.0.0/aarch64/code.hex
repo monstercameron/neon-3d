@@ -1,0 +1,12 @@
+; morton4x4_encode — 4x4 Morton (Z-order) block index encoder (0..15)
+; ABI: uint64_t morton4x4_encode(uint64_t x [x0], uint64_t y [x1]) -> x0
+; Tier A: ARMv8.0-A scalar, pure, 0 stack, formally provable via zero --experimental=prove
+
+0000: 02 00 40 92  ; and  x2, x0, #1
+0004: 23 00 40 92  ; and  x3, x1, #1
+0008: 04 00 7f 92  ; and  x4, x0, #2
+000c: 25 00 7f 92  ; and  x5, x1, #2
+0010: 40 04 03 aa  ; orr  x0, x2, x3, lsl #1
+0014: 00 04 04 aa  ; orr  x0, x0, x4, lsl #1
+0018: 00 08 05 aa  ; orr  x0, x0, x5, lsl #2
+001c: c0 03 5f d6  ; ret

@@ -1,0 +1,22 @@
+; ext_crc32c_buf — Hardware CRC32C (Castagnoli) checksum for deterministic frame hashing
+; ABI: uint32_t ext_crc32c_buf(uint32_t init [w0], const uint8_t *buf [x1], uint64_t len [x2]) -> w0
+; Tier B: Audited ARMv8.1 CRC32 extension bundle (8B/iter crc32cx + 1B tail crc32cb)
+
+0000: 43 f0 7d 92  ; and  x3, x2, #0xfffffffffffffff8 ; limit8 = len & ~7
+0004: 05 00 80 d2  ; movz x5, #0                      ; i = 0
+; loop8:
+0008: bf 00 03 eb  ; subs xzr, x5, x3                 ; i < limit8?
+000c: a2 00 00 54  ; b.cs 0020 (tail1)
+0010: 24 68 65 f8  ; ldr  x4, [x1, x5]                ; load 8 bytes
+0014: 00 5c c4 9a  ; crc32cx w0, w0, x4               ; hardware 64-bit CRC32C
+0018: a5 20 00 91  ; add  x5, x5, #8
+001c: fb ff ff 17  ; b    0008 (loop8)
+; tail1:
+0020: bf 00 02 eb  ; subs xzr, x5, x2                 ; i < len?
+0024: a2 00 00 54  ; b.cs 0038 (done)
+0028: 24 68 65 38  ; ldrb w4, [x1, x5]                ; load 1 byte
+002c: 00 50 c4 1a  ; crc32cb w0, w0, w4               ; hardware 8-bit CRC32C
+0030: a5 04 00 91  ; add  x5, x5, #1
+0034: fb ff ff 17  ; b    0020 (tail1)
+; done:
+0038: c0 03 5f d6  ; ret

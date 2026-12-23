@@ -1,0 +1,31 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "val", "kind": "int", "sort": "u64" },
+    { "name": "lo",  "kind": "int", "sort": "u64" },
+    { "name": "hi",  "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "clamped", "sort": "u64" }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": { "op": "param", "name": "lo" },
+      "b": { "op": "param", "name": "hi" }
+    }
+  ],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "ule",
+      "a": { "op": "param", "name": "lo" },
+      "b": { "op": "result", "name": "clamped" }
+    },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "clamped" },
+      "b": { "op": "param", "name": "hi" }
+    }
+  ]
+}

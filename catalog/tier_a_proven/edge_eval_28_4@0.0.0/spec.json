@@ -1,0 +1,30 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "A", "kind": "int", "sort": "u64" },
+    { "name": "B", "kind": "int", "sort": "u64" },
+    { "name": "C", "kind": "int", "sort": "u64" },
+    { "name": "x", "kind": "int", "sort": "u64" },
+    { "name": "y", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "edge", "sort": "u64" }
+  ],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "edge" },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "add",
+          "a": { "op": "mul", "a": { "op": "param", "name": "A" }, "b": { "op": "param", "name": "x" } },
+          "b": { "op": "mul", "a": { "op": "param", "name": "B" }, "b": { "op": "param", "name": "y" } }
+        },
+        "b": { "op": "param", "name": "C" }
+      }
+    }
+  ]
+}

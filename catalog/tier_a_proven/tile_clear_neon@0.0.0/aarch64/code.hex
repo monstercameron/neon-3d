@@ -1,0 +1,15 @@
+; tile_clear_neon — 128-bit NEON zero-clear for L1 16x16 micro-tile buffers
+; ABI: uint64_t tile_clear_neon(void *dst [x0], uint64_t nbytes [x1]) -> x0 (bytes cleared)
+; Tier A: zerolang-neon-arm64-v1 (static bounds-proven, 0 stack)
+
+0000: 24 ec 7c 92  ; and  x4, x1, #0xfffffffffffffff0
+0004: 02 00 80 d2  ; movz x2, #0
+0008: 00 1c 20 6e  ; eor  v0.16b, v0.16b, v0.16b
+000c: 1f 20 03 d5  ; nop
+0010: 5f 00 04 eb  ; subs xzr, x2, x4
+0014: 82 00 00 54  ; b.cs 0024
+0018: 00 68 a2 3c  ; str  q0, [x0, x2]
+001c: 42 40 00 91  ; add  x2, x2, #16
+0020: fc ff ff 17  ; b    0010
+0024: e0 03 02 aa  ; mov  x0, x2
+0028: c0 03 5f d6  ; ret

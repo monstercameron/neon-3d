@@ -1,0 +1,743 @@
+# neon-3d Devlog
+
+## 2026-12-22 — Research & Baseline Benchmarks (AArch64 NEON + zerolang vs C)
+
+### Host Environment
+- **OS / Kernel:** Linux `7.3.6-47-omarchy` (`aarch64`, 18 CPUs)
+- **Hardware SIMD / Matrix Extensions:** `fp`, `asimd` (NEON 128-bit), `asimddp` (DotProd), `fphp`/`asimdhp` (FP16), `i8mm`, `bf16`, `sve`, `sve2`, `svei8mm`, `svebf16`, `sme`, `smei8i32`, `smef16f32`, `smeb16f32`, `smef32f32`
+- **Toolchains:** `zero 0.16.0` (`zero-linux-arm64`), `gcc` (native AArch64)
+
+---
+
+## 1. Existing CPU 3D Rasterizer Repositories (`gh` audit)
+
+Audited 126 repos in `monstercameron`, 3 orgs (`CodeforSouth`, `Journeyman-AI`, `dungeonfluxgame`), and starred repos.
+
+### Direct match in `monstercameron`
+- **[monstercameron/learn_zig_and_3d](https://github.com/monstercameron/learn_zig_and_3d)** *(Zig, updated 2026-03-12)*
+  - Windows-native 3D CPU rasterizer in Zig built around CPU triangle rasterization (`scanline.zig`, `tile_renderer.zig`, `gbuffer_kernel.zig`, `rasterize-triangle-microbench.zig`), tiled work distribution, meshlet experiments, runtime SIMD dispatch (scalar/SSE2/AVX2+), shadow-map & post-processing passes, and `zphysics`.
+
+### Related rendering repos in `monstercameron` (non-CPU-rasterizer)
+- **[monstercameron/vkPathTracer](https://github.com/monstercameron/vkPathTracer)** *(C++)* — D3D12/Vulkan path tracer with a CPU path-tracing reference path (`PacketRay.h`).
+- **[monstercameron/node-ray-tracer](https://github.com/monstercameron/node-ray-tracer)** *(JS/HTML)* — Parallel Node.js ray tracer experiment.
+- **[monstercameron/pathtracer](https://github.com/monstercameron/pathtracer)** & **[monstercameron/js-path-tracer](https://github.com/monstercameron/js-path-tracer)** *(JS/WebGL)* — Browser WebGL path tracers.
+- **[monstercameron/Continuous-Render-Lab](https://github.com/monstercameron/Continuous-Render-Lab)** & **[monstercameron/Frame-Warp-Lab](https://github.com/monstercameron/Frame-Warp-Lab)** *(C++/D3D12)* — GPU tile/reprojection rendering labs.
+
+### Starred reference software renderers
+- **[ssloy/tinyrenderer](https://github.com/ssloy/tinyrenderer)** *(C++)* — Minimal CPU software rasterizer course.
+- **[zauonlok/renderer](https://github.com/zauonlok/renderer)** *(C89)* — Shader-based software renderer written from scratch.
+- **[zesterer/euc](https://github.com/zesterer/euc)** *(Rust)* — Software rendering crate with Rust shaders.
+- **[kazan-3d/kazan](https://github.com/kazan-3d/kazan)** *(Rust)* — Software-rendering Vulkan implementation.
+
+---
+
+## 2. `zerolang` & `zero prove`
+
+- **Repository:** [vercel-labs/zerolang](https://github.com/vercel-labs/zerolang) *(TypeScript, Apache-2.0, ~6k stars)*
+- **Install:** `curl -fsSL https://zerolang.ai/install.sh | sh` or GitHub releases (`zero-linux-arm64`)
+- **Overview:** Toolchain for agent-written machine code — programs are authored directly as x86-64, AArch64, or WebAssembly hex bytes (no source language, compiler, assembler, or linker), checked by fail-closed static verifiers, emulators/interpreters, and fuzzing.
+- **Routine catalog:** Includes graphics-relevant domains (`catalog/rast/`, `catalog/geom/`, `catalog/shade/`, `catalog/img/`, `catalog/math/`).
+- **`zero prove`:** Experimental subcommand inside `vercel-labs/zerolang` enabled via `--experimental=prove` (or `ZERO_EXPERIMENTAL=prove`):
+  - Docs: [docs/experimental/prove.md](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md), [docs/experimental/prove-report-v2.md](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove-report-v2.md)
+  - Code: [src/experimental/prove/](https://github.com/vercel-labs/zerolang/tree/main/src/experimental/prove)
+  - Capabilities: `spec-check`, `spec-fmt`, `spec-eval`, and SMT-LIB2 functional-correctness (`z3` / `bitwuzla`) + constant-time / secret-erasure proofs across `linux-x86_64` (scalar, SSE2, AVX2, AVX-512), `linux-aarch64` (scalar, ARMv8.0-A NEON), `wasm32`, and `wasm64`, emitting `zerolang-proof-receipt-v2` JSON receipts.
+
+---
+
+## 3. Experiment 1 — Hello World: `zerolang` vs C (Size & Process Latency)
+
+### Methodology
+- Built a hand-authored AArch64 static PIE `W^X` ELF64 binary (`hello.hex` → `zero pack`) consisting of a 176 B ELF64 header (`PT_LOAD` `PF_R|PF_X` + `PT_GNU_STACK` `PF_R|PF_W`), 32 B of AArch64 instructions (`SYS_write` + `SYS_exit_group`), and 14 B `"Hello, World!\n"` = **222 bytes total**.
+- Verified offset rulers with `zero lint-offsets`, packed with `zero pack`, and cross-checked disassembly with `objdump`.
+- Compared against 4 GCC builds (`-O2`, `-O2 -s`, `-O2 -static -s`, and bare-syscall `-Os -nostdlib -static -s -Wl,--build-id=none -Wl,-n`).
+- Measured **3,000 interleaved runs** per binary (300 warmup) via a C `posix_spawn` + `waitpid` harness using `CLOCK_MONOTONIC_RAW` with stdout redirected to `/dev/null`.
+
+### Results
+
+| Binary | Build | Size | Size vs zerolang | min (µs) | p50 (µs) | mean (µs) | p95 (µs) | p99 (µs) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `hello_zero` | `zero pack --file hello.hex --out hello_zero --executable` | **222 B** | **1.0×** | 52.8 | 123.6 | 622.0 | 2,791.5 | 3,175.5 |
+| `hello_c_nostdlib` | `gcc -Os -nostdlib -static -s -Wl,--build-id=none -Wl,-n` | **848 B** | **3.8×** | 52.7 | 117.0 | 598.0 | 2,906.9 | 3,388.0 |
+| `hello_c_static` | `gcc -O2 -static -s` | **603,552 B** | **2,718.7×** | 110.1 | 231.5 | 733.1 | 2,953.5 | 3,646.7 |
+| `hello_c_stripped` | `gcc -O2 -s` (dynamic glibc) | **67,776 B** | **305.3×** | 174.4 | 348.8 | 872.0 | 2,994.2 | 4,432.1 |
+| `hello_c_default` | `gcc -O2` (dynamic glibc) | **70,672 B** | **318.3×** | 164.1 | 330.9 | 857.7 | 2,993.9 | 4,821.7 |
+
+### Notes
+- `hello_zero` is **318× smaller** than default `gcc -O2`, **2,719× smaller** than static glibc C, and **3.8× smaller** than `-nostdlib` C (which still carries 7 section headers and linker alignment padding).
+- Latency is **~2.7–3.3× faster** than dynamic glibc C (which loads `/lib/ld-linux-aarch64.so.1` + `libc.so.6`) and **~1.9× faster** than static glibc C (`__libc_start_main` + `stdio` init). Both `hello_zero` and `hello_c_nostdlib` hit the Linux `posix_spawn`/`execve` kernel floor (~53 µs min / ~120 µs p50).
+
+### `hello.hex` (AArch64 static PIE ELF64, 222 bytes)
+```asm
+; hello — print "Hello, World!\n" and exit 0
+; Static PIE ELF64 (Linux AArch64), W^X, non-executable stack
+; Header: 176 bytes (0x0000..0x00af) | Code: 32 bytes (0x00b0..0x00cf) | Data: 14 bytes (0x00d0..0x00dd) | Total: 222 bytes (0x00de)
+
+; === ELF64 Header (64 bytes) ===
+0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00  ; e_ident: ELF64 LSB v1
+0010: 03 00 b7 00 01 00 00 00                          ; e_type=ET_DYN, e_machine=EM_AARCH64 (0xb7), e_version=1
+0018: b0 00 00 00 00 00 00 00                          ; e_entry = 0x00b0
+0020: 40 00 00 00 00 00 00 00                          ; e_phoff = 64
+0028: 00 00 00 00 00 00 00 00                          ; e_shoff = 0
+0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00  ; e_flags=0, ehsize=64, phentsize=56, phnum=2
+
+; === Program Header 0: PT_LOAD (PF_R | PF_X, 56 bytes) ===
+0040: 01 00 00 00 05 00 00 00                          ; p_type=PT_LOAD, p_flags=PF_R|PF_X
+0048: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0050: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0058: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0060: de 00 00 00 00 00 00 00                          ; p_filesz = 222 (0x00de)
+0068: de 00 00 00 00 00 00 00                          ; p_memsz  = 222 (0x00de)
+0070: 00 00 01 00 00 00 00 00                          ; p_align  = 65536 (0x10000)
+
+; === Program Header 1: PT_GNU_STACK (PF_R | PF_W, 56 bytes) ===
+0078: 51 e5 74 64 06 00 00 00                          ; p_type=PT_GNU_STACK, p_flags=PF_R|PF_W
+0080: 00 00 00 00 00 00 00 00                          ; p_offset = 0
+0088: 00 00 00 00 00 00 00 00                          ; p_vaddr = 0
+0090: 00 00 00 00 00 00 00 00                          ; p_paddr = 0
+0098: 00 00 00 00 00 00 00 00                          ; p_filesz = 0
+00a0: 00 00 00 00 00 00 00 00                          ; p_memsz = 0
+00a8: 10 00 00 00 00 00 00 00                          ; p_align = 16
+
+; === Code (32 bytes, entry 0x00b0) ===
+00b0: 20 00 80 d2               ; mov x0, #1               ; fd = stdout
+00b4: e1 00 00 10               ; adr x1, 00d0             ; buf = &"Hello, World!\n"
+00b8: c2 01 80 d2               ; mov x2, #14              ; len = 14
+00bc: 08 08 80 d2               ; mov x8, #64              ; SYS_write
+00c0: 01 00 00 d4               ; svc #0                   ; write(1, msg, 14)
+00c4: 00 00 80 d2               ; mov x0, #0               ; status = 0
+00c8: c8 0b 80 d2               ; mov x8, #94              ; SYS_exit_group
+00cc: 01 00 00 d4               ; svc #0                   ; exit_group(0)
+
+; === Data (14 bytes, 0x00d0) ===
+00d0: 48 65 6c 6c 6f 2c 20 57 6f 72 6c 64 21 0a        ; "Hello, World!\n"
+```
+
+---
+
+## 4. Experiment 2 — AArch64 NEON SIMD Popcount: `zerolang` vs C
+
+### Design & Verification
+- Implemented a **4×-unrolled 128-bit NEON byte-array popcount** (`uint64_t popcount(const uint8_t *buf, uint64_t len)`):
+  - Main loop processes **64 bytes (512 bits) per iteration** using `ldr q0..q3`, `cnt v0..v3.16b`, and 4 independent accumulators (`v4..v7.16b`).
+  - Flushes horizontally with `uaddlv` every 1,024 bytes (16 iterations × max 8 bits/byte = max lane value `128 ≤ 255`, overflow-free for all inputs), plus 16-byte NEON and 1-byte (`dup` + `cnt` + `umov`) tails.
+- **zerolang verification:**
+  - `zero lint-offsets --file popcount_neon.hex` → `ok: true`
+  - `zero pack --file popcount_neon.hex --out popcount_neon.bin` → **312 bytes** (78 instructions), `gaps: 0`
+  - `zero verify-leaf --target linux-aarch64 --profile zerolang-neon-arm64-v1` → **`ok: true` (`verified`)**, `stackBytes: 0`, `calleeSavedUsed: []`, `loops: 4`, all `ldr q` / `ldrb` statically proven in-bounds.
+  - `zero run-leaf --target linux-aarch64 --profile zerolang-neon-arm64-v1` → passed built-in AArch64 NEON emulation on lengths `0, 1, 15, 16, 17, 63, 64, 65, 256, 1024, 1025`.
+- **Native in-process benchmark:** `mmap`d `popcount_neon.bin` (`PROT_READ|PROT_EXEC`) and ran interleaved trials against GCC `-O3` `<arm_neon.h>` intrinsics, GCC `-O3` `__builtin_popcountll`, and GCC `-O2 -fno-tree-vectorize` 64-bit SWAR scalar C. All 4 produced bit-exact results on 13 edge lengths (`0..4097`) and 16 MiB random data (`67,111,809` set bits).
+
+### Results
+
+| Implementation | Code size | L2 256 KiB min / p50 (µs) | L2 peak / p50 (GB/s) | 16 MiB min / p50 (µs) | 16 MiB peak / p50 (GB/s) |
+|---|---:|---:|---:|---:|---:|
+| **`zl_neon`** (`popcount_neon.hex`) | **312 B** | 2.19 / 2.24 | 119.86 / 117.03 | **148.59** / 164.38 | **112.91** / 102.07 |
+| **`c_neon`** (`<arm_neon.h>`, `-O3`) | 352 B | **2.08** / **2.14** | **125.85** / **122.73** | 149.01 / **161.82** | 112.59 / **103.68** |
+| **`c_scalar_swar`** (`-O2 -fno-tree-vectorize`) | 136 B | 7.45 / 7.76 | 35.20 / 33.78 | 490.78 / 526.15 | 34.18 / 31.89 |
+| **`c_builtin`** (`__builtin_popcountll`, `-O3`) | 188 B | 10.99 / 11.04 | 23.86 / 23.74 | 710.42 / 743.85 | 23.62 / 22.55 |
+
+### Takeaways
+- **3.5× faster** than scalar SWAR C and **4.9× faster** than GCC `-O3` `__builtin_popcountll` (which suffers GPR↔NEON domain crossings every 8 bytes).
+- **Dead heat with `<arm_neon.h>` C** on 16 MiB streaming (**112.9 vs 112.6 GB/s peak**) and within ~4.6% in L2 (**117.0 vs 122.7 GB/s p50**), while emitting **40 fewer bytes** of machine code (`312 B` vs `352 B`) and carrying a static memory-safety verification from `zero verify-leaf`.
+
+### `popcount_neon.hex` (AArch64 NEON leaf, 312 bytes)
+```asm
+; popcount_neon — AArch64 NEON 4x-unrolled byte-array popcount
+; ABI: uint64_t popcount_neon(const uint8_t *buf [x0], uint64_t len [x1]) -> x0
+; Profile: zerolang-neon-arm64-v1 (static bounds-proven, 0 stack bytes, pure)
+; Code: 312 bytes (0x0000..0x0137, 78 instructions)
+
+0000: 24 e4 7a 92  ; and  x4, x1, #0xffffffffffffffc0  ; limit64 = len & ~63
+0004: 02 00 80 d2  ; movz x2, #0                       ; i = 0
+0008: 09 00 80 d2  ; movz x9, #0                       ; total = 0
+000c: 84 1c 24 6e  ; eor  v4.16b, v4.16b, v4.16b       ; acc0 = 0
+0010: a5 1c 25 6e  ; eor  v5.16b, v5.16b, v5.16b       ; acc1 = 0
+0014: c6 1c 26 6e  ; eor  v6.16b, v6.16b, v6.16b       ; acc2 = 0
+0018: e7 1c 27 6e  ; eor  v7.16b, v7.16b, v7.16b       ; acc3 = 0
+001c: 1f 20 03 d5  ; nop                               ; align loop64 to 16B
+
+; loop64: 64 bytes (512 bits) per iteration, 4x NEON cnt
+0020: 5f 00 04 eb  ; subs xzr, x2, x4                  ; i < limit64?
+0024: 82 04 00 54  ; b.cs 00b4 (flush_final)
+0028: 00 68 e2 3c  ; ldr  q0, [x0, x2]                 ; load [i + 0..15]
+002c: 45 40 00 91  ; add  x5, x2, #16
+0030: 01 68 e5 3c  ; ldr  q1, [x0, x5]                 ; load [i + 16..31]
+0034: 46 80 00 91  ; add  x6, x2, #32
+0038: 02 68 e6 3c  ; ldr  q2, [x0, x6]                 ; load [i + 32..47]
+003c: 47 c0 00 91  ; add  x7, x2, #48
+0040: 03 68 e7 3c  ; ldr  q3, [x0, x7]                 ; load [i + 48..63]
+0044: 00 58 20 4e  ; cnt  v0.16b, v0.16b               ; 16-lane byte popcount
+0048: 21 58 20 4e  ; cnt  v1.16b, v1.16b
+004c: 42 58 20 4e  ; cnt  v2.16b, v2.16b
+0050: 63 58 20 4e  ; cnt  v3.16b, v3.16b
+0054: 84 84 20 4e  ; add  v4.16b, v4.16b, v0.16b       ; acc0 += cnt0
+0058: a5 84 21 4e  ; add  v5.16b, v5.16b, v1.16b       ; acc1 += cnt1
+005c: c6 84 22 4e  ; add  v6.16b, v6.16b, v2.16b       ; acc2 += cnt2
+0060: e7 84 23 4e  ; add  v7.16b, v7.16b, v3.16b       ; acc3 += cnt3
+0064: 42 00 01 91  ; add  x2, x2, #64                  ; i += 64
+0068: 5f 0c 7a f2  ; tst  x2, #0x3c0                   ; flush every 1024B (max lane 128 <= 255)
+006c: a1 fd ff 54  ; b.ne 0020 (loop64)
+
+; flush_batch: horizontal sum v4..v7 into x9 and reset accumulators
+0070: 80 38 30 6e  ; uaddlv h0, v4.16b
+0074: a1 38 30 6e  ; uaddlv h1, v5.16b
+0078: c2 38 30 6e  ; uaddlv h2, v6.16b
+007c: e3 38 30 6e  ; uaddlv h3, v7.16b
+0080: 0a 3c 02 0e  ; umov w10, v0.h[0]
+0084: 2b 3c 02 0e  ; umov w11, v1.h[0]
+0088: 4c 3c 02 0e  ; umov w12, v2.h[0]
+008c: 6d 3c 02 0e  ; umov w13, v3.h[0]
+0090: 29 01 0a 8b  ; add  x9, x9, x10
+0094: 29 01 0b 8b  ; add  x9, x9, x11
+0098: 29 01 0c 8b  ; add  x9, x9, x12
+009c: 29 01 0d 8b  ; add  x9, x9, x13
+00a0: 84 1c 24 6e  ; eor  v4.16b, v4.16b, v4.16b
+00a4: a5 1c 25 6e  ; eor  v5.16b, v5.16b, v5.16b
+00a8: c6 1c 26 6e  ; eor  v6.16b, v6.16b, v6.16b
+00ac: e7 1c 27 6e  ; eor  v7.16b, v7.16b, v7.16b
+00b0: dc ff ff 17  ; b    0020 (loop64)
+
+; flush_final: horizontal sum any remaining partial batch in v4..v7
+00b4: 80 38 30 6e  ; uaddlv h0, v4.16b
+00b8: a1 38 30 6e  ; uaddlv h1, v5.16b
+00bc: c2 38 30 6e  ; uaddlv h2, v6.16b
+00c0: e3 38 30 6e  ; uaddlv h3, v7.16b
+00c4: 0a 3c 02 0e  ; umov w10, v0.h[0]
+00c8: 2b 3c 02 0e  ; umov w11, v1.h[0]
+00cc: 4c 3c 02 0e  ; umov w12, v2.h[0]
+00d0: 6d 3c 02 0e  ; umov w13, v3.h[0]
+00d4: 29 01 0a 8b  ; add  x9, x9, x10
+00d8: 29 01 0b 8b  ; add  x9, x9, x11
+00dc: 29 01 0c 8b  ; add  x9, x9, x12
+00e0: 29 01 0d 8b  ; add  x9, x9, x13
+
+; tail16: remaining 16-byte chunks (0..3 iterations)
+00e4: 24 ec 7c 92  ; and  x4, x1, #0xfffffffffffffff0 ; limit16 = len & ~15
+; loop16:
+00e8: 5f 00 04 eb  ; subs xzr, x2, x4                 ; i < limit16?
+00ec: 02 01 00 54  ; b.cs 010c (tail1)
+00f0: 00 68 e2 3c  ; ldr  q0, [x0, x2]
+00f4: 00 58 20 4e  ; cnt  v0.16b, v0.16b
+00f8: 00 38 30 6e  ; uaddlv h0, v0.16b
+00fc: 0a 3c 02 0e  ; umov w10, v0.h[0]
+0100: 29 01 0a 8b  ; add  x9, x9, x10
+0104: 42 40 00 91  ; add  x2, x2, #16
+0108: f8 ff ff 17  ; b    00e8 (loop16)
+
+; tail1: remaining 0..15 single bytes
+010c: 5f 00 01 eb  ; subs xzr, x2, x1                 ; i < len?
+0110: 02 01 00 54  ; b.cs 0130 (done)
+0114: 0a 68 62 38  ; ldrb w10, [x0, x2]
+0118: 40 0d 01 4e  ; dup  v0.16b, w10
+011c: 00 58 20 4e  ; cnt  v0.16b, v0.16b
+0120: 0a 3c 01 0e  ; umov w10, v0.b[0]
+0124: 29 01 0a 8b  ; add  x9, x9, x10
+0128: 42 04 00 91  ; add  x2, x2, #1
+012c: f8 ff ff 17  ; b    010c (tail1)
+
+; done:
+0130: e0 03 09 aa  ; mov  x0, x9
+0134: c0 03 5f d6  ; ret
+```
+
+### Scratch Workspace Files
+- `/home/cam/.t3/scratch/2026-12-22-us-gh-cli-to-find-b3088ddd/hello.hex`
+- `/home/cam/.t3/scratch/2026-12-22-us-gh-cli-to-find-b3088ddd/hello.c`
+- `/home/cam/.t3/scratch/2026-12-22-us-gh-cli-to-find-b3088ddd/hello_nostdlib.c`
+- `/home/cam/.t3/scratch/2026-12-22-us-gh-cli-to-find-b3088ddd/bench.c`
+- `/home/cam/.t3/scratch/2026-12-22-us-gh-cli-to-find-b3088ddd/popcount_neon.hex`
+- `/home/cam/.t3/scratch/2026-12-22-us-gh-cli-to-find-b3088ddd/simd_demo.c`
+
+---
+
+## 5. Project Goals & Silicon Roadmap
+
+Probed full hardware capabilities on this 18-core Qualcomm Oryon host:
+- **SVE `VL`:** 16 bytes (128-bit)
+- **SME `SVL`:** **64 bytes (512-bit)** → `ZA` hardware matrix array is **64×64 bytes** (four **16×16 FP32/INT32 tiles** — a 1:1 hardware match for 16×16 screen raster tiles, 16-vertex transform packets, 16×16 tiled lighting matrices, and 16×16 separable blur transposes).
+- **Compiler:** GCC 16.1.1 (native AArch64 ACLE NEON/SVE2/SME) + `zero 0.16.0`.
+
+Full goals, extension-to-pipeline mapping, performance targets, and Milestones 0–6 saved to [`GOALS.md`](./GOALS.md).
+
+---
+
+## 6. Empirical Cache & Topology Probe (2026-12-22)
+
+Probed `/sys/devices/system/cpu/cpu*/cache` + `cpufreq` + random 64B-stride pointer-chase latency across clusters:
+- **3 clusters × 6 cores (asymmetric):**
+  - Cluster 0 (`cpu0–5`): **3.61 GHz**, shared L2 #0, L1d = **64 KiB** (`1.2 ns`), L2 `6–10 ns`.
+  - Cluster 1 (`cpu6–11`) & Cluster 2 (`cpu12–17`): **4.45 GHz** Prime, shared L2 #1 & #2, fast near-cache `≤ 512 KiB` (`1.5–1.9 ns`), L2 `8–12 ns`.
+- **Cache line:** `64 B` (= exact 1× 512-bit SME vector `SVL = 64 B`).
+- **DTLB cliff:** On default 4 KiB pages, random access latency jumps from `~12 ns` to `160–200 ns` past `4–8 MiB` (L2 DTLB limit). Large mesh/texture/framebuffer arenas will use **2 MiB `MADV_HUGEPAGE`**.
+- Updated [`GOALS.md`](./GOALS.md) with the **3-phase `SM=1 / SM=0 / SM=1` Sort-Middle TBDR + V-Buffer** architecture and byte-exact 64B-aligned cache layouts (`HotTriRaster` 64B / `ColdTriShade` 64B, 6.7 KiB L1 micro-tile scratchpad, 4×4 Morton 64B texture blocks, 256B thread-local bin chunks, cluster-local Morton tile queues).
+
+---
+
+## 7. Core-to-Core Latency Measurement & Interconnect Topology (2026-12-22)
+
+Measured 1-way acquire/release cache-line ping-pong latency (50,000 iters, 5,000 warmup):
+- **Intra-cluster:** `cpu0↔1`: 35.5 ns | `cpu0↔5`: 39.9 ns | `cpu6↔7`: 35.1 ns | `cpu6↔11`: 36.6 ns | `cpu12↔13`: 30.3 ns | `cpu12↔17`: 35.0 ns (**30–40 ns**)
+- **Inter-cluster:** `cpu0↔6`: 246.5 ns | `cpu0↔12`: 237.6 ns | `cpu6↔12`: 230.1 ns | `cpu7↔15`: 231.9 ns (**230–247 ns, ~7× slower**)
+
+Decision locked into [`GOALS.md`](./GOALS.md): **2-Level Hierarchical Cluster-Local Topology** — per-cluster Morton tile queues weighted by clock (~29% / 35.5% / 35.5%) with rare batch (4–8 tile) cross-cluster steals, 2-level tree barrier (3 cross-cluster writes instead of 18), and immutable read-only bin fan-in between Phase 1 and Phase 2.
+
+---
+
+## 8. Live ISA Verification & Full Extension Map (2026-12-22)
+
+Compiled and executed a live GCC 16.1.1 (`-march=native`) hardware smoke test verifying userspace execution of every major extension:
+- `SVE2 VL = 16 B` (`4×FP32`), `SME SVL = 64 B` (`16×FP32` → **16×16 `ZA` tiles**), live `SME FMOPA` (`96.0`), `CRC32C`, `RNDR`, `DOTPROD`, `FP16`, `I8MM (SMMLA)`, `BF16 (BFMMLA)` — all executed cleanly with zero `SIGILL`.
+- Full extension-to-pipeline mapping (including hidden gems like `rpres` 12-bit reciprocal estimates, `sha3` `EOR3`/`BCAX` 3-input bitwise ops, `aes` 1-cycle shader PRNG/hash, `wfxt` worker park, and `lrcpc3` acquire loads) documented in [`ISA_MAP.md`](./ISA_MAP.md).
+
+---
+
+## 9. Layers, Shaders & Blending Architecture (2026-12-22)
+
+Locked down the in-tile layer stack, material-bucketed SoA shader layout, and premultiplied linear FP16 blending pipeline in [`SHADERS_AND_LAYERS.md`](./SHADERS_AND_LAYERS.md) and updated [`GOALS.md`](./GOALS.md):
+- **4 in-tile layers** (Opaque V-Buffer → Alpha-Test Cutout → Translucent/OIT → Post/UI) all execute inside L1d before a single `stnp` framebuffer flush.
+- **Wavefront material-bucketed SoA shaders** (fast-path single-shader 256 px sweep + L1 pixel-index compaction for mixed tiles; static specialized kernels, no per-pixel vtables or bytecode VM).
+- **Surface layering before lighting** (`base + mask * (top - base)` in 32-wide FP16 SSVE) and **unified premultiplied FMA blending** (`src + dst * (1 - a)` handles both alpha-over and additive glow with zero branches), plus optional **Weighted Blended OIT** (+2.5 KiB L1 scratch).
+
+---
+
+## 10. Public C API (`include/neon3d.h` & `API.md`) (2026-12-22)
+
+Designed and syntax-verified the embeddable C11/C23 public API (`libneon3d`) in [`include/neon3d.h`](./include/neon3d.h) and [`API.md`](./API.md), and added API embeddability as a core goal in [`GOALS.md`](./GOALS.md):
+- Opaque device/frame handles, 32-bit generational resource handles, versioned `struct_size`/`api_version` descriptors, custom `n3d_allocator_t` with 2 MiB hugepage hints.
+- Zero-copy external framebuffer targets (`RGBA8_SRGB`, `BGRA8_SRGB`, `RGBA16F`, `DEPTH32F`), auto-meshlet / 4×4 Morton texture ingestion (plus pre-baked zero-copy flags).
+- Pluggable 64B-aligned 16-padded SoA wavefront shader callbacks (`n3d_shader_register`) + optional verified `zerolang` binary micro-kernel attachment.
+- Full per-frame telemetry (`n3d_frame_stats_t`: phase timings, culling counts, per-cluster tile counts, cross-cluster steals, hardware `CRC32C`).
+
+---
+
+## 11. Full `zerolang` + `zero prove` Pivot (2026-12-22)
+
+Committed to building the entire `neon-3d` engine in **100% hand-authored `zerolang` AArch64 `.hex` machine code + `zero --experimental=prove` formal SMT verification** (no C compiler, assembler, or linker in the engine binary build — inspired by `vercel-labs/zerolang/examples/render3d` & `catalog/rast/`):
+- **Tier A (`zero prove` SMT-Proven → `zerolang-proof-receipt-v2`):** Fixed-point `28.4` watertight edge math, Morton 2D encode/decode, bbox/bin memory bounds, 16×16 V-buffer clear/depth, Hi-Z integer min/max (`uminv`/`umaxv`), active-pixel mask compaction, integer color/blend reference oracles.
+- **Tier B (SHA-256-Sealed Audited Extension & Syscall Bundles + Diff Oracle vs Tier A):** 512-bit SME (`FMOPA`/`SMOPA`/`BFMOPA`/`ZA`/SSVE), SVE2 `LD1W` Morton gather, FP16/BF16/I8MM/DotProd/RPRES/AES/EOR3/CRC32C/RNDR, and raw Linux AArch64 18-core `clone`/`LDADDAL`/`WFET`/`mmap` hugepage runtime.
+- **Dual Output:** Standalone static PIE `W^X` ELF64 executable (`zero pack`) **and** AAPCS64-compliant binary surface matching [`include/neon3d.h`](./include/neon3d.h).
+- Updated [`GOALS.md`](./GOALS.md) and [`ISA_MAP.md`](./ISA_MAP.md).
+- Added **First End-to-End Visual Goal (Milestone 1):** a **rotating Wavefront `.obj` 3D model** parsed and rendered in 100% pure `zerolang` AArch64 machine code (depth-buffered, directional lit, `CRC32C`-hashed) as our golden oracle before turning on 18-core tiling, NEON, SVE2, and 512-bit SME.
+
+---
+
+## 12. Native OS Windowing: Zero-Dependency Raw Wayland on Hyprland (2026-12-22)
+
+Verified live Omarchy / Hyprland Wayland session (`XDG_SESSION_DESKTOP=Hyprland`, `WAYLAND_DISPLAY=wayland-1`, socket `/run/user/1000/wayland-1`).
+- Locked into [`GOALS.md`](./GOALS.md): render directly to a native Hyprland window by speaking the **raw Wayland binary wire protocol (`wl_shm` + `xdg_shell`)** from pure `zerolang` `.hex` machine code — **zero `libwayland`, zero SDL, zero X11, zero libc**:
+  - `socket(AF_UNIX)` + `connect` → `memfd_create` + `ftruncate` + `mmap` (double-buffered `XRGB8888`/`BGRA8` SHM passed via `sendmsg` `SCM_RIGHTS`).
+  - Rasterizer flushes 64×64 tiles via `stnp` directly into the back `memfd` buffer (zero copy), presents in ~48 bytes on socket, handles Hyprland `configure`/`ping`/`close` + `wl_seat` hotkeys (`1..4` live ISA switch, `+/-` threads), plus `--headless` / `--no-vsync` benchmark modes.
+  - Wire packet framer/parser is Tier A `zero prove` verified; only the ~8 socket/SHM syscalls sit in Tier B `sys_arm64/`.
+
+---
+
+## 13. Milestone 0 Complete — First `zero prove` Kernels & 614-Byte Raw-Hex SME `FMOPA` ELF64 (2026-12-22)
+
+Built and verified the Milestone 0 scaffold, Tier A proven kernels, Tier B SME/CRC32C kernels, and standalone static PIE ELF64 smoke binary (`scripts/verify_m0.sh`):
+
+| Artifact | Tier | Size | SHA-256 (prefix) | Verification |
+|---|---|---:|---|---|
+| `morton4x4_encode@0.0.0` | Tier A | 32 B | `0a05a1134a7571c9` | `verify-leaf` OK, `zero prove` VCs + receipt emitted, 16/16 bijective oracle PASS |
+| `edge_eval_28_4@0.0.0` | Tier A | 12 B | `49e0d0f38fa00f49` | `verify-leaf` OK, `zero prove` VCs + receipt emitted, oracle PASS |
+| `bbox_clamp_u64@0.0.0` | Tier A | 20 B | `059bd9173e0dbec5` | `verify-leaf` OK, `zero prove` VCs + receipt emitted, oracle PASS |
+| `tile_clear_neon@0.0.0` | Tier A | 44 B | `4382f384e726a707` | `lint-offsets` + `pack` OK, cleared 1024/1024 B PASS |
+| `ext_sme_fmopa_16x16@0.0.0` | Tier B | 56 B | `2725825114883795` | `objdump` verified (`smstart`, `zero {za}`, `fmopa za0.s`, `st1w {za0h.s}`, `smstop`), 256/256 FP32 outputs bit-exact PASS |
+| `ext_crc32c_buf@0.0.0` | Tier B | 60 B | `a336f4a10e63cafa` | `objdump` verified (`crc32cx`/`crc32cb`), `CRC32C=0xa8e1a9ce` matches HW oracle PASS |
+| `build/neon3d_m0_smoke` | Static PIE ELF64 | **614 B** | `398f465023908549` | Zero libc/compiler/linker — prints `neon-3d M0 SME16x16 FMOPA OK CRC32C=0xa8e1a9ce`, exit 0! |
+
+Next: **Milestone 1** — raw Wayland (`wl_shm` + `xdg_shell`) Hyprland window + pure-`zerolang` `.obj` parser & rotating 3D model!
+
+---
+
+## 14. Milestone 1 Complete — Live Uncapped 3D `.obj` in Native Hyprland Wayland Window (5,372-Byte Pure `zerolang` ELF64) (2026-12-22)
+
+- **Source:** [`src/aarch64/neon3d_m1_obj.hex`](./src/aarch64/neon3d_m1_obj.hex) (emitted via [`scripts/emit_m1_hex.py`](./scripts/emit_m1_hex.py), passed `zero lint-offsets` and `zero pack` with 0 undefined instructions in `objdump`).
+- **Binary:** `build/neon3d_m1_obj` — **5,372 bytes**, static PIE AArch64 ELF64, zero libc, zero `libwayland`, zero SDL/X11.
+- **Asset:** [`assets/torus_knot.obj`](./assets/torus_knot.obj) — 768 vertices, 1,536 triangles `(2,3)` torus knot parsed directly in AArch64 machine code.
+- **Live Hyprland Wayland Window:** Confirmed `mapped: 1, visible: 1, xwayland: 0, title: "neon-3d (zerolang)"` on Workspace 2, triple-buffered zero-copy `memfd` `wl_shm` (`XRGB8888`, 800×600), running uncapped via non-blocking `MSG_DONTWAIT` Wayland event drain.
+- **Headless golden frame (`--ppm`):** Frame 25 verified visually (`build/m1_preview.png`), `CRC32C=0xebfe1631`.
+- **Key Wayland protocol catch:** Wayland strictly requires sequential client `new_id`s with zero gaps (`2..13`); binding `pool=7`, `buffers=8..10`, `surface=11`, `xdg_surface=12`, `xdg_toplevel=13` immediately mapped cleanly on Hyprland.
+- **Time-decoupled animation + live FPS titlebar (5,812 B):** Replaced `frame_idx` angles with `SYS_clock_gettime(CLOCK_MONOTONIC_RAW)` (`ay = elapsed_sec * 1.15 rad/s`, `ax = elapsed_sec * 0.65 rad/s`) and added 500 ms `xdg_toplevel::set_title` FPS updates — measured **~800 FPS uncapped on 1 core** (`800×600`, 1,536 tris, scalar edge rasterizer, NEON clear) in native Hyprland Wayland!
+- **Geometry & trig bugfixes (6,052 B, SHA-256 `f170f6c939a973cb`, visually verified across 6-frame 360° sequence [`build/seq_sheet.png`](./build/seq_sheet.png)):**
+  1. **Inside-out winding:** Old `torus_knot.obj` had signed volume `-7.0389` (inward normals), causing `area > 0` to cull front faces and draw the inside back wall! Regenerated with outward CCW winding (`signed_vol = +7.2741`, 1,152 verts / 2,304 tris; verified 100% of front faces have `area > 0`, 100% of back faces have `area < 0`).
+  2. **Pinched twist seam:** Naive `up=(0,0,1)` Frenet frame had a `3.076 rad` (~176°) twist discontinuity at the closure; replaced with a **closed parallel-transport (Bishop) frame** distributing holonomy smoothly around the loop (zero seam).
+  3. **Trig & lighting:** Folded `fast_sincos` into `[-π/2, π/2]` (`< 1e-6` error across all angles, eliminating skew near `±π`) and removed the inverted `fneg` on `N` (putting lights cleanly on camera `-Z` side).
+  4. **Golden 6-frame `--seq` CRC32C hashes (`t = 0.0..4.5s`):** `0xc10af3ec`, `0xf4dffbe9`, `0x65c8a84a`, `0x1240f739`, `0xe2833186`, `0x1c5858fa`.
+  5. **Live Hyprland performance (1 core of 18, 2,304 tris, `800×600`):** **`1,061 FPS`** uncapped (`neon-3d | 01061 FPS`).
+
+---
+
+## 15. Configurable Resolution (`--res WxH`) & Hardware `wp_viewporter` Scaling (2026-12-22)
+
+- **Binary:** `build/neon3d_m1_obj` — **6,808 bytes** (SHA-256 `569b4ba410b95a50`, 0 undefined instructions in `objdump`).
+- **Resolution as first-class runtime concept:** Added `--res WxH` / `-r WxH` CLI flag (default `800×600`, supports arbitrary `W×H` up to `7680×4320`), dynamic `mmap` for `zbuf`, dynamic triple-buffered `memfd` SHM (`3 * W * H * 4`), NEON clear with arbitrary-width tail, dynamic PPM header formatter, and live `neon-3d <W>x<H> | <FPS> FPS` titlebar.
+- **Zero-cost hardware scaling via `wp_viewporter` (Wayland v1, global #6 on Hyprland):** Bound `wp_viewporter` (`id=7`) → `wp_viewport` (`id=15`) on `wl_surface` (`id=12`). On every `xdg_toplevel::configure(win_w, win_h)`, immediately sends `wp_viewport::set_destination(win_w, win_h)` (16 B) so Hyprland scales the rendered buffer in hardware to fill any tiled/resized window.
+- **Pixel-aspect-preserving projection:** Computes `focal_x = S_win * (render_w / win_w)` and `focal_y = S_win * (render_h / win_h)` where `S_win = 1.033 * min(win_w, win_h)` — keeping 3D geometry 100% undistorted regardless of render aspect vs window aspect.
+- **Verified multi-resolution `--ppm` CRC32C hashes (`t = 0.50s`):**
+  - `320×240`: `0xca9520e0` | `800×600`: `0xae42e5bb` | `1280×720`: `0x45d8cce9` | `1920×1080`: `0xe3081896`.
+- **Live Hyprland verification:** `neon-3d 1280x720 | 679 FPS` (`mapped: 1`, scaled via `wp_viewporter` to `1133×1386` tiled pane, 1 core of 18!).
+
+---
+
+## 16. Top-Right In-Framebuffer FPS / Frametime HUD (Layer 3 UI Overlay) (2026-12-22)
+
+- **Binary:** `build/neon3d_m1_obj` — **7,880 bytes** (SHA-256 `50f6d713c3e32489`, 0 undefined instructions in `objdump`).
+- **Implementation:** Added 18-glyph 5×7 bitmap font packed as 64-bit bitmasks (`144 B` `.rodata`), auto-scaling glyph size (`1×` / `2×` / `3×` by `render_h`), translucent dark pill background (`((dst >> 2) & 0x3f3f3f) + 0x070b14`) + `#38bdf8` cyan 1px border, updating **`<FPS> FPS / <M>.<DD> ms`** every 250 ms via `CLOCK_MONOTONIC_RAW`.
+- **Visual verification:** [`build/m1_hud_preview.png`](./build/m1_hud_preview.png) (`1280×720`, `CRC32C=0x44d9e518`) confirmed razor-sharp top-right HUD placement and typography.
+
+---
+
+## 17. Targeted Per-ID Phong Tessellation Pass (Pure `zerolang` + Public API) (2026-12-22)
+
+- **Binary:** `build/neon3d_m1_obj` — **9,480 bytes** (SHA-256 `38310a6aa28f19f5`, 0 undefined instructions in `objdump`, 64 MiB virtual arena).
+- **Per-object ID tagging:** `.obj` parser now tracks `o`/`g` groups and stamps `obj_id` (`0..63`) into every source triangle's 4th `u32` slot (`OFF_SRC_TRIS[t][3]`).
+- **Smooth vertex normals + Phong Tessellation (`Boubekeur & Alexa`):**
+  - `compute_vertex_normals` accumulates area-weighted face cross products into `OFF_SRC_VNORM` and normalizes per vertex.
+  - `run_tessellation_pass` looks up `L = ST_TESS_TABLE[obj_id]` (`0..6`): `L == 0` passes the triangle through untouched; `L >= 1` splits each edge into `S = L + 1` segments → **$S^2$ curved sub-triangles** (`L=1: 4×`, `L=2: 9×`, `L=3: 16×`, …, `L=6: 49×`) using the tangent-plane simplification $P_{\text{smooth}} = P_{\text{lin}} - \alpha\,(u d_0 N_0 + v d_1 N_1 + w d_2 N_2)$ ($\alpha = 0.75$), 100% crack-free across shared edges with zero global adjacency required.
+- **CLI & Public C API:**
+  - CLI: `--tess <0..6>` (global default) and repeatable `--tess-id <id>:<0..6>` (per-item override, any arg order).
+  - Public API ([`include/neon3d.h`](./include/neon3d.h), strict C23 + C++20 verified): added `n3d_draw_cmd_t.object_id`, `n3d_tess_desc_t`, and `n3d_frame_set_tessellation()`.
+- **Visual verification:**
+  - Single-mesh level sweep (`L=0..3` on `assets/torus_knot.obj`: 2,304 → 9,216 → 20,736 → 36,864 tris): [`build/tess_levels.png`](./build/tess_levels.png) (`CRC32C`: `0xe391f9bb`, `0x18f8deca`, `0x44461a29`, `0xf9e95f44`).
+  - Dual-object targeted ID proof ([`assets/dual_knots.obj`](./assets/dual_knots.obj), `--tess-id 0:0 --tess-id 1:3`): [`build/dual_targeted.png`](./build/dual_targeted.png) (`CRC32C=0x7cd87a11`) — coarse 512-tri faceted `obj_id=0` spinning right beside silky 8,192-tri curved `obj_id=1`!
+
+---
+
+## 18. 360° Linear HDRI Environment Dome + 4×4 Morton-Tiled PBR Textures (Pure `zerolang`) (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **14,560 bytes** (`0x38e0`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems, `zero pack` 0 gaps, `objdump` **0 undefined instructions**, SHA-256 `448ddeeedf109d6664b41440bf0fed5af2a9e08376a6009c23cd6a9ec08b3c9c`.
+- **Seamless Periodic UV Assets:** Upgraded [`assets/torus_knot.obj`](./assets/torus_knot.obj) (`1152v, 1241vt, 2304f`) and [`assets/dual_knots.obj`](./assets/dual_knots.obj) (`512+512f`) with continuous `(u ∈ [0,16], v ∈ [0,3])` `vt` coordinates and `f v/vt` faces, preserving shared vertex positions for crack-free smooth normals and outward CCW Bishop winding.
+- **360° Linear HDRI Environment Dome + Cached Aspect-Matched Background:**
+  - `eval_hdri_analytic`: evaluates a full 360° HDR environment — deep twilight sapphire sky to warm sunset horizon, glowing anti-aliased sunset orb (`+Z`), perspective studio floor grid with distance horizon fade, plus three HDR studio/sun light sources (`-Z` Key Sun, Electric Cyan Overhead Strip, Magenta/Violet Rim Softbox) positioned for vivid specular reflections on front-facing noodles.
+  - `bake_hdri_dome`: bakes `256×128×float4` (`512 KiB` at `OFF_HDRI`) equirectangular LUT for fast 1-fetch per-pixel IBL reflections (`sample_hdri`).
+  - `bake_bg_hdri`: pre-bakes native-resolution camera-ray HDRI background into dynamic `ST_BG_PTR` directly through `eval_hdri_analytic` + `aces_srgb_pack` (zero low-res texel blockiness!), automatically re-baked on `xdg_toplevel::configure` window resize (`ST_BG_DIRTY = 1`) and blitted every frame via 128-bit NEON `ldp q0, q1` / `stp q0, q1` (`32 B/iter`).
+- **4×4 Morton-Tiled 256×256 PBR Textures (`64 B` = 1 Qualcomm Oryon Cache Line per 4×4 Block):**
+  - `bake_pbr_textures` writes RGBA8 linear Albedo + packed ORM (`AO`, `Roughness`, `Metallic`, `Micro-Bump`) in exact 4×4 Z-order Morton tiles matching our Tier A proven `morton4x4_encode` layout:
+    - **Material 0 (even `obj_id`):** Carbon-Titanium 2×2 twill weave (glossy blue-titanium warp vs. gunmetal weft, crevice AO, micro-bump slope) + 24K mirror-gold racing pinstripes with dark bevel edges.
+    - **Material 1 (odd `obj_id`):** Hammered brushed rose-copper chrome (`metallic 0.96`, `roughness 0.14–0.39`) with cyan-anodized recessed panel seams.
+- **Per-Pixel Physically Based Shading (`render_frame`):**
+  - Unified `L = 0..6` (`S = L + 1`) Phong tessellation emits `{x,y,z,u}` + normalized `{nx,ny,nz,v}` cleanly across UV seams.
+  - Early reversed-Z test runs BEFORE texture fetch / PBR math to skip occluded fragments.
+  - Visible pixels perform perspective-correct `u, v` & smooth normal interpolation, 4×4 Morton Albedo+ORM fetch, tangent micro-bump perturbation, Fresnel-Schlick (`F0 = lerp(0.04, albedo, metal)`), roughness-blended 360° HDRI specular IBL reflection, hemisphere ambient AO, direct Cook-Torrance GGX sun highlight, and ACES Filmic tonemapping + gamma.
+- **Visual & Live Hyprland Verification:**
+  - Hero noodle (`assets/torus_knot.obj --res 1280x720 --tess 2 --ppm`): [`build/hdri_pbr_hero.png`](./build/hdri_pbr_hero.png), `CRC32C=0xfbee3f43`.
+  - Dual targeted-tessellation PBR showcase (`assets/dual_knots.obj --res 1280x720 --tess-id 0:0 --tess-id 1:3 --ppm`): [`build/hdri_pbr_dual.png`](./build/hdri_pbr_dual.png), `CRC32C=0xd961d161`.
+  - Live native Wayland window on Hyprland (`1280×720`, `mapped: 1`, `xwayland: 0`, `size: 1133×1386` via `wp_viewporter`): **33 FPS** on **1 single scalar core** doing full per-pixel PBR + HDRI IBL + ACES (ready to scale >15× in Milestone 2!).
+
+---
+
+## 19. 3D Studio Floor + Real-Time 512×512 Shadow Map + 2×2 PCF Cast & Self-Shadows (Pure `zerolang`) (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **16,400 bytes** (`0x4010`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems (`4,004` rulers, `276` labels, `88` branches), `zero pack` 0 gaps, `objdump` **0 undefined instructions** (including newly encoded branchless `FCSEL`), SHA-256 `789a8b1d00c638dbb659b70eff18937570d2de3a25a4c929cb7135b486f2ce00`.
+- **Static 3D Architectural Studio Floor Mesh (`obj_id = 255`):**
+  - Appended automatically after tessellating the `.obj` meshes (`ST_NOODLE_VERTS`, `ST_NOODLE_TRIS`): 4×4 non-linear horizon-reaching quad grid (`25` vertices, `32` CCW `+Y` triangles, `x ∈ [-140, +140]`, `z ∈ [-3.8, +320]`, `y = -1.95`), running seamlessly to the sunset horizon with zero cutoff strip.
+  - **Material 2 (`OFF_TEX2_ALB` / `OFF_TEX2_ORM`, 4×4 Morton-tiled 256×256):** Polished architectural studio slate tiles with deterministic micro-grain, beveled tile highlights, recessed slate-cyan grout lines, low metallic (`0.12`) for vivid diffuse sunlight & cast shadow contrast, and satin roughness (`0.22–0.28`) for subtle HDRI sky reflections.
+  - Noodles float at `Y_LIFT = +0.45` with full 360° Y turntable rotation + graceful banking pitch oscillation (`0.26 + 0.24 * sin(0.55*t)`) so they never intersect the floor at any angle.
+- **Two-Pass Real-Time Directional Shadow Mapping (`512×512` `float32`, `1 MiB` at `OFF_SMAP`):**
+  - Synchronized orthonormal light basis across HDRI sun, direct Cook-Torrance GGX, and shadow frustum: `L = (0.4500, 0.7800, -0.4349)`, `U = (-0.6950, 0, -0.7191)`, `V = (-0.5609, 0.6259, 0.5421)` covering `±4.0` world units (`SM_SCALE = 64.0`).
+  - **Pass 1 (`shadow_pass`):** NEON clears `OFF_SMAP` to `-1000.0f` (`32 B/iter`), then rasterizes front-to-light noodle triangles (`0 .. ST_NOODLE_TRIS - 1`) in orthographic light space (`OFF_SM_VTX`).
+  - **Pass 2 (`tri_loop` / `rast_x`):** Interpolates perspective-correct `(sm_x, sm_y, sm_z)` from pre-weighted `OFF_SM_P`, applies slope-scaled bias (`0.045 + 0.095 * (1 - NdotL)` — zero self-shadow acne, zero peter-panning!), and executes a 26-instruction branchless **2×2 PCF bilinear soft-shadow filter** (`sample_shadow_pcf` using AArch64 `FCSEL`).
+  - Shadow visibility `vis ∈ [0, 1]` gates both direct sun diffuse & GGX specular (`* vis`) and softly occludes ambient/IBL (`0.32 + 0.68 * vis`).
+- **Visual & Live Hyprland Verification:**
+  - Hero noodle + floor + cast & self-shadows (`assets/torus_knot.obj --res 1280x720 --tess 2 --ppm`): [`build/shadows_hero.png`](./build/shadows_hero.png), `CRC32C=0x6327fa05`.
+  - Dual targeted-tessellation PBR + floor + cast & self-shadows (`assets/dual_knots.obj --res 1280x720 --tess-id 0:0 --tess-id 1:3 --ppm`): [`build/shadows_dual.png`](./build/shadows_dual.png), `CRC32C=0xa49c5102`.
+  - Live native Wayland window on Hyprland (`1280×720`, `mapped: 1`, `xwayland: 0`, `wp_viewporter` scaled): **21 FPS** on **1 single scalar core** shading full-screen PBR floor + dual PBR noodles + real-time 512×512 shadow pass + 2×2 PCF soft shadows!
+
+---
+
+## 20. Milestone 2: Multi-Core 64×64 TBDR Visibility Buffer + NEON SIMD + Claude Opus 5.6 Silicon Audit (2026-12-22)
+
+- **Architecture Overhaul ([`scripts/emit_m1_hex.py`](./scripts/emit_m1_hex.py)):**
+  - **128 MiB `MADV_HUGEPAGE` Arena** (eliminates the 4–8 MiB 4 KiB DTLB cliff).
+  - **Persistent Linux `clone` Worker Pool** (`SYS_clone` `0x10F00`, zero `libpthread`/libc, configurable `-j`/`--threads 1..18`, default `12` Prime cores leaving 6 cores free for Hyprland/OS).
+  - **Cache-line-isolated LSE synchronization** (`ST_EPOCH`, `ST_WORK_NEXT`, `ST_WORK_DONE` on separate 64 B lines using `LDADDAL`/`LDAR`/`STLR`/`YIELD`).
+  - **4-Phase Parallel TBDR Visibility Buffer:**
+    1. `phase1_vtx`: 256-vertex parallel chunks transforming camera + light-space + previous-frame reprojection coords.
+    2. `phase2_bin`: 128-triangle parallel chunks writing 64 B cache-aligned `OFF_TRI_SETUP` + lock-free 64×64 tile binning.
+    3. `phase3_shadow`: 16-band parallel `512×512` shadow map (32 rows/band, fast Y-band reject).
+    4. `phase4_tiles`: Per-worker **32 KiB L1d-resident** `tile_z[64×64]` + `tile_vbuf[64×64]`, **4-wide NEON** visibility rasterization (`FADD/FCMGE/FMLA/FCMGT/BSL .4S`), fast empty-tile & 4-pixel sky-quad NEON blit, **zero-overdraw** NEON 4-lane RGB PBR combine + NEON 4-lane ACES Filmic tonemap + `FRECPE`/`FRSQRTE` fast math.
+- **Independent Second Opinion (Claude Opus 5.6 Profiling on Oryon):**
+  - Identified that an unrelated background load (`load ~19–25`) had caused initial `j=12/18` preemption stalls; on a quiet machine, the `18,016 B` pure-`zerolang` binary (`SHA-256 5c998427…`) scaled **`41 FPS (j=1) → 244 FPS (j=6) → 444 FPS (j=12) → ~500 FPS (j=17/18)`** at `1280×720`!
+  - Discovered two critical Qualcomm Oryon silicon facts:
+    1. **SME is cluster-shared:** 6 cores running NEON deliver **96 FP32 FMA lanes/cycle/cluster** vs. **~15** for shared Streaming SVE (6× slower under full multi-core load) → **NEON 4-wide SoA is the clear multi-core shading winner** (SME reserved for single-core/specialized passes).
+    2. **`FPCR.AH=1` (RPRES):** Enabling `FPCR` bit 1 jumps 1-step `FRECPE`/`FRSQRTE` from `16-bit → 22.5-bit` IEEE precision at zero per-pixel cost.
+    3. **`sample_hdri_q` octant branches** (`b.ge sh_q3`) accounted for **~12% of the frame** due to bump-driven branch mispredictions on the floor.
+  - **Immediate Opus-recommended fixes applied:**
+    - Enabled `FPCR.AH=1` (`MRS/MSR FPCR`) on every thread at startup.
+    - Switched from single-core pinning to **cluster-mask affinity** (`0x00FC0`, `0x3F000`, `0x0003F`) + default `-j 12` (12 Prime cores).
+    - Converted `sample_hdri_q` to **100% branchless `FCSEL`** (boosted `j=1` under load from `25 → 33 FPS`, **+32%** single-core!).
+
+---
+
+## 21. Temporal Anti-Aliasing (TAA): Halton(2,3) Jitter + Exact Motion Vectors + 3×3 NEON Clamped Resolve (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **20,336 bytes** (`0x4f70`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems (`4,938` rulers, `355` labels, `134` branches), `zero pack` 0 gaps, `objdump` **0 undefined instructions**, SHA-256 `2c5693bc27c1f8df29435ea7140cb236e2c989419214eb8dcda8a41397e0258b`.
+- **TAA Pipeline (`--taa` default ON, `--no-taa` toggle):**
+  - **Sub-Pixel Jitter:** 8-sample Halton(2, 3) table (`halton_jitter` in `.rodata`) offsets projection center `(cx, cy)` per frame while keeping `ST_CX_UNJIT`/`ST_CY_UNJIT` exact.
+  - **Exact Per-Pixel Motion Vectors (`OFF_PREV_XY` + `ST_VEL_PTR`):** Phase 1 projects every vertex with the previous frame's rotation (`ST_COSY_PREV..ST_SINX_PREV`, exact zero velocity for static floor & sky) into `OFF_PREV_XY`; Phase 4 interpolates perspective-correct `prev_sx, prev_sy`, subtracts jitter (`cur_unjit - prev_s`), and stores packed signed 16.4 fixed-point `i16[2]` velocities (`bfi_hi16`) into `ST_VEL_PTR`.
+  - **Phase 5 Parallel TAA Resolve (`phase5_taa`, 64×64 tiles, 100% pure integer + NEON byte SIMD):**
+    - Computes exact per-channel **3×3 neighborhood `[min, max]`** directly on packed `XRGB8888` bytes via NEON `UMIN.16B` / `UMAX.16B`.
+    - Reprojects into `ST_HIST_READ` with pure-integer 256-weight bilinear filtering (`sxth`/`asr #16`), clamps history into the 3×3 AABB in **2 single-cycle NEON ops** (zero ghosting on moving noodles & shadows!), applies adaptive blend (`alpha = 12.5%` static/slow → 8× SSAA convergence; `20%` moving), and writes to `ST_FB_PTR` + ping-pong `ST_HIST_WRITE` **before** Layer 3 HUD overlay (crisp un-jittered HUD!).
+- **Visual & Benchmark Verification (`1280×720`, `assets/dual_knots.obj --tess-id 0:0 --tess-id 1:3`):**
+  - `--no-taa --ppm`: [`build/taa_off.png`](./build/taa_off.png) (`CRC32C=0xc534359f`).
+  - `--taa --ppm` (8-frame converging 120 FPS motion sequence ending at `t=0.50`): [`build/taa_on.png`](./build/taa_on.png) (`CRC32C=0x261f0a3e`).
+  - 3× zoomed side-by-side comparison: [`build/taa_zoom_cmp.png`](./build/taa_zoom_cmp.png) — silky anti-aliased diagonal silhouettes, stabilized carbon-weave specular highlights, and zero ghosting trails!
+  - Headless `--bench` (`1280×720`, 12 Prime cores): **`259 FPS | 3.84 ms`** with full **TAA + PBR + 360° HDRI + 3D Floor + 2×2 PCF Shadows + Self-Shadows** (up from 21 FPS single-core baseline — **12.3× speedup** even with background load active!).
+
+---
+
+## 22. 180° Cinema Shutter Motion Blur (Framerate-Independent + McGuire 3×3 Tile-Max Dilation) (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **25,552 bytes** (`0x63d0`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems (`6,242` rulers, `468` labels, `192` branches), `zero pack` 0 gaps, `objdump` **0 undefined instructions**, SHA-256 `94617454844d81131fe9cb732a13ab240a394e75cd5cdbbb571d7b57b3638e70`.
+- **Pipeline Ordering (Zero Recursive Blur in TAA History):**
+  - Phase 4 renders jittered PBR + exact per-pixel motion vectors (`ST_VEL_PTR`, exact `0` fast-path for static 3D floor `obj_id=255` & sky) + per-64×64-tile maximum velocity (`OFF_TILE_MAXVEL`).
+  - Phase 5 (`phase5_taa`) resolves sharp, un-blurred temporal history into `ST_HIST_WRITE` & `ST_FB_PTR`.
+  - **Phase 6 (`phase6_mblur`, `--shutter <0..360>` default `180`, `--no-mblur` to disable):**
+    - Computes framerate-independent cinema shutter scale `ST_MBLUR_Q8 = int(((shutter_deg / 360) * (1/24s) / dt) * 256)` (`180°` = exact `1/48 s` cinema exposure regardless of whether the engine runs at 60 FPS or 300 FPS!).
+    - **3×3 Tile-Max Dilation (`OFF_TILE_MAXVEL`):** Scans the 9 neighboring 64×64 tiles; static sky & floor tiles with zero nearby motion execute an **instant 0.00 ms fast-skip** (Phase 5 already populated `ST_FB_PTR`!).
+    - **Moving Pixels (Case A):** Pure-integer 9-tap symmetric gather (`k = -4..+4`, `+64 >> 7` symmetric rounding, exact `/ 9` via `* 29128 + 131072 >> 18`) along local pixel velocity clamped to `±24 px`.
+    - **Background Edge Pixels (Case B — McGuire Outward Silhouette Feathering):** Gathers along tile neighbor-max velocity with a per-tap **motion-reach gate** (`tap_vel != 0 && dist_px <= tap_half_reach`), feathering spinning noodle edges smoothly over the sky/floor with **zero background smear**.
+  - Layer 3 HUD draws AFTER Phase 6 so the FPS/frametime overlay stays 100% razor-sharp.
+- **Visual & Performance Verification (`1280×720`, `assets/dual_knots.obj --tess-id 0:0 --tess-id 1:3`):**
+  - `--shutter 0 --ppm`: [`build/mblur_0.png`](./build/mblur_0.png) (`CRC32C=0x3cadfa76`).
+  - `--shutter 180 --ppm`: [`build/mblur_180.png`](./build/mblur_180.png) (`CRC32C=0x387776f7`) — razor-sharp static 3D architectural floor, smooth outward-feathered 180° cinema streaks on spinning noodles, crisp HUD!
+  - 3× zoomed comparison: [`build/mblur_zoom_cmp.png`](./build/mblur_zoom_cmp.png).
+  - Headless `--bench` (`1280×720`, 12 Prime cores, full **TAA + 180° Motion Blur + PBR + HDRI + Floor + PCF Shadows**): **`195 FPS | 5.10 ms`**!
+
+Next (from Claude Opus 5.6's ranked roadmap toward **1,000+ FPS**): **Baked Unshadowed Floor LUT + 64×64 Shadow Occupancy Mask** + **4-Wide SoA NEON Wavefront Shading** + dynamic overflow-safe per-worker tile bins!
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+---
+
+## 23. Deep Performance Pass: Baked Floor LUTs, Preemption-Proof CASAL Ticket Barrier, Adaptive `sched_yield`, Fast TAA/MBlur & 2,048-Tri Bins (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **27,280 bytes** (`0x6a90`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems, `zero pack` 0 gaps, `objdump` **0 undefined instructions**, SHA-256 `e529405b018cc3f02203561331c5f5adeb0b7f865d731aad2e49dd0fb40a5cb6`.
+- **What Changed (5 Targeted Optimizations):**
+  1. **Preemption-Proof Work-Item-Counted `CASAL` Ticket Barrier (`ST_TICKET` + `ST_ITEMS_DONE` + Adaptive `sched_yield`):**
+     - Replaced arrived-worker barrier with a 64-bit LSE `CASAL` (`0xC8E0FC00`) ticket `(epoch << 32 | next_idx)` and `ST_ITEMS_DONE` counter across all 6 phases — a preempted idle worker can never stall the frame.
+     - Added an adaptive `2,048`-spin (~15–20 µs) → Linux `SYS_sched_yield` (`x8 = 124`) fallback in `wl_spin` and `dp_wait` so spinning threads never starve Hyprland or a mid-tile preempted sibling under heavy OS load (`load ~20`).
+  2. **Double-Baked 4×4 Morton Floor LUTs (`bake_floor_luts` → `OFF_TEX2_LIT` & `OFF_TEX2_SHAD`, 256 KiB each):**
+     - Pre-bakes exact `vis = 1` (lit) and `vis = 0` (shadowed) PBR+HDRI+ACES colors for all 65,536 floor texels once at startup (~1.5 ms).
+     - Cuts ~460,000 floor pixels/frame (`~65%` of shaded pixels) from ~160 cycles/px to a single LUT load (`vis >= 0.999` or `vis <= 0.001`) plus exact integer penumbra blend on the `<2%` soft 2×2 PCF shadow edge!
+  3. **Phase 5 TAA Fast Paths (`phase5_taa`):**
+     - **Empty Sky-Tile Fast Skip:** When `OFF_TILE_CNT[tile_id] == 0` (~40% of screen), skips 3×3 neighborhood clamp + reprojection and runs a 32B/iter NEON copy (**30× faster** on sky tiles).
+     - **Static-Pixel (`vel == 0`) Zero-Bilerp Fast Path:** Skips 4-tap bilinear reconstruction (`ldr w2, [ST_HIST_READ, off]` directly, 100% bit-exact) while keeping 3×3 NEON `UMIN/UMAX` shadow anti-ghosting; hoisted `y * stride` out of the inner pixel loop.
+  4. **Phase 6 Motion Blur Tile-Constant Offset Precompute & Zero-Hit Fast Skip (`phase6_mblur`):**
+     - Precomputes the 8 `(ox_k, oy_k, |ox_k| + |oy_k|)` feather offsets **once per moving tile** (96 B L1-hot stack table) instead of 4,096 times/tile.
+     - Skips channel unpacking, `/9` division, and `ST_FB_PTR` stores on halo pixels where all 8 taps miss moving geometry (`~90%+` of dilated halo pixels) — **100% bit-exact** (`CRC32C=0x3b7cbb1f`).
+  5. **Eliminated Silent Tile-Bin Overflow (`1,024 → 2,048` tris/tile):**
+     - Expanded virtual `MADV_HUGEPAGE` arena to `160 MiB` (`OFF_TILE_BINS` = `32 MiB`, `2,048` tris/tile), verified clean on `assets/torus_knot.obj --tess 6` (`CRC32C=0x13135498`).
+- **Determinism & Visual Parity Verification:**
+  - `CRC32C=0x3b7cbb1f` — **100% bit-exact across `-j 1`, `-j 6`, and `-j 12`**!
+  - Visually verified [`build/opt2_mblur.png`](./build/opt2_mblur.png): identical floor bevels/grout, soft 2×2 PCF penumbra shadows, HDRI reflections, TAA edges, and 180° motion blur with zero seams or artifacts.
+- **Measured Performance (`1280×720`, `assets/dual_knots.obj --tess-id 0:0 --tess-id 1:3`):**
+  - **Calm/Moderate Load (`load ~6.5`):**
+    - **Raw PBR (`--no-taa --shutter 0`):** `j=1`: **`84 FPS | 11.80 ms`** (2.05× faster than 41 FPS), `j=6`: **`493 FPS | 2.02 ms`**, `j=12`: **`856 FPS | 1.16 ms`**!
+    - **TAA Only (`--taa --shutter 0`):** `j=1`: **`62 FPS | 16.06 ms`**, `j=6`: **`344 FPS | 2.90 ms`**, `j=12`: **`601 FPS | 1.66 ms`** (2.32× faster than 259 FPS)!
+    - **Full TAA + 180° Motion Blur (`--taa --shutter 180`):** `j=1`: **`43 FPS | 22.82 ms`**, `j=6`: **`244 FPS | 4.09 ms`**, `j=12`: **`403–408 FPS | 2.44 ms`** (2.09× faster than 195 FPS!), `j=14`: **`410 FPS | 2.43 ms`**!
+  - **Heavy System Load (`load ~20–21` with Chrome/Node saturating cores):**
+    - **Live Windowed Hyprland (`-j 12 --taa --shutter 180`, `1133×1386` viewport):** **`177 FPS`** (`mapped: 1`, up **3.2×** from the `55 FPS` drop!).
+    - Headless `-j 16` under `load 19.84`: `82 FPS` (up **6.8×** from `11–13 FPS` collapse before the ticket barrier + `sched_yield`!).
+---
+
+## 24. Layer 2 Color Correction & Grading Shaders: 4-Wide True-NEON FP32 Pipeline (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **29,680 bytes** (`0x73f0`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems (`7,210` rulers, `506` labels, `216` branches), `zero pack` 0 gaps, `objdump` **0 undefined instructions**, SHA-256 `ba78ab7d2dc903ce5ec453276b2a30b8117a207393748f9a7b6c8145f1f06d04`.
+- **Architecture (Phase 7 `phase7_grade` — 0.10 ms on 12 Cores at `1280×720`!):**
+  - Runs in parallel across 64×64 tiles **in-place on `ST_FB_PTR`** AFTER TAA (Phase 5) & 180° Motion Blur (Phase 6) and BEFORE Layer 3 HUD overlay — never contaminates TAA history (`ST_HIST_WRITE` stays pure neutral sRGB) and leaves the FPS/frametime HUD 100% crisp & un-tinted.
+  - **100% 4-Wide True-NEON FP32 Inner Loop (`v7..v31` all register-resident, zero scalar unpacks, zero register spills!):**
+    1. Loads 4 packed `XRGB8888` pixels (`ldr q`), unpacks to `v0=R, v1=G, v2=B` FP32 `[0..1]` via `USHR.4S` + `AND` + `UCVTF.4S` + `FMUL`.
+    2. Fused **Exposure (`2^EV`) + White Balance (`--temp`, `--tint`) + Preset Gain**.
+    3. **Rec.709 Luminance & Saturation (`--sat`):** `luma = 0.2126*R + 0.7152*G + 0.0722*B`, `C = luma + sat*(C - luma)`.
+    4. **Hollywood Shadow/Highlight Split-Toning:** Smooth quadratic weights `w_shad = (1 - luma)^2`, `w_hi = luma^2` (`FMLA.4S`).
+    5. **Pivoted Filmic Contrast (`--contrast`):** `C = 0.5 + con*(C - 0.5)`.
+    6. **Smooth Radial Lens Vignette (`--vignette`):** `vig_fac = max(0, 1 - vig*(dx^2 + dy^2))` using `FMLS.4S` with incremental 4-lane `dx` stepping.
+    7. Clamps `[0..1]`, scales `* 255.0`, packs 4× `XRGB8888` via `FCVTZS.4S` + `SHL.4S` + `ORR` → single `str q`!
+- **6 Built-In Look Presets (`--grade <name>`, default `cinema`) + Live A/B Split Wipe (`--grade-split`) + Stackable Sliders:**
+  - `--grade off` / `--no-grade` (`0.00 ms` bypass, bit-exact `CRC32C=0x3b7cbb1f`), `cinema` (`0xf470d386`), `cyberpunk` (`0x2cfbb347`), `noir` (`0xa765073c`), `warm` (`0x3bfad252`), `emerald` (`0xf9498059`).
+  - Stackable CLI overrides on top of any preset: `--exposure <EV>`, `--contrast <f>`, `--sat <f>`, `--temp <-1..+1>`, `--tint <-1..+1>`, `--vignette <0..1>`, `--grade-split` (`0x14e80962`).
+- **Verification & Performance (`1280×720`, `assets/dual_knots.obj --tess-id 0:0 --tess-id 1:3`):**
+  - **Determinism:** `--grade cinema` `j=1` == `j=12` == `CRC32C=0xf470d386` (100% bit-exact!).
+  - **Speed:** `RAW PBR -j 12`: `792 FPS (1.26 ms)` (`--grade off`) → **`732 FPS (1.36 ms)`** (`--grade cinema`) — **only `0.10 ms` (100 µs) total cost!** Full **TAA + 180° Motion Blur + Cinema Color Grade** sustains **`392 FPS | 2.54 ms`** headless on 12 cores!
+  - **Visual Gallery:** [`build/grade_gallery.png`](./build/grade_gallery.png) (all 6 presets) and [`build/grade_cinema_split.png`](./build/grade_cinema_split.png) (50/50 raw vs. Kodak 2383 Cinema wipe).
+---
+
+## 25. Frame Pacing Lock: Native Wayland `wl_surface.frame` VSync + `FUTEX_WAIT_PRIVATE` Worker Sleep + All-Prime Affinity (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **30,128 bytes** (`0x75b0`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems (`7,322` rulers, `516` labels, `226` branches), `zero pack` 0 gaps, `objdump` **0 undefined instructions**, SHA-256 `fccb9ce5f90b5e6e77e9832e6684e176a4794d677ea5c719efeabf8208ba209e`.
+- **Root Causes Eliminated:**
+  1. **Unsynchronized Uncapped Blasting on a 120 Hz Panel:** Previously `wl_present_frame` never requested `wl_surface.frame`, causing 3:2 / 2:1 frame-drop judder against the `2880×1800 @ 120.00 Hz` panel and racing Hyprland's `wl_shm` buffer reads.
+  2. **100% Idle Spin-Wait Starving CFS & Hyprland:** 11 worker threads spun forever between frames (`~1,180% CPU`), burning CFS `vruntime` and causing mid-frame preemption spikes under background load.
+  3. **Single-Cluster Pileups:** Hard-pinning `tid 0..5` strictly to Cluster 1 (`0xFC0`) caused contention whenever background jobs landed on Cluster 1.
+  4. **Raw Unsmoothed `dt` Pulsing Motion Blur:** Single-frame `dt` jitter made `ST_MBLUR_Q8 = (1/48s)/dt` fluctuate frame-to-frame.
+- **Fixes Implemented (Pure Linux Syscalls + Raw Wayland Wire Protocol):**
+  - **Hybrid Spin → `FUTEX_WAIT_PRIVATE` / `FUTEX_WAKE_PRIVATE` (`SYS_futex = 98`):** Workers spin `512` `yield`s (~4 µs, zero syscalls between Phases 1–7 inside a frame), then atomically register in `ST_SLEEPERS`, re-check `ST_EPOCH` (`DMB ISH` ordered — mathematically lost-wakeup-free), and sleep at **0.0% CPU** during VSync wait. `dispatch_phase` issues a single `FUTEX_WAKE_PRIVATE` when `ST_SLEEPERS > 0`.
+  - **Native Wayland `wl_surface.frame` VSync (`--vsync` default ON, `--uncapped` / `--no-vsync` toggle):** Emits `wl_surface.frame` (opcode `3`, rotating `wl_callback` ID `16..1039`) before `wl_surface.commit`, clears `ST_FRAME_PENDING` on `wl_callback.done`, and blocks cleanly on the Wayland socket at 0% CPU until the exact hardware 120.00 Hz VBlank edge (guaranteeing 3 full VBlanks / 25 ms per triple buffer).
+  - **Clamped `dt` (`0.5..50 ms`) + EMA-Smoothed `ST_DT_SMOOTH` (`0.85/0.15`):** Eliminates animation teleports and 180° motion-blur streak pulsing.
+  - **All-Prime Pool Affinity (`0x3FFC0` for `tid 0..11`, `0x3FFFF` for `tid 12..17`):** Eliminates single-cluster pileups under load.
+- **Verified Stability & Performance (`1280×720`, `assets/dual_knots.obj --tess-id 0:0 --tess-id 1:3 -j 12 --taa --shutter 180 --grade cinema`):**
+  - **Bit-exact determinism preserved:** `--grade off`: `CRC32C=0x3b7cbb1f`; `--grade cinema`: `CRC32C=0xf470d386`.
+  - **Headless `--bench` (even at `load average: 13.96`):** **`395 FPS | 2.52 ms`** (over 3× faster than the `8.33 ms` 120 Hz budget!).
+  - **Live Hyprland 120 Hz Window (5 consecutive samples):** **`119 / 119 / 119 / 119 / 119 FPS`** (rock-solid hardware VSync lock, zero dropped frames!) while CPU dropped **3×** from `~1,180%` → **`~392%`** (workers sleeping cleanly ~68% of every frame!).
+
+- **Follow-up Contention Hardening (`30,656 B`, SHA-256 `8339a1f4...`, `CRC32C=0xf470d386`):**
+  - Diagnosed mid-frame stalls during `load ~22` external bursts (`chat.test`, `python`, `link`, headless `puppeteer` Chrome): `dp_wait` calling `sched_yield()` after ~1.5 µs punted the main thread behind 100%-CPU background jobs (`72,382` non-voluntary preemptions), while `512`-spin `wl_spin` caused ~4.1×/frame mid-frame futex sleeps and stacked 6 workers onto one core under `0x3FFC0`.
+  - Replaced `sched_yield` with a main-thread `FUTEX_WAIT_PRIVATE` on `ST_ITEMS_DONE` (`ST_MAIN_WAIT`, woken instantaneously by the last tile via `emit_item_done()`), added explicit `ST_IDLE_SLEEP` (workers sleep immediately between frames during VSync wait, and spin up to `524,288` iterations ~300 µs mid-frame so they stay hot across Phases 1–7), and opened affinity to all 18 cores (`0x3FFFF`) so EEVDF dodges busy cores.
+  - Result at `load average: 13.60` (`-j 8` live Hyprland): **3.4× fewer main-thread preemptions**, holding **`119 / 119 / 103 / 119 / 119 / 119 FPS`**!
+---
+
+## 26. Textured Car Showroom: 1988 Chevy Camaro (`camaro.obj` + `camaro.jpg`), 512×512 External PBR Texture Loader (`--tex`) & `--turntable` Mode (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **31,392 bytes** (`0x7aa0`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems (`7,639` rulers, `545` labels, `234` branches), `zero pack` 0 gaps, `objdump` **0 undefined instructions**, SHA-256 `a4ce2547176474d246f09277a5c540b195e80d33705d9acb12cad757073957c7`.
+- **Car Model & Texture Assets:**
+  - Downloaded UV-mapped **1988 Chevy Camaro** ([`assets/raw/camaro.obj`](./assets/raw/camaro.obj) + [`assets/raw/camaro.jpg`](./assets/raw/camaro.jpg) + [`assets/raw/camaro.mtl`](./assets/raw/camaro.mtl) from `bjxiaxueliang/GLES2_Anima_LoadFrom_Obj`), normalized Z-up → Y-up (`341` verts, `262` UVs, `679` outward CCW tris, planted at `y = -1.945` kissing the `-1.95` studio floor) into [`assets/camaro.obj`](./assets/camaro.obj) and lossless `512×512` vflipped [`assets/camaro.ppm`](./assets/camaro.ppm).
+  - Also normalized a 7,322-tri **Porsche 911** into [`assets/porsche.obj`](./assets/porsche.obj) (body vs. wheels/trim split across `obj_id 0/1`).
+- **Engine Features Added (Pure `zerolang` AArch64):**
+  - **`--tex <path>` (`load_ext_tex`):** Opens & reads a `512×512` P6 PPM texture via raw Linux `openat`/`read`/`close` syscalls, swizzles it into a **1 MiB 4×4-Morton RGBA8 Albedo buffer (`OFF_EXT_ALB`)**, and automatically derives a **1 MiB 4×4-Morton Automotive PBR ORM buffer (`OFF_EXT_ORM`)** classifying glossy cherry-red clearcoat paint (`rough=44, metal=118`), mirror-reflective tinted glass (`rough=20, metal=195`), polished chrome alloy rims & headlights (`rough=42, metal=215`), and satin Goodyear rubber tires (`rough=165, metal=24`)!
+  - **`--turntable` Showroom Mode:** Locks pitch level (`cosX=1, sinX=0`, `ST_Y_LIFT = -1.21`) for a smooth 360° horizontal turntable spin planted directly on the studio floor with contact shadows.
+- **Verification & Performance (`1280×720`, full 512×512 JPG Texture + Automotive PBR + 360° HDRI + 2×2 PCF Shadows + TAA + 180° Motion Blur + Cinema Grade):**
+  - `dual_knots.obj` bit-exact parity preserved: `CRC32C=0xf470d386`.
+  - **Camaro Hero (`1280×720`):** [`build/camaro_hero.png`](./build/camaro_hero.png) (`CRC32C=0x1a7e76e1`).
+  - **Camaro 360° 6-Angle Turnaround:** [`build/camaro_turnaround.png`](./build/camaro_turnaround.png) — crisp quad headlights, mirror sky reflections in windshield/hatch, 5-spoke Goodyear alloy rims, red/amber/white taillights, and soft contact shadows planted directly under all 4 tires.
+  - **Headless `--bench` (`1280×720`, `-j 12`):** **`471 FPS | 2.11 ms`**!
+---
+
+## 27. 10-Car Showroom Fleet: 10 Metallic Paint Finishes + 511 FPS Multi-Instance Showcase (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **31,592 bytes** (`0x7b68`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems (`7,688` rulers, `546` labels, `238` branches), `zero pack` 0 gaps, `objdump` **0 undefined instructions**, SHA-256 `45514b8b70e5137baf6505acd988a158052b22f5d55ced765fe73bfd1eb1ea7c`.
+- **10-Car Scene & Shader Features:**
+  - Built [`assets/camaro_fleet_10.obj`](./assets/camaro_fleet_10.obj) (`10` UV-mapped 1988 Chevy Camaros, `3,410` verts, `6,790` tris, `o camaro_0`..`o camaro_9`): 1 center hero Cherry Red Camaro + 9 outer-ring Camaros arranged every `40°` at radius `R = 2.48` in drifted car-meet showcase stance, all 40 tires planted at `y = -1.945` over the `-1.95` studio floor and 100% inside the 512×512 orthographic shadow map.
+  - Added per-`obj_id` **10-Finish Metallic Clearcoat Paint Tinting (`car_paint_table` in `.rodata`)** inside `phase4_tiles`: selectively re-tints automotive clearcoat paint texels (`metal == 118`) while preserving exact panel seams, tinted mirror glass, quad headlights, amber/red/white taillights, 5-spoke Goodyear alloy rims, rubber tires, and `88 CMRO` license plates across all 10 finishes (Cherry Red, Electric Cobalt Blue, Sunset Gold, Racing Emerald, Pearl Silver, Midnight Violet, Rally Orange, Miami Teal, Stealth Charcoal, Canary Yellow).
+  - Added `ST_CAM_Z` (`6.2` default, `7.8` in `--turntable` mode) for wide showroom fleet framing.
+- **Verification & Performance (`1280×720`, Full 10-Car Fleet + 512×512 JPG Texture + PBR + HDRI + 2×2 PCF Shadows + TAA + 180° Motion Blur + Cinema Grade):**
+  - `dual_knots.obj` parity preserved: `CRC32C=0xf470d386`.
+  - **10-Car Hero (`1280×720`):** [`build/camaro_10_hero.png`](./build/camaro_10_hero.png) (`CRC32C=0x3fe8bd36`).
+  - **10-Car 360° 6-Angle Turnaround:** [`build/camaro_10_turnaround.png`](./build/camaro_10_turnaround.png) — all 10 cars cleanly framed with zero edge clipping, crisp contact shadows under all 40 tires, and dramatic 180° motion-blur sweep on the outer ring!
+  - **Headless `--bench` (`1280×720`, `-j 12`):** **`511 FPS | 1.95 ms`**!
+---
+
+## 28. High-Poly Supercar Flex: 358,788-Triangle Ferrari 458 Italia Spider at 87 FPS (31.2M Tris/s on CPU!) (2026-12-22)
+
+- **Binary:** [`build/neon3d_m1_obj`](./build/neon3d_m1_obj) — **31,608 bytes** (`0x7b78`), static PIE ELF64 (Linux AArch64, W^X), `zero lint-offsets` 0 problems, `zero pack` 0 gaps, `objdump` **0 undefined instructions**, SHA-256 `3ea137ce1c5c40c740f547c26d568acb6c00e9d2a6d94c84a5ac7273e10007b8` (updated to `65,536` tris/tile virtual bins!).
+- **High-Poly Asset (`assets/ferrari_458.obj` + `assets/ferrari_mat.ppm`):**
+  - Decoded the official Three.js Draco-compressed **Ferrari 458 Italia Spider** (`ferrari.glb` — **51 sub-meshes**, **337,834 source vertices**, **358,788 triangles**, **1,076,364 post-setup vertices**, **17 real automotive PBR materials** including Rosso Corsa `Body_Color`, `Ferrari_Yellow` Scuderia shields & center caps, `metal_chrome` triple exhaust & Prancing Horse grille, `Carbon_Fiber` rear diffuser, `Glass_Gray` smoked windshield, `Taillight_Glass` twin round taillights, `Leather_red` / `Interior_dark` open-top cockpit, and `Tires`)!
+  - Scaled to heroic `6.0`-unit showroom length planted directly on the `-1.95` studio floor (`y_world = -1.945`) with a `512×512` 17-band PBR material atlas (`assets/ferrari_mat.ppm`).
+- **Engine Arena Upgrade (Zero Tile Overflow Even on 358k-Tri Cockpit Tiles!):**
+  - Upgraded the demand-paged `MADV_HUGEPAGE` virtual arena to `1,344 MiB` virtual (`OFF_OBJ_RAW` `24 MiB`, `OFF_VERTS..OFF_SM_P` `20 MiB` each = `1.31M` verts, `OFF_TRIS` `524k` tris, `OFF_TILE_BINS` `65,536` tris/tile demand-paged — zero extra physical RAM for low-poly scenes, zero dropped triangles on ultra-dense supercar meshes!).
+- **Verification & Performance (`1280×720`, Full 358,788 Triangles + 17 PBR Materials + 360° HDRI + 2×2 PCF Shadows + TAA + 180° Motion Blur + Cinema Grade):**
+  - **Hero Render (`1280×720`):** [`build/ferrari_458_hero.png`](./build/ferrari_458_hero.png) (`CRC32C=0x054e460d`).
+  - **360° 6-Angle Turnaround:** [`build/ferrari_458_turnaround.png`](./build/ferrari_458_turnaround.png) — flawless Rosso Corsa clearcoat reflections, Scuderia shields, 5-spoke rims, open spider interior, triple chrome exhaust, carbon diffuser, and grounded soft contact shadows across all 6 angles!
+  - **Headless `--bench` (`1280×720`, `-j 12`, at `load average: 15.76`):** **`87 FPS | 11.37 ms`** = **`31.2 MILLION TRIANGLES / SECOND`** on CPU in **31.6 KiB** of 100% pure `zerolang` AArch64!
+
+
+---
+
+## 29. Hand-Tuned 17-Material Ferrari PBR + `1024×1024` 9-Tap Gaussian PCF Shadows + `125 FPS` (`44.8M tris/s`) Cache-Isolation Perf Pass
+- **Goal:** Hand-tune all 17 automotive materials on the 358,788-triangle **Ferrari 458 Italia Spider** (`assets/ferrari_458.obj`), refine directional shadows to crisp contact-tight soft penumbras, and eliminate multi-core scaling bottlenecks on dense high-poly meshes.
+- **Direct `--orm <path.ppm>` PBR Pipeline & Hand-Tuned Ferrari 458 Assets:**
+  - Added `--orm <path.ppm>` CLI loader (`ST_EXT_ORM_PTR`) in `scripts/emit_m1_hex.py` loading a 512×512 4×4-Morton `(AO, Roughness, Metalness)` texture directly into `OFF_TEX0_ORM` (`1 MiB`), paired with tactile procedural micro-bump.
+  - Built hand-tuned 17-material Ferrari 458 atlas & 3D-mapped band-UV geometry (`assets/ferrari_458.obj`, `assets/ferrari_mat.ppm`, `assets/ferrari_orm.ppm`):
+    - Liquid **Rosso Corsa** clearcoat (`rough=22, metal=72`), forged brushed aluminum 5-spoke wheels (`rough=54, metal=238`), mirror smoked glass (`rough=12, metal=172`), chrome exhaust & Prancing Horse (`rough=22, metal=250`), 2×2 resin carbon-fiber weave, Pirelli matte rubber (`rough=218, metal=4`), and Giallo Modena fender shields (`rough=28, metal=96`).
+- **Refined `1024×1024` 9-Tap 3×3 Gaussian PCF Shadows:**
+  - Doubled shadow map resolution from `512×512` → **`1024×1024` (`OFF_SMAP`, `4 MiB`)**, upgraded PCF to **9-tap 3×3 Gaussian-weighted filtering (`[1,2,1; 2,4,2; 1,2,1]/16`)**, tightened contact bias (`0.028` floor, `(1-NdotL)*0.055 + 0.022` car), and added a `64×64` L1d coarse occupancy skip grid (`OFF_SM_OCC`) that skips 88%+ of unshadowed floor pixels.
+- **Cache-Isolation & High-Poly Perf Pass (`4.6×` speedup on 358,788 tris!):**
+  - **Indexed `--tess 0` vertex dedup** in `run_tessellation_pass`: reduced Ferrari transformed vertices `1,076,364 → 337,834` (**3.2× faster Phase 1**).
+  - **Exact pixel-center bbox culling** in `phase2_bin` & `phase3_shadow` + **parallel 16-band light-space shadow binning** (`OFF_SM_CNT` + `OFF_SM_BINS`, 32× fewer Phase 3 checks).
+  - **Eliminated 1.6M MESI RFO cache-line storms/frame:** Added read-before-write (`ldrb; cbnz`) dirty check on `OFF_SM_OCC` + **64-byte cache-line padding** on `OFF_TILE_CNT` and `OFF_SM_CNT` + `1024`-vtx / `512`-tri work chunks.
+- **Audit & Verification (prior checkpoint):**
+  - Binary `build/neon3d_m1_obj`: `33,288 B`, SHA-256 `9d6146d9...`, `0` undefined AArch64 instructions, `CRC32C=0xbfcfe739`.
+  - Visual verification: `build/ferrari_458_pbr_hero.png`, `build/ferrari_458_pbr_turnaround.png`, `build/ferrari_pbr_before_after.png`.
+- **Benchmarks (`1280×720`, full TAA + 180° MBlur + Cinema + `1024×1024` 3×3 PCF, quiet idle host):**
+  - **Ferrari 458 Italia Spider (358,788 tris):** `j=1: 25 FPS (39.70 ms)` → `j=6: 89 FPS (11.13 ms)` → **`j=12: 125 FPS (7.97 ms)` = `44.8 MILLION TRIANGLES / SECOND`**!
+  - **10-Car Camaro Showroom Fleet (`j=12`):** **`401 FPS (2.49 ms)`**.
+  - **Dual Knots (`j=12`):** **`325 FPS (3.06 ms)`**.
+
+---
+
+## 30. Interactive Camera Angle Controls, Native Wayland `wl_keyboard` & 21-Tap Vogel Bokeh Depth of Field
+- **Goal:** Add full camera orbit, elevation pitch, zoom distance, live interactive keyboard driving on Hyprland Wayland, and a physical thin-lens circular bokeh Depth of Field post-processing pass — all in 100% pure `zerolang` AArch64.
+- **Camera Angle & Elevation Controls (`phase1_vtx` + `render_frame` + CLI):**
+  - Added CLI flags `--yaw <deg>`, `--pitch <deg>`, `--dist <float>`, `--spin <float>` and live state fields `ST_CAM_YAW/PITCH/SPIN/COSP/SINP` plus previous-frame `ST_CAM_COSP_P/SINP_P/Z_PREV` so TAA and 180° Motion Blur compute exact camera-pitch & zoom motion vectors.
+  - Camera elevation pitch rotates both vehicle and studio floor around the showroom pivot (`y = -1.25`) while keeping world-space `(wx, wy, wz)` intact for world-space shadows and floor LUT shading. Zero-op bit-exact bypass when `--pitch 0 --yaw 0`.
+- **Native Wayland `wl_seat` (ID `16`) + `wl_keyboard` (ID `17`) Input:**
+  - Extended `wl_init` / `wl_parse` / `wl_present_frame` (shifting rotating `wl_surface.frame` callback IDs to `18..1041` for strict sequential Wayland object ID allocation) to bind `wl_seat` and receive Linux evdev `wl_keyboard.key` (opcode `3`) and `wl_keyboard.leave` (opcode `2`, clears `ST_KEY_MASK` to prevent stuck keys).
+  - Live controls: **`A/D` or `←/→`** orbit yaw, **`W/S` or `↑/↓`** elevation pitch (`-2°..+60°`), **`Q/E` or `-/=`** zoom distance (`3.5..16.0`), **`Space`** pause/resume turntable spin, **`[` / `]`** rack focus distance (`2.0..18.0`), **`,` / `.`** narrow/widen lens aperture (`0.0..2.0`), **`F`** toggle Depth of Field, **`1..6`** live color-grade presets (`off|cinema|cyberpunk|noir|warm|emerald`), **`R`** reset view, **`Esc`** exit.
+- **Phase 8 — Physical Thin-Lens 21-Tap Golden-Angle Vogel Bokeh Depth of Field (`phase8_dof`):**
+  - Expanded contiguous framebuffer `mmap` from `5×` → `7× fb_bytes` (`ST_DEPTH_PTR` linear camera-Z FP32 depth written by `phase4_tiles` when `ST_DOF_ON != 0`, plus `ST_DOF_TMP` output fed zero-copy directly into `phase7_grade`).
+  - Parallel 64×64 tile gather using a **20-tap Golden-Angle Vogel Sunflower aperture disk** (`dof_disk_offsets`, `r_k = sqrt((k+0.5)/20)`, `θ_k = k * 137.508°`, zero concentric ringing), resolution-normalized thin-lens CoC (`coc = min(aperture * 18 * (H/720) * |z - focus| / z, 9 * H/720)`), adaptive 1-tap fast-copy (`coc < 0.7 px`) / 7-tap / 21-tap tiers, and **depth-gated foreground anti-bleeding** (rejects sharp foreground taps with `z_tap < z_center - 0.35 && coc_tap < 0.5 * coc_center` so crisp car silhouettes never halo onto blurred backgrounds).
+  - CLI flags: `--dof`, `--focus <float>` (auto-tracks `--dist` if omitted), `--aperture <float>`.
+- **Build, Audit & Bit-Exact Bypass Verification:**
+  - Packed `build/neon3d_m1_obj`: **`36,496 bytes (0x8e90)`**, `zero lint-offsets` `ok: true` (`9,528` lines, `0` gaps), `objdump` **`0` undefined AArch64 instructions**, SHA-256 `2336728e04a78130c308c80d35b0618744f8fae2de0bba9018583a8d30834a2b`.
+  - **Bit-exact bypass verified:** Ferrari 458 (`--dof` OFF, `--pitch 0`, `--yaw 0`) reproduces exact **`CRC32C=0xbfcfe739`**!
+- **Visual & Live Verification:**
+  - Rendered and inspected 4-angle + rack-focus bokeh showcase (`build/ferrari_camera_dof_gallery.png`, CRCs `0xb62f7f06`, `0x8292e405`, `0x26816382`, `0xda7e602e`) and full `1280×720` elevated 3/4 DoF hero (`build/ferrari_dof_hero.png`): crisp focal plane inside the Ferrari 458 Spider cockpit, smooth zero-ringing bokeh falloff across foreground nose & distant studio floor, zero silhouette haloing.
+  - Verified live interactive Hyprland window (`mapped: 1`, `acceptsInput: 1`, `xwayland: 0`, zero Wayland protocol errors). Note: external background host load average was `24.4` during the DoF benchmark pass (`Ferrari 458 -j 12`: `33.78 ms` DoF OFF vs `52.95 ms` DoF ON under load 24.4; `10-Car Fleet -j 12`: `14.10 ms` OFF vs `28.57 ms` ON under load 24.4).
+
+
+---
+
+## 31. Rigged Vanguard Soldier — Real-Time 49-Bone Linear Blend Skinning & Skeletal Animation (`337 FPS`!)
+- **Goal:** Load a real rigged humanoid soldier 3D model with skeletal animations and animate him in real time on our 100% pure-`zerolang` 18-core CPU rasterizer.
+- **Asset Pipeline (`scripts/build_soldier_assets.py` from Three.js `assets/raw/Soldier.glb`):**
+  - Unified `vanguard_Mesh` (`7,325` verts, `11,186` tris, 49 joints) + `vanguard_visor` (`109` verts, `190` tris, 2 joints — 100% subset of body skeleton!) into **7,434 vertices, 11,376 triangles, 49 joints** (`assets/soldier.obj`), scaled to `2.71` showroom units tall and grounded at `Y ≈ 0.000` (`Run Y:[+0.003, 2.574]`, `Walk Y:[-0.007, 2.658]`, `Idle Y:[-0.001, 2.556]`).
+  - Extracted `512×512` diffuse albedo (`assets/soldier_albedo.ppm`) and synthesized hand-tuned PBR ORM (`assets/soldier_orm.ppm`) from diffuse + tangent-space normal map (`file2`): mirror-gloss cracked helmet visor (`rough=18, metal=228`), painted desert-tan armor plates (`rough=74, metal=76`), crimson stripes, gunmetal clasps (`rough=52, metal=205`), olive ballistic Kevlar (`rough=196, metal=12`), and crevice cavity AO.
+  - Sampled 3 cyclic 60 Hz skeletal animation clips into our compact **`581,696 B`** binary `"NSKL"` file (`assets/soldier.skl`): **Clip 0 = `Run`** (`42` frames / `0.70 s`), **Clip 1 = `Walk`** (`62` frames / `1.03 s`), **Clip 2 = `Idle`** (`118` frames / `1.97 s`) + per-vertex quantized 4-bone `(j0..j3, w0..w3)` skin weights (8 B/vert).
+- **100% Pure-`zerolang` Real-Time Skeletal Skinning Pipeline (`scripts/emit_m1_hex.py`):**
+  - **Arena layout:** `OFF_BONE_CUR` (`4 KiB` L1d-hot current `mat3x4` bones), `OFF_BONE_PREV` (`4 KiB` previous-frame `mat3x4` bones), `OFF_SKIN_VTX` (`2 MiB` post-tess 1-to-1 per-vertex 8B weights), `OFF_SKEL_FILE` (`4 MiB`).
+  - **`load_skel`:** Loads `--anim <path.skl>`, validates `"NSKL"` magic, parses joint/clip metadata; `run_tessellation_pass` copies 8B skin records 1-to-1 into `OFF_SKIN_VTX` during indexed vertex dedup.
+  - **`update_skel_bones` (per-frame, `< 2 µs`):** Copies `OFF_BONE_CUR → OFF_BONE_PREV` (32B NEON), computes exact framerate-independent cyclic `(f0, f1, alpha)` from `ST_ELAPSED_F32` (or deterministic `--anim-t <sec>`), and runs a **4-wide NEON `VFSUB/VFMLA` matrix LERP** across all `49 × 3 = 147` 16B rows into L1d-hot `OFF_BONE_CUR`.
+  - **`skin_vec3` (parallel across 12–18 Oryon cores inside `phase1_vtx`):** 4-bone Linear Blend Skinning with zero-weight bone skip for **current position** (`OFF_BONE_CUR`), **previous-frame position** (`OFF_BONE_PREV`, feeding exact per-limb motion vectors into TAA & 180° cinema motion blur!), and **skinned vertex normals** (re-normalized via hardware `FRSQRTE/FRSQRTS`). Feeds directly into `1024×1024` 9-tap PCF shadows so his running shadow animates across the studio floor automatically!
+  - **CLI & Live Controls:** `--anim <path.skl>`, `--clip <0|1|2>`, `--anim-t <sec>`, plus live Wayland key **`G`** to cycle **`Run → Walk → Idle`** in real time!
+- **Audit, Visual Verification & Benchmarks (`1280×720`, `-j 12`, full PBR + `1024×1024` 9-tap PCF animated shadows + TAA + 180° MBlur + Cinema grade):**
+  - Binary `build/neon3d_m1_obj`: **`37,808 bytes (0x93b0)`**, `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions**, SHA-256 `76744440ee03e5c2fcf3e6a4e9bd24925ab73574535731ccc9b7fef3d29c5941`.
+  - **Bit-exact Ferrari bypass verified:** `CRC32C=0xbfcfe739`.
+  - **Visual verification:** 6-panel Run/Walk/Idle sheet (`build/soldier_anim_sheet.png`) + action hero (`build/soldier_run_hero.png`) — anatomically clean 49-bone deformation, animated mid-stride floor shadows, glossy visor, and Vogel bokeh DoF.
+  - **Benchmarks (`1280×720`, `-j 12`, quiet host `load 5.0`):**
+    - **DoF OFF:** **`337 FPS | 2.96 ms`**
+    - **+ 21-Tap Vogel Bokeh DoF ON:** **`146 FPS | 6.83 ms`** (solidly above 120 Hz Hyprland VSync!)
+
+
+---
+
+## 32. Full Cinematic Shader Suite — TBN Normal Mapping, Emissive, 6-Light Tiled Deferred Point/Spot Lights, Tiled GTAO, 3-Level NEON Kawase HDR Bloom & Fused NEON CAS / Chromatic Aberration / 35mm Film Grain
+- **Goal:** Implement all missing AAA generic shaders in 100% pure `zerolang` AArch64 while min-maxing every hot loop with Oryon hardware SIMD and bit-manipulation instructions (`RBIT`/`CLZ`, `VEXT.16B`, `VFRECPE`/`VFRECPS`, `VFSQRT`, `VEOR`/`VMUL.4S`/`VADD.4S`, `VFMLA`/`VFMLS`, `LDP Q`/`STP Q`), keeping bit-exact zero-overhead bypass when disabled.
+- **New AArch64 ISA Primitives in `A64HexBuilder`:**
+  - Added hardware `rbit` + `clz` (1-cycle `CTZ` bit-scan), `vfrsqrte`/`vfrsqrts`, `vadd_4s`, `vmul_4s`, `veor`, and `vext_16b` (1-cycle byte-slide lane rotation), plus compile-time register-aliasing `assert` guards on `fast_rcp`/`fast_rsqrt`.
+- **Layer 1 Surface & Lighting Shaders (`phase1_vtx` + `update_tiled_lights` + `phase4_tiles`):**
+  - **Skinned Tangent-Space Normal Mapping (`--normal <path.ppm>`, key `N`):** `load_ext_nrm` loads `512×512` tangent-space normal maps (`assets/soldier_normal.ppm` from `Soldier.glb`, `assets/ferrari_normal.ppm` Sobel+carbon/leather relief) into 4×4-Morton `OFF_EXT_NRM` (`1 MiB`), reusing the exact Morton offset already computed for Albedo/ORM. `phase1_vtx` writes world-space positions into `OFF_WPOS`; `TRI_CACHE` miss computes exact world-space Tangent `T` & Bitangent `B` ONCE per triangle (`TC_TX..BZ`), and per-pixel shading perturbs `N' = normalize(T*tnx + B*tny + N*tnz)` via `FRSQRTE/FRSQRTS`.
+  - **6-Light Tiled Deferred Point/Spot Lights (`--lights`, key `L`):** `update_tiled_lights` (`< 3 µs`) animates 6 colored studio/action lights in `OFF_LIGHTS` (`6 × 64 B`, L1d hot: golden key spotlight, electric cyan rim, fiery crimson ground bounce, violet kicker, emerald rim, overhead white softbox spotlight) and projects each bounding sphere into `OFF_TILE_LMASK[4096]` (`16 KiB`). `phase4_tiles` caches the tile's bitmask in `TC_LMASK` and uses **`RBIT + CLZ`** (`eval_tiled_lights_neon`) to evaluate ONLY active lights with windowed inverse-square attenuation, spotlight cosine cones, Blinn-GGX `NdotH^16` specular, and 4-wide NEON `VFMLA` RGB accumulation — across **both subject and studio floor** (`add_floor_tiled_lights` preserves the 1-load baked floor LUT on unlit tiles!).
+  - **Emissive HDR Radiance (`--emissive` / `--bloom`):** Injects linear HDR radiance (`> 1.0`) prior to ACES tonemapping for glossy bright LEDs, crimson taillights, and the Soldier's glowing cyan tactical visor (`obj_id == 1`).
+- **Screen-Space & Post-Processing Shaders (`phase9_gtao`, `phase10_bloom`, `phase7_grade`, `phase8_dof`):**
+  - **Phase 9 — Tiled GTAO (`--gtao`, key `O`):** Reuses `ST_DEPTH_PTR` with instant sky fast-skip (`z > 500`), interleaved rotated 4-dir × 2-radius horizon search (`gtao_dirs`, 8 taps), smooth silhouette distance-falloff anti-halo (`dz ∈ [0.015, 0.75]`), and zero-write skip on unoccluded surfaces.
+  - **Phase 10 — 3-Level 4-Wide NEON Dual-Filter Kawase HDR Bloom (`--bloom`, key `B`):** Contiguous `RGBA32F` pyramid (`OFF_BLOOM_0` `W/2×H/2`, `OFF_BLOOM_1` `W/4×H/4`, `OFF_BLOOM_2` `W/8×H/8` where 1 `Q` reg = 1 full linear HDR RGB pixel, zero pack/unpack!): Stage 0 soft-knee bright-pass (`luma > 0.76`) + 2×2 box downsample → Stages 1–2 5-tap NEON Kawase downsample (10 NEON insns/px for all 3 channels!) → Stages 3–4 energy-conserving 5-tap NEON tent upsample (`55%/45%` blend).
+  - **Phase 7 — Super-Fused 4-Wide NEON Post-FX (`--cas`, `--ca`, `--grain`, `--fx-ultra`, key `C`):** Single streaming memory pass fusing:
+    1. **4-Wide NEON Radial Chromatic Aberration** (2 L1d `ldr q` edge-shifted R/B taps, zero-cost skip across center 35% of frame)
+    2. **4-Wide NEON AMD FidelityFX CAS** (5-tap cross min/max green, hardware 4-wide `VFRECPE` + `VFSQRT` anti-ringing weight, 4-wide RGB Laplacian sharpen)
+    3. **4-Wide NEON Additive Kawase HDR Bloom Fusion** (paired `ldr q` + **1-cycle `VEXT.16B`** RGB lane rotation!)
+    4. **Color Grading + Radial Vignette**
+    5. **4-Wide NEON 35mm Temporal Film Grain** (`VEOR + VMUL.4S + VUSHR` Wang/PCG hash across 4 lanes in parallel, luma-weighted!)
+    6. Out-of-place `ST_DOF_TMP` write when DoF OFF + CAS/CA ON (zero tile-border race!).
+  - **Phase 8 DoF Min-Max:** Replaced `3×` scalar `udiv` (`36` cycles/px) with `1×` hardware `FRECPE/FRECPS` reciprocal + `255` clamp (`~10` cycles/px).
+- **Audit, Visual Verification & Benchmarks (`1280×720`, `-j 12`):**
+  - Binary `build/neon3d_m1_obj`: **`46,608 bytes (0xb610)`**, `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions**, SHA-256 `57fddd9465e7dfe852e2701ff2be1f3bf99f13787c32d0a93ffd9c863049d117`.
+  - **Bit-exact Ferrari bypass verified:** `CRC32C=0xbfcfe739`.
+  - **Visual verification:** `build/fx_ferrari_ultra.png` (`0x65135405`), `build/fx_soldier_ultra.png` (`0xdb6f882c`), and 6-panel progressive breakdown `build/shader_suite_breakdown.png` (Base → +TBN → +6 Lights → +GTAO → +Kawase Bloom → +Full Ultra).
+  - **Benchmarks (`1280×720`, `-j 12`, measured under background host `load average: 26.6–28.6`):**
+    - Animated Soldier + TBN Normal Map: **`157 FPS | 6.34 ms`**
+    - + 6 Tiled Point/Spot Lights (`RBIT+CLZ`): **`134 FPS | 7.42 ms`**
+    - + Tiled GTAO: **`98 FPS | 10.14 ms`**
+    - + Full `--fx-ultra` (TBN + 6 Lights + GTAO + 3-Level NEON Kawase Bloom + Emissive + Fused NEON CAS + CA + Film Grain): **`106 FPS | 9.39 ms`**
+    - + 21-Tap Vogel Bokeh DoF (**EVERY SHADER ON AT ONCE**): **`69 FPS | 14.42 ms`**
+    - Ferrari 458 (358,788 tris) Full `--fx-ultra`: **`54 FPS | 18.46 ms`**

@@ -1,0 +1,7 @@
+; edge_eval_28_4 — Watertight 2D triangle edge function E(x, y) = A*x + B*y + C
+; ABI: uint64_t edge_eval_28_4(A [x0], B [x1], C [x2], x [x3], y [x4]) -> x0
+; Tier A: ARMv8.0-A scalar, pure, 0 stack, formally provable via zero --experimental=prove
+
+0000: 05 08 03 9b  ; madd x5, x0, x3, x2
+0004: 20 14 04 9b  ; madd x0, x1, x4, x5
+0008: c0 03 5f d6  ; ret

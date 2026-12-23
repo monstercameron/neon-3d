@@ -1,0 +1,6 @@
+# Temporary uncompressed PPM frame dumps & debug intermediates
+build/*.ppm
+build/dbg_*
+__pycache__/
+*.pyc
+*.o

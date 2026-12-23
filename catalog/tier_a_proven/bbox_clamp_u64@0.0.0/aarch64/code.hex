@@ -1,0 +1,9 @@
+; bbox_clamp_u64 — Branchless unsigned coordinate clamp to [lo, hi]
+; ABI: uint64_t bbox_clamp_u64(val [x0], lo [x1], hi [x2]) -> x0
+; Tier A: ARMv8.0-A scalar, pure, 0 stack, formally provable via zero --experimental=prove
+
+0000: 1f 00 01 eb  ; subs xzr, x0, x1
+0004: 20 30 80 9a  ; csel x0, x1, x0, lo
+0008: 1f 00 02 eb  ; subs xzr, x0, x2
+000c: 40 80 80 9a  ; csel x0, x2, x0, hi
+0010: c0 03 5f d6  ; ret
