@@ -317,7 +317,7 @@ class A64HexBuilder:
 # =========================================================================
 # 1.38 GiB Virtual Arena Layout (MADV_HUGEPAGE — 32 MiB OBJ, 1024x1024 SMAP, 65k tris/tile!)
 # =========================================================================
-ARENA_BYTES   = 1376 * 1024 * 1024
+ARENA_BYTES   = 1424 * 1024 * 1024
 OFF_OBJ_RAW   = 0x00000000  # 32 MiB raw .obj text (also scratch vertex-dedup table during tess-0!)
 OFF_SRC_VERTS = 0x02000000  #  8 MiB float[4] (524k src verts)
 OFF_SRC_UVS   = 0x02800000  #  4 MiB float[2] (524k UVs)
@@ -341,8 +341,6 @@ OFF_TEX2_ORM  = 0x0D540000  # 256 KiB 256x256 4x4-Morton RGBA8 (AO, Rough, Metal
 OFF_TEX2_LIT  = 0x0D580000  # 256 KiB 256x256 4x4-Morton pre-baked lit Floor PBR+HDRI+ACES XRGB8888!
 OFF_TEX2_SHAD = 0x0D5C0000  # 256 KiB 256x256 4x4-Morton pre-baked shadowed Floor PBR+HDRI+ACES XRGB8888!
 OFF_HDRI      = 0x0D600000  # 512 KiB 256x128 float[4] linear HDR equirectangular dome
-OFF_EXT_ALB   = 0x0D680000  #   1 MiB 512x512 4x4-Morton RGBA8 external texture Albedo (--tex)
-OFF_EXT_ORM   = 0x0D780000  #   1 MiB 512x512 4x4-Morton RGBA8 hand-tuned / derived PBR ORM (--orm/--tex)
 OFF_WL_RX     = 0x0D900000  #  64 KiB
 OFF_WL_TX     = 0x0D910000  #   4 KiB
 OFF_STATE     = 0x0D920000  # 128 KiB state + tess table + PPM row buffer
@@ -357,7 +355,6 @@ OFF_SKEL_FILE   = 0x0DC00000  #   4 MiB raw loaded .skl ("NSKL") binary skeletal
 OFF_TRI_SETUP   = 0x0E000000  #  32 MiB 64B-aligned per-triangle setup cache lines (524k tris!)
 OFF_WPOOL       = 0x10000000  #  18 * 64 KiB = 1.125 MiB per-worker L1d tile_z + tile_vbuf + tri_cache + stack!
 OFF_SM_BINS     = 0x10200000  #  16 MiB u32[16][262144] per-band shadow triangle lists (32x faster Phase 3!)
-OFF_EXT_NRM     = 0x11200000  #   1 MiB 512x512 4x4-Morton RGBA8 Tangent-Space Normal Map (--normal)!
 OFF_LIGHTS      = 0x11300000  #   4 KiB 8 x 64B dynamic Point/Spot Light structs (L1d hot!)
 OFF_TILE_LMASK  = 0x11304000  #  16 KiB u32[4096] per-64x64-tile active-light bitmask (RBIT+CLZ scan!)
 OFF_BLOOM_0     = 0x11400000  #   4 MiB Dual-Filter Kawase Level 1 (W/2 x H/2 RGBA32F linear HDR!)
@@ -365,6 +362,9 @@ OFF_BLOOM_1     = 0x11800000  #   1 MiB Dual-Filter Kawase Level 2 (W/4 x H/4 RG
 OFF_BLOOM_2     = 0x11900000  # 512 KiB Dual-Filter Kawase Level 3 (W/8 x H/8 RGBA32F linear HDR!)
 OFF_WPOS        = 0x11980000  # 6.5 MiB float[4] world positions (425k verts) for TBN & Tiled Lights!
 OFF_TILE_BINS   = 0x12000000  #   1 GiB virtual u32[4096][65536] per-tile lists (demand-paged, ZERO overflow!)
+OFF_EXT_ALB     = 0x52000000  #  16 MiB up to 2048x2048 4x4-Morton RGBA8 external Albedo (--tex)!
+OFF_EXT_ORM     = 0x53000000  #  16 MiB up to 2048x2048 4x4-Morton RGBA8 external ORM (--orm)!
+OFF_EXT_NRM     = 0x54000000  #  16 MiB up to 2048x2048 4x4-Morton RGBA8 external TBN Normal (--normal)!
 
 # Inside each 64B OFF_TRI_SETUP[t] cache line:
 TS_X0 = 0;  TS_Y0 = 4;  TS_X1 = 8;  TS_Y1 = 12; TS_X2 = 16; TS_Y2 = 20
@@ -405,11 +405,19 @@ ST_IOVEC       = 0x0c0
 ST_CMSG        = 0x0d0
 ST_TS          = 0x0f8
 ST_SEAT_NAME   = 0x108  # u32 wl_seat global name
-ST_KEY_MASK    = 0x10C  # u32 live held-key bitmask (WASD/arrows orbit/pitch, Q/E zoom, [/] focus, ,/. aperture)
+ST_KEY_MASK    = 0x10C  # u32 live held-key bitmask (WASD/arrows, Shift=bit10, Ctrl=bit11, Q/E, [/], ,/.)
+ST_PTR_LAST_X  = 0x110  # f32 last Wayland wl_pointer surface X (FPS mouse look!)
+ST_PTR_LAST_Y  = 0x114  # f32 last Wayland wl_pointer surface Y
+ST_PTR_VALID   = 0x118  # u32 1 once pointer enter/first motion received
+ST_MUZZLE_T    = 0x11C  # f32 HDR muzzle-flash timer (s) when firing P320!
 ST_COMP_NAME   = 0x120
 ST_SHM_NAME    = 0x124
 ST_XDG_NAME    = 0x128
 ST_VP_NAME     = 0x12C
+ST_RELPTR_NAME = 0x0E8  # u32 zwp_relative_pointer_manager_v1 global name (native raw FPS mouse look!)
+ST_PTRCON_NAME = 0x0EC  # u32 zwp_pointer_constraints_v1 global name (native FPS cursor lock!)
+ST_EXT_TEX_SZ  = 0x0F0  # u32 external texture size: 512 or 2048 (auto-detected from PPM!)
+ST_EXT_TEX_BSH = 0x0F4  # u32 4x4 Morton block row shift: 7 (512) or 9 (2048)!
 ST_HEADLESS    = 0x130
 ST_ELAPSED_F32 = 0x134
 ST_T0_NS       = 0x138
@@ -502,6 +510,16 @@ ST_GRAIN_AMT    = 0x388 # f32: 35mm Temporal NEON Film Grain [0..1]
 ST_NUM_LIGHTS   = 0x38C # u32: active dynamic light count (default 6)
 ST_BLOOM_STAGE  = 0x390 # u32: active Kawase pyramid stage (0..4)
 ST_GTAO_STR     = 0x394 # f32: GTAO occlusion strength (default 0.85)
+ST_FPS_ON       = 0x398 # u32: 1 = First-Person Player Controller + Viewmodel mode (--fps)!
+ST_VM_VERTS     = 0x39C # u32: viewmodel vertex count from .skl header[5] (< VM_VERTS = pistol+arms, >= = world!)
+ST_PLR_X        = 0x3A0 # f32: FPS player world X
+ST_PLR_Y        = 0x3A4 # f32: FPS player eye world Y (+0.40 standing = 1.65m, -0.35 crouch = 0.90m!)
+ST_PLR_Z        = 0x3A8 # f32: FPS player world Z (default -1.2 looking downrange +Z)
+ST_PLR_X_P      = 0x3AC # f32: prev-frame player X (exact FPS TAA/MBlur motion vectors!)
+ST_PLR_Y_P      = 0x3B0 # f32: prev-frame player Y
+ST_PLR_Z_P      = 0x3B4 # f32: prev-frame player Z
+ST_ACTION_T     = 0x3B8 # f32: one-shot Fire (clip 3) / Reload (clip 4) elapsed timer
+ST_ACTION_CLIP  = 0x3BC # u32: active one-shot clip (0=locomotion, 3=Fire, 4=Reload)
 ST_TESS_TABLE  = 0x3C0  # 256 B: u32[64]
 ST_GRID_VID    = 0x4C0  # 256 B: u32[64]
 # Layer 2 Color Correction / Grading Shader Uniforms (0x5C0..0x61F, read-only during Phase 7):
@@ -577,6 +595,10 @@ st_str(0, ST_DOF_ON, w=True);    st_str(0, ST_DOF_FOCUS_SET, w=True)
 st_str(0, ST_SKEL_ON, w=True);   st_str(0, ST_SKEL_CLIP, w=True)
 st_str(0, ST_NRM_ON, w=True);    st_str(0, ST_LIGHTS_ON, w=True)
 st_str(0, ST_EMISSIVE_ON, w=True); st_str(0, ST_GTAO_ON, w=True); st_str(0, ST_BLOOM_ON, w=True)
+st_str(0, ST_FPS_ON, w=True); st_str(0, ST_VM_VERTS, w=True); st_str(0, ST_ACTION_CLIP, w=True); st_str(0, ST_PTR_VALID, w=True)
+st_str(0, ST_RELPTR_NAME, w=True); st_str(0, ST_PTRCON_NAME, w=True)
+b.movz(1, 512, w=True); st_str(1, ST_EXT_TEX_SZ, w=True)
+b.movz(1, 7, w=True);   st_str(1, ST_EXT_TEX_BSH, w=True)
 b.movz(1, 6, w=True); st_str(1, ST_NUM_LIGHTS, w=True)
 st_str(31, ST_EXT_TEX_PTR)
 st_str(31, ST_EXT_ORM_PTR)
@@ -584,6 +606,9 @@ st_str(31, ST_EXT_NRM_PTR)
 st_str(31, ST_ANIM_PTR)
 b.load_f32(0, -1.0);        st_str_s(0, ST_SKEL_TIME)
 b.load_f32(0, 0.0);         st_str_s(0, ST_BLOOM_INT); st_str_s(0, ST_CAS_AMT); st_str_s(0, ST_CA_AMT); st_str_s(0, ST_GRAIN_AMT)
+b.load_f32(0, 0.0);         st_str_s(0, ST_PLR_X); st_str_s(0, ST_PLR_X_P); st_str_s(0, ST_ACTION_T); st_str_s(0, ST_MUZZLE_T)
+b.load_f32(0, 0.40);        st_str_s(0, ST_PLR_Y); st_str_s(0, ST_PLR_Y_P) # standing eye height 1.65m above floor (-1.25)
+b.load_f32(0, -1.2);        st_str_s(0, ST_PLR_Z); st_str_s(0, ST_PLR_Z_P)
 b.load_f32(0, 0.85);        st_str_s(0, ST_GTAO_STR)
 b.load_f32(0, 0.008333333); st_str_s(0, ST_DT_SMOOTH)
 b.load_f32(0, 0.45);        st_str_s(0, ST_Y_LIFT)
@@ -668,10 +693,12 @@ b.b("arg_exposure")
 
 b.label("arg_chk_f")
 b.ldrb_u(3, 10, 3); b.cmp_imm(3, ord('x'), w=True); b.bcc("eq", "arg_fx_ultra")
+b.cmp_imm(3, ord('p'), w=True); b.bcc("eq", "arg_fps")
 b.b("arg_focus")
 
 b.label("arg_chk_c")
 b.ldrb_u(3, 10, 3); b.cmp_imm(3, ord('l'), w=True); b.bcc("eq", "arg_clip")
+b.cmp_imm(3, ord('r'), w=True); b.bcc("eq", "arg_crouch")
 b.cmp_imm(3, ord('a'), w=True); b.bcc("ne", "arg_contrast")
 b.ldrb_u(3, 10, 4); b.cmp_imm(3, ord('s'), w=True); b.bcc("eq", "arg_cas")
 b.b("arg_ca")
@@ -760,6 +787,15 @@ b.load_f32(0, 0.42, tmp_w=0); st_str_s(0, ST_BLOOM_INT)
 b.load_f32(0, 0.65, tmp_w=0); st_str_s(0, ST_CAS_AMT)
 b.load_f32(0, 0.40, tmp_w=0); st_str_s(0, ST_CA_AMT)
 b.load_f32(0, 0.30, tmp_w=0); st_str_s(0, ST_GRAIN_AMT)
+b.b("arg_next")
+
+b.label("arg_fps")
+b.movz(0, 1, w=True); st_str(0, ST_FPS_ON, w=True)
+b.load_f32(0, 0.0, tmp_w=0); st_str_s(0, ST_CAM_SPIN)
+b.b("arg_next")
+
+b.label("arg_crouch")
+b.load_f32(0, -0.35, tmp_w=0); st_str_s(0, ST_PLR_Y); st_str_s(0, ST_PLR_Y_P)
 b.b("arg_next")
 
 b.label("arg_yaw")
@@ -1043,8 +1079,13 @@ b.load_f32(1, 0.85); b.fmul(2, 2, 1)
 b.load_f32(1, 0.15); b.fmadd(2, 0, 1, 2)
 st_str_s(2, ST_DT_SMOOTH)
 
-# Apply smooth continuous live keyboard camera & DoF controls (dt in s0!)
-st_ldr(5, ST_KEY_MASK, w=True); b.cbz(5, "keys_done")
+# Apply smooth continuous live keyboard camera, FPS player controller & DoF controls (dt in s0!)
+st_ldr(5, ST_KEY_MASK, w=True)
+st_ldr(6, ST_FPS_ON, w=True); b.cbnz(6, "fps_ctrl_upd")
+b.cbz(5, "keys_done")
+# --- Showroom / Turntable Orbit Camera (WASD or Arrows!) ---
+# Combine arrow bits (12..15) into orbit bits (0..3) so both WASD & Arrows work identically!
+b.lsr_imm(6, 5, 12, w=True); b.orr_reg(5, 5, 6, w=True)
 # Orbit Left (bit 0) / Right (bit 1): yaw +/- 1.4 rad/s
 b.load_f32(3, 1.4, tmp_w=0); b.fmul(3, 3, 0)
 b.movz(6, 1, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "k_n0")
@@ -1086,6 +1127,98 @@ st_ldr_s(4, ST_DOF_APERTURE); b.fsub(4, 4, 3); b.load_f32(6, 0.0, tmp_w=0); b.fm
 b.label("k_n8")
 b.movz(6, 512, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "keys_done")
 st_ldr_s(4, ST_DOF_APERTURE); b.fadd(4, 4, 3); b.load_f32(6, 2.0, tmp_w=0); b.fmin(4, 4, 6); st_str_s(4, ST_DOF_APERTURE)
+b.movz(6, 1, w=True); st_str(6, ST_DOF_ON, w=True)
+b.b("keys_done")
+
+# --- FIRST-PERSON PLAYER CONTROLLER (--fps): WASD Move, Shift Sprint, Ctrl Crouch, Arrows Aim, Fire/Reload! ---
+b.label("fps_ctrl_upd")
+# 1) Decay muzzle flash timer & advance one-shot Fire/Reload animation timer (dt in s0!)
+st_ldr_s(3, ST_MUZZLE_T); b.fsub(3, 3, 0); b.load_f32(4, 0.0, tmp_w=6); b.fmax(3, 3, 4); st_str_s(3, ST_MUZZLE_T)
+st_ldr(6, ST_ACTION_CLIP, w=True); b.cbz(6, "fps_no_act")
+st_ldr_s(3, ST_ACTION_T); b.fadd(3, 3, 0); st_str_s(3, ST_ACTION_T)
+b.load_f32(4, 0.46, tmp_w=7); b.cmp_imm(6, 3, w=True); b.bcc("eq", "fps_act_chk")
+b.load_f32(4, 3.16, tmp_w=7)
+b.label("fps_act_chk")
+b.fcmp(3, 4); b.bcc("lt", "fps_no_act")
+st_str(31, ST_ACTION_CLIP, w=True) # finished one-shot Fire/Reload -> return to Idle/Walk/Run!
+b.label("fps_no_act")
+
+# 2) Arrow-Key Look Aiming: Left(bit12)/Right(bit13) -> yaw, Up(bit14)/Down(bit15) -> pitch
+b.load_f32(3, 2.1, tmp_w=6); b.fmul(3, 3, 0)
+b.movz(6, 4096, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_n12")
+st_ldr_s(4, ST_CAM_YAW); b.fsub(4, 4, 3); st_str_s(4, ST_CAM_YAW)
+b.label("fk_n12")
+b.movz(6, 8192, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_n13")
+st_ldr_s(4, ST_CAM_YAW); b.fadd(4, 4, 3); st_str_s(4, ST_CAM_YAW)
+b.label("fk_n13")
+b.load_f32(3, 1.5, tmp_w=6); b.fmul(3, 3, 0)
+b.movz(6, 16384, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_n14")
+st_ldr_s(4, ST_CAM_PITCH); b.fsub(4, 4, 3); b.load_f32(6, -1.05, tmp_w=6); b.fmax(4, 4, 6); st_str_s(4, ST_CAM_PITCH)
+b.label("fk_n14")
+b.movz(6, 32768, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_n15")
+st_ldr_s(4, ST_CAM_PITCH); b.fadd(4, 4, 3); b.load_f32(6, 1.05, tmp_w=6); b.fmin(4, 4, 6); st_str_s(4, ST_CAM_PITCH)
+b.label("fk_n15")
+
+# 3) Smooth Ctrl Crouch (bit 11 = 2048): eye Y eases smoothly between +0.40 (standing 1.65m) and -0.35 (crouched 0.90m)!
+b.load_f32(3, 0.40, tmp_w=6) # standing eye height
+b.movz(6, 2048, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_stnd")
+b.load_f32(3, -0.35, tmp_w=6) # crouched eye height (cleanly behind 1.16m concrete cover!)
+b.label("fk_stnd")
+st_ldr_s(4, ST_PLR_Y); b.fsub(6, 3, 4)
+b.load_f32(7, 11.0, tmp_w=6); b.fmul(7, 7, 0); b.load_f32(8, 1.0, tmp_w=6); b.fmin(7, 7, 8)
+b.fmadd(4, 6, 7, 4); st_str_s(4, ST_PLR_Y)
+
+# 4) WASD First-Person Movement + Shift Sprint (bit 10 = 1024) + Automatic Idle/Walk/Run Clip Switching!
+b.load_f32(3, 3.4, tmp_w=6)  # normal walk speed (3.4 m/s)
+b.movz(7, 1, w=True)         # w7 = moving clip (1 = Walk)
+b.movz(6, 2048, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_chk_run")
+b.load_f32(3, 1.7, tmp_w=6); b.b("fk_spd_ok") # crouch speed (1.7 m/s, Walk bob)
+b.label("fk_chk_run")
+b.movz(6, 1024, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_spd_ok")
+b.load_f32(3, 6.4, tmp_w=6); b.movz(7, 2, w=True) # Shift Sprint (6.4 m/s, Clip 2 = Run!)
+b.label("fk_spd_ok")
+b.fmul(3, 3, 0) # s3 = step distance = speed * dt
+
+# Forward (W=bit2, S=bit3) -> s4 in {-1, 0, +1}; Strafe (D=bit1, A=bit0) -> s5 in {-1, 0, +1}
+b.load_f32(4, 0.0, tmp_w=6); b.load_f32(5, 0.0, tmp_w=6); b.load_f32(8, 1.0, tmp_w=6)
+b.movz(6, 4, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_nw"); b.fadd(4, 4, 8)
+b.label("fk_nw")
+b.movz(6, 8, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_ns"); b.fsub(4, 4, 8)
+b.label("fk_ns")
+b.movz(6, 2, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_nd"); b.fadd(5, 5, 8)
+b.label("fk_nd")
+b.movz(6, 1, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_na"); b.fsub(5, 5, 8)
+b.label("fk_na")
+
+# Select locomotive clip: Idle (0) if stationary, Walk (1) or Shift-Run (2) if moving!
+b.movz(6, 15, w=True); b.and_reg(6, 5, 6, w=True)
+b.cbnz(6, "fk_is_mov")
+st_str(31, ST_SKEL_CLIP, w=True); b.b("fk_dof_keys")
+b.label("fk_is_mov")
+st_str(7, ST_SKEL_CLIP, w=True)
+# Save dt(s0)->s9, step(s3)->s10, fwd(s4)->s11, strafe(s5)->s12 BEFORE fast_sincos (which clobbers s2..s4!)
+b.fmov_s_s(9, 0); b.fmov_s_s(10, 3); b.fmov_s_s(11, 4); b.fmov_s_s(12, 5)
+b.stp_pre(4, 5, 31, -16) # save x4, x5 across fast_sincos!
+st_ldr_s(0, ST_CAM_YAW); b.bl("fast_sincos") # s0=sinY, s1=cosY
+b.ldp_post(4, 5, 31, 16)
+# dx = (fwd*sinY + strafe*cosY) * step; dz = (fwd*cosY - strafe*sinY) * step
+b.fmul(6, 11, 0); b.fmadd(6, 12, 1, 6); b.fmul(6, 6, 10)
+b.fmul(7, 11, 1); b.fmsub(7, 12, 0, 7); b.fmul(7, 7, 10)
+st_ldr_s(8, ST_PLR_X); b.fadd(8, 8, 6)
+b.load_f32(2, -13.5, tmp_w=6); b.fmax(8, 8, 2); b.load_f32(2, 13.5, tmp_w=6); b.fmin(8, 8, 2); st_str_s(8, ST_PLR_X)
+st_ldr_s(8, ST_PLR_Z); b.fadd(8, 8, 7)
+b.load_f32(2, -9.5, tmp_w=6); b.fmax(8, 8, 2); b.load_f32(2, 23.0, tmp_w=6); b.fmin(8, 8, 2); st_str_s(8, ST_PLR_Z)
+b.fmov_s_s(0, 9) # restore dt in s0!
+
+b.label("fk_dof_keys")
+# Keep [/] focus and ,/. aperture working in FPS mode too!
+b.load_f32(3, 2.8, tmp_w=6); b.fmul(3, 3, 0)
+b.movz(6, 64, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "fk_n6")
+st_ldr_s(4, ST_DOF_FOCUS); b.fsub(4, 4, 3); b.load_f32(6, 1.5, tmp_w=6); b.fmax(4, 4, 6); st_str_s(4, ST_DOF_FOCUS)
+b.movz(6, 1, w=True); st_str(6, ST_DOF_ON, w=True)
+b.label("fk_n6")
+b.movz(6, 128, w=True); b.and_reg(6, 5, 6, w=True); b.cbz(6, "keys_done")
+st_ldr_s(4, ST_DOF_FOCUS); b.fadd(4, 4, 3); b.load_f32(6, 22.0, tmp_w=6); b.fmin(4, 4, 6); st_str_s(4, ST_DOF_FOCUS)
 b.movz(6, 1, w=True); st_str(6, ST_DOF_ON, w=True)
 b.label("keys_done")
 
@@ -1978,16 +2111,23 @@ b.label("load_ext_tex")
 b.stp_pre(29, 30, 31, -16)
 st_ldr(1, ST_EXT_TEX_PTR)
 b.cbz(1, "let_done")
-# openat(AT_FDCWD=-100, path, O_RDONLY=0) -> read up to 2 MiB into OFF_OBJ_RAW -> close
+# openat(AT_FDCWD=-100, path, O_RDONLY=0) -> read up to 16 MiB into OFF_OBJ_RAW (supports 512x512 & 2048x2048!) -> close
 b.movn(0, 99); b.movz(2, 0); b.movz(3, 0); b.movz(8, 56); b.svc(0)
 b.cmp_imm(0, 0); b.bcc("lt", "let_fail")
 b.mov(10, 0)
-b.mov(0, 10); b.mov(1, 19); b.mov_imm64(2, 2*1024*1024); b.movz(8, 63); b.svc(0)
+b.mov(0, 10); b.mov(1, 19); b.mov_imm64(2, 16*1024*1024); b.movz(8, 63); b.svc(0)
+b.mov(17, 0) # x17 = bytes read (786 KiB for 512x512, 12.6 MiB for 2048x2048!)
 b.mov(0, 10); b.movz(8, 57); b.svc(0)
+# Auto-detect texture resolution: >= 12 MiB -> 2048x2048 (bshift=9), else 512x512 (bshift=7)!
+b.mov_imm32(0, 512); b.movz(1, 7, w=True)
+b.mov_imm32(2, 12*1024*1024); b.cmp_reg(17, 2); b.bcc("lo", "let_sz_ok")
+b.mov_imm32(0, 2048); b.movz(1, 9, w=True)
+b.label("let_sz_ok")
+st_str(0, ST_EXT_TEX_SZ, w=True); st_str(1, ST_EXT_TEX_BSH, w=True)
 
-# Skip P6 header (3 newline-terminated non-comment lines: "P6\n", "512 512\n", "255\n")
+# Skip P6 header (3 newline-terminated non-comment lines)
 b.mov(10, 19)
-b.movz(11, 0, w=True) # header line counter (0..2)
+b.movz(11, 0, w=True)
 b.label("let_hdr")
 b.cmp_imm(11, 3, w=True); b.bcc("hs", "let_px")
 b.ldrb_u(0, 10, 0); b.add_imm(10, 10, 1)
@@ -2000,23 +2140,25 @@ b.label("let_nl")
 b.cmp_imm(0, 10, w=True); b.bcc("ne", "let_hdr")
 b.add_imm(11, 11, 1, w=True); b.b("let_hdr")
 
-# Swizzle 512x512 RGB bytes -> 4x4-Morton OFF_EXT_ALB + smart automotive PBR ORM (OFF_EXT_ORM)
+# Swizzle NxN RGB bytes -> 4x4-Morton OFF_EXT_ALB + smart automotive PBR ORM (OFF_EXT_ORM)
 b.label("let_px")
 b.mov_imm64(12, OFF_EXT_ALB); b.add_reg(12, 19, 12)
 b.mov_imm64(13, OFF_EXT_ORM); b.add_reg(13, 19, 13)
-b.movz(14, 0, w=True) # y = 0..511
+st_ldr(9, ST_EXT_TEX_SZ, w=True)   # w9 = 512 or 2048
+st_ldr(11, ST_EXT_TEX_BSH, w=True) # w11 = 7 or 9
+b.movz(14, 0, w=True) # y = 0..N-1
 b.label("let_y")
-b.cmp_imm(14, 512, w=True); b.bcc("hs", "let_done")
-b.movz(15, 0, w=True) # x = 0..511
+b.cmp_reg(14, 9, w=True); b.bcc("hs", "let_done")
+b.movz(15, 0, w=True) # x = 0..N-1
 b.label("let_x")
-b.cmp_imm(15, 512, w=True); b.bcc("hs", "let_ny")
+b.cmp_reg(15, 9, w=True); b.bcc("hs", "let_ny")
 b.ldrb_u(2, 10, 0) # R
 b.ldrb_u(3, 10, 1) # G
 b.ldrb_u(4, 10, 2) # B
 b.add_imm(10, 10, 3)
 
-# 512x512 4x4-Morton byte offset -> x16
-b.lsr_imm(0, 14, 2, w=True); b.lsl_imm(0, 0, 7, w=True)
+# NxN 4x4-Morton byte offset -> x16
+b.lsr_imm(0, 14, 2, w=True); b.lsl_reg(0, 0, 11, w=True)
 b.lsr_imm(1, 15, 2, w=True); b.orr_reg(0, 0, 1, w=True); b.lsl_imm(0, 0, 4, w=True)
 b.movz(5, 1, w=True); b.and_reg(1, 15, 5, w=True)
 b.and_reg(6, 14, 5, w=True); b.orr_reg(1, 1, 6, lsl=1, w=True)
@@ -2063,13 +2205,13 @@ b.add_imm(14, 14, 1, w=True); b.b("let_y")
 b.label("let_fail")
 st_str(31, ST_EXT_TEX_PTR)
 b.label("let_done")
-# Optional hand-tuned 512x512 P6 PPM PBR ORM map (--orm <path.ppm>: R=AO, G=Rough, B=Metal)!
+# Optional hand-tuned NxN P6 PPM PBR ORM map (--orm <path.ppm>: R=AO, G=Rough, B=Metal, 512 or 2048)!
 st_ldr(1, ST_EXT_ORM_PTR)
 b.cbz(1, "leo_done")
 b.movn(0, 99); b.movz(2, 0); b.movz(3, 0); b.movz(8, 56); b.svc(0)
 b.cmp_imm(0, 0); b.bcc("lt", "leo_done")
 b.mov(10, 0)
-b.mov(0, 10); b.mov(1, 19); b.mov_imm64(2, 2*1024*1024); b.movz(8, 63); b.svc(0)
+b.mov(0, 10); b.mov(1, 19); b.mov_imm64(2, 16*1024*1024); b.movz(8, 63); b.svc(0)
 b.mov(0, 10); b.movz(8, 57); b.svc(0)
 b.mov(10, 19); b.movz(11, 0, w=True)
 b.label("leo_hdr")
@@ -2084,12 +2226,13 @@ b.cmp_imm(0, 10, w=True); b.bcc("ne", "leo_hdr")
 b.add_imm(11, 11, 1, w=True); b.b("leo_hdr")
 b.label("leo_px")
 b.mov_imm64(13, OFF_EXT_ORM); b.add_reg(13, 19, 13)
+st_ldr(9, ST_EXT_TEX_SZ, w=True); st_ldr(11, ST_EXT_TEX_BSH, w=True)
 b.movz(14, 0, w=True) # y
 b.label("leo_y")
-b.cmp_imm(14, 512, w=True); b.bcc("hs", "leo_done")
+b.cmp_reg(14, 9, w=True); b.bcc("hs", "leo_done")
 b.movz(15, 0, w=True) # x
 b.label("leo_x")
-b.cmp_imm(15, 512, w=True); b.bcc("hs", "leo_ny")
+b.cmp_reg(15, 9, w=True); b.bcc("hs", "leo_ny")
 b.ldrb_u(5, 10, 0) # AO
 b.ldrb_u(6, 10, 1) # Roughness
 b.ldrb_u(7, 10, 2) # Metalness
@@ -2101,7 +2244,7 @@ b.add_reg(0, 14, 15, w=True); b.movz(1, 3, w=True); b.and_reg(0, 0, 1, w=True)
 b.movz(8, 144, w=True); b.movz(1, 112, w=True)
 b.cmp_imm(0, 2, w=True); b.csel(8, 8, 1, 11, w=True)
 b.label("leo_morton")
-b.lsr_imm(0, 14, 2, w=True); b.lsl_imm(0, 0, 7, w=True)
+b.lsr_imm(0, 14, 2, w=True); b.lsl_reg(0, 0, 11, w=True)
 b.lsr_imm(1, 15, 2, w=True); b.orr_reg(0, 0, 1, w=True); b.lsl_imm(0, 0, 4, w=True)
 b.movz(2, 1, w=True); b.and_reg(1, 15, 2, w=True)
 b.and_reg(3, 14, 2, w=True); b.orr_reg(1, 1, 3, lsl=1, w=True)
@@ -2129,7 +2272,7 @@ b.cbz(1, "len_done")
 b.movn(0, 99); b.movz(2, 0); b.movz(3, 0); b.movz(8, 56); b.svc(0)
 b.cmp_imm(0, 0); b.bcc("lt", "len_done")
 b.mov(10, 0)
-b.mov(0, 10); b.mov(1, 19); b.mov_imm64(2, 2*1024*1024); b.movz(8, 63); b.svc(0)
+b.mov(0, 10); b.mov(1, 19); b.mov_imm64(2, 16*1024*1024); b.movz(8, 63); b.svc(0)
 b.mov(12, 0)
 b.mov(0, 10); b.movz(8, 57); b.svc(0)
 b.cmp_imm(12, 512*512*3); b.bcc("lt", "len_done")
@@ -2146,14 +2289,15 @@ b.cmp_imm(0, 10, w=True); b.bcc("ne", "len_hdr")
 b.add_imm(11, 11, 1, w=True); b.b("len_hdr")
 b.label("len_px")
 b.mov_imm64(13, OFF_EXT_NRM); b.add_reg(13, 19, 13)
+st_ldr(9, ST_EXT_TEX_SZ, w=True); st_ldr(11, ST_EXT_TEX_BSH, w=True)
 b.movz(14, 0, w=True)
 b.label("len_y")
-b.cmp_imm(14, 512, w=True); b.bcc("hs", "len_ok")
+b.cmp_reg(14, 9, w=True); b.bcc("hs", "len_ok")
 b.movz(15, 0, w=True)
 b.label("len_x")
-b.cmp_imm(15, 512, w=True); b.bcc("hs", "len_ny")
+b.cmp_reg(15, 9, w=True); b.bcc("hs", "len_ny")
 b.ldrb_u(5, 10, 0); b.ldrb_u(6, 10, 1); b.ldrb_u(7, 10, 2); b.add_imm(10, 10, 3)
-b.lsr_imm(0, 14, 2, w=True); b.lsl_imm(0, 0, 7, w=True)
+b.lsr_imm(0, 14, 2, w=True); b.lsl_reg(0, 0, 11, w=True)
 b.lsr_imm(1, 15, 2, w=True); b.orr_reg(0, 0, 1, w=True); b.lsl_imm(0, 0, 4, w=True)
 b.movz(2, 1, w=True); b.and_reg(1, 15, 2, w=True)
 b.and_reg(3, 14, 2, w=True); b.orr_reg(1, 1, 3, lsl=1, w=True)
@@ -2192,6 +2336,7 @@ b.cmp_reg(0, 1, w=True); b.bcc("ne", "lsk_done")
 b.ldr_u(1, 11, 4, w=True);  st_str(1, ST_SKEL_JOINTS, w=True) # n_joints
 b.ldr_u(2, 11, 12, w=True)                                    # n_verts
 b.ldr_u(3, 11, 16, w=True); st_str(3, ST_SKEL_CLIPS, w=True)  # n_clips
+b.ldr_u(5, 11, 20, w=True); st_str(5, ST_VM_VERTS, w=True)    # optional FPS viewmodel vertex split!
 # mats_off = 32 + n_clips*16 + n_verts*8
 b.movz(4, 32, w=True); b.add_reg(4, 4, 3, lsl=4, w=True); b.add_reg(4, 4, 2, lsl=3, w=True)
 st_str(4, ST_SKEL_MATS, w=True)
@@ -2215,24 +2360,32 @@ st_ldr(0, ST_SKEL_ON, w=True); b.cbz(0, "usb_ret")
 st_ldr(0, ST_TAA_VALID, w=True); b.cbz(0, "usb_eval")
 b.mov_imm64(1, OFF_BONE_CUR);  b.add_reg(1, 19, 1)
 b.mov_imm64(2, OFF_BONE_PREV); b.add_reg(2, 19, 2)
-b.movz(3, 96, w=True) # 96 * 32B = 3072 B (64 joints * 48 B)
+b.movz(3, 128, w=True) # 128 * 32B = 4096 B (up to 85 active joints in L1d!)
 b.label("usb_cp1")
 b.ldp_q_post(0, 1, 1, 32); b.stp_q_post(0, 1, 2, 32)
 b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "usb_cp1")
 
 b.label("usb_eval")
-# 2) Read active clip metadata: start_frame (w5), frame_count (w6), fps (s1)
-st_ldr(0, ST_SKEL_CLIP, w=True); st_ldr(1, ST_SKEL_CLIPS, w=True)
+# 2) Read active clip metadata (FPS one-shot Fire/Reload overrides locomotive clip cleanly!)
+st_ldr(0, ST_SKEL_CLIP, w=True)
+st_ldr(12, ST_ACTION_CLIP, w=True)
+b.cbz(12, "usb_no_act")
+b.mov(0, 12, w=True)
+b.label("usb_no_act")
+st_ldr(1, ST_SKEL_CLIPS, w=True)
 b.cmp_reg(0, 1, w=True); b.bcc("lo", "usb_c_ok"); b.movz(0, 0, w=True)
 b.label("usb_c_ok")
 b.mov_imm64(10, OFF_SKEL_FILE); b.add_reg(10, 19, 10)
 b.add_imm(2, 10, 32); b.add_reg(2, 2, 0, lsl=4)
 b.ldr_u(5, 2, 0, w=True) # w5 = start_frame
 b.ldr_u(6, 2, 4, w=True) # w6 = frame_count
-b.ldr_s(1, 2, 8)         # s1 = fps (60.0)
+b.ldr_s(1, 2, 8)         # s1 = fps
 
-# 3) Pick animation clock: ST_SKEL_TIME if >= 0 else live ST_ELAPSED_F32!
+# 3) Pick animation clock: ST_SKEL_TIME if >= 0, else ST_ACTION_T (one-shot), else live ST_ELAPSED_F32!
 st_ldr_s(0, ST_SKEL_TIME); b.fcmp_zero(0); b.bcc("ge", "usb_t_ok")
+b.cbz(12, "usb_t_live")
+st_ldr_s(0, ST_ACTION_T); b.b("usb_t_ok")
+b.label("usb_t_live")
 st_ldr_s(0, ST_ELAPSED_F32)
 b.label("usb_t_ok")
 b.load_f32(2, 0.0, tmp_w=0); b.fmax(0, 0, 2)
@@ -2240,9 +2393,16 @@ b.fmul(0, 0, 1)                  # s0 = f = time * fps
 b.fcvtms_w_s(2, 0)               # w2 = fi = floor(f)
 b.scvtf_s_w(3, 2); b.fsub(4, 0, 3); b.dup_4s_s(4, 4) # v4 = (alpha, alpha, alpha, alpha)
 
-# w3 = f0 = (fi % frame_count) + start_frame; w4 = f1 = ((fi + 1) % frame_count) + start_frame
+# One-shot clips clamp cleanly at frame_count-1; cyclic clips wrap seamlessly!
+b.cbz(12, "usb_cyc")
+b.sub_imm(7, 6, 1, w=True)
+b.cmp_reg(2, 7, w=True); b.csel(3, 7, 2, 2, w=True)
+b.add_imm(4, 3, 1, w=True); b.cmp_reg(4, 7, w=True); b.csel(4, 7, 4, 2, w=True)
+b.b("usb_f_add")
+b.label("usb_cyc")
 b.udiv(7, 2, 6, w=True); b.mul(8, 7, 6, w=True); b.sub_reg(3, 2, 8, w=True)
-b.add_imm(4, 3, 1, w=True); b.cmp_reg(4, 6, w=True); b.csel(4, 31, 4, 2, w=True) # hs -> wrap to 0!
+b.add_imm(4, 3, 1, w=True); b.cmp_reg(4, 6, w=True); b.csel(4, 31, 4, 2, w=True)
+b.label("usb_f_add")
 b.add_reg(3, 3, 5, w=True); b.add_reg(4, 4, 5, w=True)
 
 # 4) Compute source pointers p0 (x1), p1 (x2) and dst OFF_BONE_CUR (x7)
@@ -2268,7 +2428,7 @@ b.label("usb_lerp_done")
 st_ldr(0, ST_TAA_VALID, w=True); b.cbnz(0, "usb_ret")
 b.mov_imm64(1, OFF_BONE_CUR);  b.add_reg(1, 19, 1)
 b.mov_imm64(2, OFF_BONE_PREV); b.add_reg(2, 19, 2)
-b.movz(3, 96, w=True)
+b.movz(3, 128, w=True)
 b.label("usb_cp2")
 b.ldp_q_post(0, 1, 1, 32); b.stp_q_post(0, 1, 2, 32)
 b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "usb_cp2")
@@ -2380,6 +2540,42 @@ b.load_f32(2, 0.0, tmp_w=0); b.str_s(2, 11, 40)
 b.load_f32(2, 4.5, tmp_w=0); b.str_s(2, 11, 44)
 
 # 3) Project each light's 3D bounding sphere into 64x64 screen tiles -> set bit (1<<k) in OFF_TILE_LMASK!
+# In --fps mode, place dramatic shooting-range lighting + blazing HDR Muzzle Flash on Light 0 when firing!
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "utl_proj_start")
+st_ldr_s(0, ST_MUZZLE_T); b.fcmp_zero(0); b.bcc("le", "utl_fps_nomuz")
+# Blazing HDR Muzzle Flash right in front of the P320 barrel!
+st_ldr_s(0, ST_PLR_X); st_ldr_s(1, ST_PLR_Y); st_ldr_s(2, ST_PLR_Z)
+st_ldr_s(3, ST_SINY);  st_ldr_s(4, ST_COSY)
+b.load_f32(5, 0.95, tmp_w=0); b.fmadd(0, 3, 5, 0); b.fmadd(2, 4, 5, 2)
+b.load_f32(5, -0.14, tmp_w=0); b.fadd(1, 1, 5)
+b.str_s(0, 10, 0); b.str_s(1, 10, 4); b.str_s(2, 10, 8)
+b.load_f32(5, 8.0, tmp_w=0); b.load_f32(6, 1.0/64.0, tmp_w=0); b.str_s(5, 10, 48); b.str_s(6, 10, 12)
+b.load_f32(5, 22.0, tmp_w=0); b.str_s(5, 10, 16)
+b.load_f32(5, 13.0, tmp_w=0); b.str_s(5, 10, 20)
+b.load_f32(5, 4.0, tmp_w=0);  b.str_s(5, 10, 24)
+b.load_f32(5, -2.0, tmp_w=0); b.str_s(5, 10, 28)
+b.label("utl_fps_nomuz")
+# Balanced tactical overhead bay lighting downrange (never blasting into player's face!)
+st_ldr_s(0, ST_MUZZLE_T); b.fcmp_zero(0); b.bcc("gt", "utl_fps_l1")
+b.load_f32(0, 0.0, tmp_w=0);  b.str_s(0, 10, 0)
+b.load_f32(0, 3.6, tmp_w=0);  b.str_s(0, 10, 4)
+b.load_f32(0, 5.5, tmp_w=0);  b.str_s(0, 10, 8)
+b.load_f32(0, 2.8, tmp_w=0);  b.str_s(0, 10, 16)
+b.load_f32(0, 2.4, tmp_w=0);  b.str_s(0, 10, 20)
+b.load_f32(0, 1.9, tmp_w=0);  b.str_s(0, 10, 24)
+b.load_f32(0, -2.0, tmp_w=0); b.str_s(0, 10, 28)
+b.label("utl_fps_l1")
+b.load_f32(0, 3.2, tmp_w=0);  b.str_s(0, 10, 64 + 4);  b.load_f32(0, 9.0, tmp_w=0);  b.str_s(0, 10, 64 + 8)
+b.load_f32(0, 1.2, tmp_w=0);  b.str_s(0, 10, 64 + 16); b.load_f32(0, 2.4, tmp_w=0);  b.str_s(0, 10, 64 + 20); b.load_f32(0, 3.4, tmp_w=0); b.str_s(0, 10, 64 + 24)
+b.load_f32(0, 3.0, tmp_w=0);  b.str_s(0, 10, 128 + 4); b.load_f32(0, 14.5, tmp_w=0); b.str_s(0, 10, 128 + 8)
+b.load_f32(0, 3.2, tmp_w=0);  b.str_s(0, 10, 128 + 16); b.load_f32(0, 1.5, tmp_w=0); b.str_s(0, 10, 128 + 20); b.load_f32(0, 0.9, tmp_w=0); b.str_s(0, 10, 128 + 24)
+b.load_f32(0, 3.4, tmp_w=0);  b.str_s(0, 10, 192 + 4); b.load_f32(0, 19.0, tmp_w=0); b.str_s(0, 10, 192 + 8)
+b.load_f32(0, 2.2, tmp_w=0);  b.str_s(0, 10, 192 + 16); b.load_f32(0, 1.4, tmp_w=0); b.str_s(0, 10, 192 + 20); b.load_f32(0, 2.8, tmp_w=0); b.str_s(0, 10, 192 + 24)
+b.load_f32(0, 3.1, tmp_w=0);  b.str_s(0, 10, 256 + 4); b.load_f32(0, 4.5, tmp_w=0);  b.str_s(0, 10, 256 + 8)
+b.load_f32(0, 1.0, tmp_w=0);  b.str_s(0, 10, 256 + 16); b.load_f32(0, 2.0, tmp_w=0); b.str_s(0, 10, 256 + 20); b.load_f32(0, 1.6, tmp_w=0); b.str_s(0, 10, 256 + 24)
+b.load_f32(0, 3.8, tmp_w=0);  b.str_s(0, 10, 320 + 4); b.load_f32(0, 12.0, tmp_w=0); b.str_s(0, 10, 320 + 8)
+b.load_f32(0, 2.8, tmp_w=0);  b.str_s(0, 10, 320 + 16); b.load_f32(0, 2.8, tmp_w=0); b.str_s(0, 10, 320 + 20); b.load_f32(0, 3.0, tmp_w=0); b.str_s(0, 10, 320 + 24)
+b.label("utl_proj_start")
 st_ldr(12, ST_TILES_X, w=True)
 st_ldr(13, ST_TILES_Y, w=True)
 st_ldr(14, ST_NUM_LIGHTS, w=True)
@@ -2393,12 +2589,27 @@ b.label("utl_l")
 b.cmp_reg(5, 14, w=True); b.bcc("hs", "utl_done")
 b.add_reg(11, 10, 5, lsl=6)
 b.ldr_s(0, 11, 0); b.ldr_s(1, 11, 4); b.ldr_s(2, 11, 8); b.ldr_s(3, 11, 48) # lx, ly, lz, radius
+st_ldr(16, ST_FPS_ON, w=True); b.cbz(16, "utl_shw_cam")
+# FPS Camera Transform for light bounding sphere: (L - PLR) rotated by (-yaw, pitch)!
+st_ldr_s(4, ST_PLR_X); b.fsub(0, 0, 4)
+st_ldr_s(4, ST_PLR_Y); b.fsub(1, 1, 4)
+st_ldr_s(4, ST_PLR_Z); b.fsub(2, 2, 4)
+st_ldr_s(4, ST_COSY); st_ldr_s(5, ST_SINY)
+b.fmul(6, 0, 4); b.fmsub(6, 2, 5, 6) # rx = dx*cosY - dz*sinY
+b.fmul(7, 0, 5); b.fmadd(7, 2, 4, 7) # rz = dx*sinY + dz*cosY
+b.fmov_s_s(0, 6)
+b.fmul(5, 1, 13); b.fmadd(5, 7, 14, 5) # ly_cam = dy*cosP + rz*sinP
+b.fmul(6, 7, 13); b.fmsub(6, 1, 14, 6) # lz_cam = rz*cosP - dy*sinP
+b.fadd(7, 6, 3); b.fcmp_zero(7); b.bcc("le", "utl_nl") # light completely behind player!
+b.b("utl_cam_done")
+b.label("utl_shw_cam")
 # Apply exact same camera elevation pitch as phase1_vtx!
 b.load_f32(4, 1.25, tmp_w=0); b.fadd(4, 1, 4)
 b.fmul(5, 4, 13); b.fmadd(5, 2, 14, 5)
 b.load_f32(6, 1.25, tmp_w=0); b.fsub(5, 5, 6)
 b.load_f32(6, 0.95, tmp_w=0); b.fmadd(5, 6, 14, 5)             # s5 = ly_cam
 b.fmul(6, 2, 13); b.fmsub(6, 4, 14, 6); b.fadd(6, 6, 15)       # s6 = lz_cam
+b.label("utl_cam_done")
 # Conservative near-side z = max(0.6, lz_cam - radius) for screen bounding radius!
 b.fsub(7, 6, 3); b.load_f32(8, 0.6, tmp_w=0); b.fmax(7, 7, 8)
 b.fast_rcp(8, 7, 9)                                            # s8 = 1/z_near
@@ -2954,6 +3165,9 @@ st_ldr_s(0, ST_SINX); st_str_s(0, ST_SINX_PREV)
 st_ldr_s(0, ST_CAM_COSP); st_str_s(0, ST_CAM_COSP_P)
 st_ldr_s(0, ST_CAM_SINP); st_str_s(0, ST_CAM_SINP_P)
 st_ldr_s(0, ST_CAM_Z);    st_str_s(0, ST_CAM_Z_PREV)
+st_ldr_s(0, ST_PLR_X);    st_str_s(0, ST_PLR_X_P)
+st_ldr_s(0, ST_PLR_Y);    st_str_s(0, ST_PLR_Y_P)
+st_ldr_s(0, ST_PLR_Z);    st_str_s(0, ST_PLR_Z_P)
 st_ldr_s(0, ST_ELAPSED_F32); st_str_s(0, ST_PREV_TIME)
 b.label("rf_prev_ok")
 
@@ -3103,6 +3317,9 @@ st_ldr_s(0, ST_SINX); st_str_s(0, ST_SINX_PREV)
 st_ldr_s(0, ST_CAM_COSP); st_str_s(0, ST_CAM_COSP_P)
 st_ldr_s(0, ST_CAM_SINP); st_str_s(0, ST_CAM_SINP_P)
 st_ldr_s(0, ST_CAM_Z);    st_str_s(0, ST_CAM_Z_PREV)
+st_ldr_s(0, ST_PLR_X);    st_str_s(0, ST_PLR_X_P)
+st_ldr_s(0, ST_PLR_Y);    st_str_s(0, ST_PLR_Y_P)
+st_ldr_s(0, ST_PLR_Z);    st_str_s(0, ST_PLR_Z_P)
 st_ldr_s(0, ST_ELAPSED_F32); st_str_s(0, ST_PREV_TIME)
 
 st_ldr(18, ST_FB_PTR)
@@ -3166,6 +3383,7 @@ b.mov_imm64(18, OFF_PREV_XY); b.add_reg(18, 19, 18); b.add_reg(18, 18, 14, lsl=3
 b.label("p1_lp")
 b.cmp_reg(14, 7); b.bcc("hs", "p1_chunk_done")
 b.ldr_s(0, 10, 0); b.ldr_s(1, 10, 4); b.ldr_s(2, 10, 8); b.ldr_s(20, 10, 12)
+st_ldr(0, ST_FPS_ON, w=True); b.cbnz(0, "p1_fps_vtx")
 b.cmp_reg(14, 9); b.bcc("hs", "p1_floor")
 st_ldr(0, ST_SKEL_ON, w=True); b.cbz(0, "p1_nskp")
 b.mov_imm64(0, OFF_BONE_CUR); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 1, w=True); b.bl("skin_vec3")
@@ -3255,7 +3473,118 @@ b.fmov_s_s(3, 0); b.fmov_s_s(5, 1); b.fmov_s_s(6, 2)
 b.label("p1_snrm")
 b.fmul(3, 3, 23); b.fmul(5, 5, 23); b.fmul(6, 6, 23); b.fmul(20, 20, 23)
 b.str_s(3, 13, 0); b.str_s(5, 13, 4); b.str_s(6, 13, 8); b.str_s(20, 13, 12)
+b.b("p1_v_next")
 
+# === FIRST-PERSON PLAYER CAMERA + VIEWMODEL VERTEX PIPELINE (--fps) ===
+b.label("p1_fps_vtx")
+st_ldr(0, ST_VM_VERTS, w=True)
+b.cmp_reg(14, 0); b.bcc("hs", "p1_fps_world")
+
+# --- PATH A: First-Person Viewmodel Pistol + Oakley Gloves (v_id < ST_VM_VERTS) ---
+# 1) Skin current camera-local position -> (s0, s1, s2)
+b.mov_imm64(0, OFF_BONE_CUR); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 1, w=True); b.bl("skin_vec3")
+b.fmov_s_s(15, 0); b.fmov_s_s(16, 1); b.fmov_s_s(17, 2) # (xc, yc, zc)
+# Near-plane cull behind eye (zc < 0.08 -> iz = -1.0!)
+b.load_f32(7, 0.08, tmp_w=0); b.fcmp(17, 7); b.bcc("ge", "p1_fvm_ok")
+b.load_f32(23, -1.0, tmp_w=0); b.b("p1_fvm_prj")
+b.label("p1_fvm_ok")
+b.fast_rcp(23, 17, 7)
+b.label("p1_fvm_prj")
+b.fmul(1, 15, 28); b.fmadd(1, 1, 23, 30)
+b.fmul(2, 16, 29); b.fmsub(2, 2, 23, 31)
+b.fmul(7, 20, 23)
+b.str_s(1, 12, 0); b.str_s(2, 12, 4); b.str_s(23, 12, 8); b.str_s(7, 12, 12)
+# World position for lighting: rotY(xc, zc, +yaw) + PLR_POS -> (s3=wx, s5=wy, s6=wz) + OFF_WPOS!
+st_ldr_s(7, ST_PLR_X); st_ldr_s(8, ST_PLR_Y); st_ldr_s(9, ST_PLR_Z)
+b.fmul(3, 15, 24); b.fmadd(3, 17, 25, 3); b.fadd(3, 3, 7)
+b.fadd(5, 16, 8)
+b.fmul(6, 17, 24); b.fmsub(6, 15, 25, 6); b.fadd(6, 6, 9)
+b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0); b.add_reg(0, 0, 14, lsl=4)
+b.str_s(3, 0, 0); b.str_s(5, 0, 4); b.str_s(6, 0, 8)
+# Previous-frame viewmodel position for exact blowback slide & sprint 180-deg motion blur!
+b.ldr_s(0, 10, 0); b.ldr_s(1, 10, 4); b.ldr_s(2, 10, 8)
+b.mov_imm64(0, OFF_BONE_PREV); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 1, w=True); b.bl("skin_vec3")
+b.load_f32(7, 0.08, tmp_w=0); b.fmax(2, 2, 7); b.fast_rcp(7, 2, 8)
+st_ldr_s(8, ST_CX_UNJIT); b.fmul(9, 0, 28); b.fmadd(9, 9, 7, 8); b.fmul(9, 9, 23)
+st_ldr_s(8, ST_CY_UNJIT); b.fmul(11, 1, 29); b.fmsub(11, 11, 7, 8); b.fmul(11, 11, 23)
+b.str_s(9, 18, 0); b.str_s(11, 18, 4)
+# Light-space shadow coords (viewmodel uses world pos s3,s5,s6)
+b.load_f32(0, -0.6950, tmp_w=0); b.fmul(1, 3, 0); b.load_f32(0, -0.7191, tmp_w=0); b.fmadd(1, 6, 0, 1)
+b.load_f32(0, 64.0, tmp_w=0); b.load_f32(2, 512.0, tmp_w=0); b.fmadd(1, 1, 0, 2)
+b.load_f32(0, -0.5609, tmp_w=0); b.fmul(2, 3, 0); b.load_f32(0, 0.6259, tmp_w=0); b.fmadd(2, 5, 0, 2); b.load_f32(0, 0.5421, tmp_w=0); b.fmadd(2, 6, 0, 2)
+b.load_f32(0, 64.0, tmp_w=0); b.load_f32(4, 512.0, tmp_w=0); b.fmadd(2, 2, 0, 4)
+b.load_f32(0, 0.4500, tmp_w=0); b.fmul(4, 3, 0); b.load_f32(0, 0.7800, tmp_w=0); b.fmadd(4, 5, 0, 4); b.load_f32(0, -0.4349, tmp_w=0); b.fmadd(4, 6, 0, 4)
+b.str_s(1, 16, 0); b.str_s(2, 16, 4); b.str_s(4, 16, 8)
+b.fmul(1, 1, 23); b.fmul(2, 2, 23); b.fmul(4, 4, 23); b.str_s(1, 17, 0); b.str_s(2, 17, 4); b.str_s(4, 17, 8)
+# Skinned viewmodel normal: undo M_vm (-0.00050) scale/reflection -> true outward unit normal, then rotate to world!
+b.ldr_s(0, 11, 0); b.ldr_s(1, 11, 4); b.ldr_s(2, 11, 8); b.ldr_s(20, 11, 12)
+b.mov_imm64(0, OFF_BONE_CUR); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 0, w=True); b.bl("skin_vec3")
+b.load_f32(7, -2000.0, tmp_w=0)
+b.fmul(0, 0, 7); b.fmul(1, 1, 7); b.fmul(2, 2, 7)
+b.fmul(7, 0, 0); b.fmadd(7, 1, 1, 7); b.fmadd(7, 2, 2, 7); b.load_f32(8, 1e-6, tmp_w=0); b.fadd(7, 7, 8)
+b.fast_rsqrt(8, 7, 9); b.fmul(0, 0, 8); b.fmul(1, 1, 8); b.fmul(2, 2, 8)
+b.fmul(3, 0, 24); b.fmadd(3, 2, 25, 3)
+b.fmov_s_s(5, 1)
+b.fmul(6, 2, 24); b.fmsub(6, 0, 25, 6)
+b.fmul(3, 3, 23); b.fmul(5, 5, 23); b.fmul(6, 6, 23); b.fmul(20, 20, 23)
+b.str_s(3, 13, 0); b.str_s(5, 13, 4); b.str_s(6, 13, 8); b.str_s(20, 13, 12)
+b.b("p1_v_next")
+
+# --- PATH B: Walkable 3D Tactical Shooting Range World (v_id >= ST_VM_VERTS) ---
+b.label("p1_fps_world")
+b.fmov_s_s(3, 0); b.fmov_s_s(5, 1); b.fmov_s_s(6, 2) # world (wx, wy, wz)
+b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0); b.add_reg(0, 0, 14, lsl=4)
+b.str_s(3, 0, 0); b.str_s(5, 0, 4); b.str_s(6, 0, 8)
+# Camera space: (P - PLR_POS) rotated by (-yaw, +pitch)!
+st_ldr_s(7, ST_PLR_X); b.fsub(7, 3, 7) # dx
+st_ldr_s(8, ST_PLR_Y); b.fsub(8, 5, 8) # dy
+st_ldr_s(9, ST_PLR_Z); b.fsub(9, 6, 9) # dz
+b.fmul(15, 7, 24); b.fmsub(15, 9, 25, 15) # rx = dx*cosY - dz*sinY
+b.fmul(10, 7, 25); b.fmadd(10, 9, 24, 10) # rz = dx*sinY + dz*cosY
+st_ldr_s(13, ST_CAM_COSP); st_ldr_s(14, ST_CAM_SINP)
+b.fmul(16, 8, 13); b.fmadd(16, 10, 14, 16) # y_cam = dy*cosP + rz*sinP
+b.fmul(17, 10, 13); b.fmsub(17, 8, 14, 17) # z_cam = rz*cosP - dy*sinP
+# Near-plane cull 3D props cleanly behind camera (z < 0.14 -> iz=-1.0); keep giant far horizon floor clamped!
+b.cmp_reg(14, 9); b.bcc("hs", "p1_fw_fl")
+b.load_f32(7, 0.14, tmp_w=0); b.fcmp(17, 7); b.bcc("ge", "p1_fw_ok")
+b.load_f32(23, -1.0, tmp_w=0); b.b("p1_fw_prj")
+b.label("p1_fw_fl")
+b.load_f32(7, 0.25, tmp_w=0); b.fmax(17, 17, 7)
+b.label("p1_fw_ok")
+b.fast_rcp(23, 17, 7)
+b.label("p1_fw_prj")
+b.fmul(1, 15, 28); b.fmadd(1, 1, 23, 30)
+b.fmul(2, 16, 29); b.fmsub(2, 2, 23, 31)
+b.fmul(7, 20, 23)
+b.str_s(1, 12, 0); b.str_s(2, 12, 4); b.str_s(23, 12, 8); b.str_s(7, 12, 12)
+# Previous-frame FPS world screen position for exact WASD/turn TAA + 180-deg MBlur!
+st_ldr_s(7, ST_PLR_X_P); b.fsub(7, 3, 7)
+st_ldr_s(8, ST_PLR_Y_P); b.fsub(8, 5, 8)
+st_ldr_s(9, ST_PLR_Z_P); b.fsub(9, 6, 9)
+st_ldr_s(10, ST_COSY_PREV); st_ldr_s(11, ST_SINY_PREV)
+b.fmul(15, 7, 10); b.fmsub(15, 9, 11, 15) # prev rx
+b.fmul(12, 7, 11); b.fmadd(12, 9, 10, 12) # prev rz
+st_ldr_s(13, ST_CAM_COSP_P); st_ldr_s(14, ST_CAM_SINP_P)
+b.fmul(16, 8, 13); b.fmadd(16, 12, 14, 16) # prev y_cam
+b.fmul(17, 12, 13); b.fmsub(17, 8, 14, 17) # prev z_cam
+b.load_f32(7, 0.14, tmp_w=0); b.fmax(17, 17, 7); b.fast_rcp(7, 17, 8)
+st_ldr_s(8, ST_CX_UNJIT); b.fmul(9, 15, 28); b.fmadd(9, 9, 7, 8); b.fmul(9, 9, 23)
+st_ldr_s(8, ST_CY_UNJIT); b.fmul(11, 16, 29); b.fmsub(11, 11, 7, 8); b.fmul(11, 11, 23)
+b.str_s(9, 18, 0); b.str_s(11, 18, 4)
+# World light-space shadow map (wider 16x16 range coverage around the player arena!)
+b.load_f32(0, -0.6950, tmp_w=0); b.fmul(1, 3, 0); b.load_f32(0, -0.7191, tmp_w=0); b.fmadd(1, 6, 0, 1)
+b.load_f32(0, 64.0, tmp_w=0); b.load_f32(2, 512.0, tmp_w=0); b.fmadd(1, 1, 0, 2)
+b.load_f32(0, -0.5609, tmp_w=0); b.fmul(2, 3, 0); b.load_f32(0, 0.6259, tmp_w=0); b.fmadd(2, 5, 0, 2); b.load_f32(0, 0.5421, tmp_w=0); b.fmadd(2, 6, 0, 2)
+b.load_f32(0, 64.0, tmp_w=0); b.load_f32(4, 512.0, tmp_w=0); b.fmadd(2, 2, 0, 4)
+b.load_f32(0, 0.4500, tmp_w=0); b.fmul(4, 3, 0); b.load_f32(0, 0.7800, tmp_w=0); b.fmadd(4, 5, 0, 4); b.load_f32(0, -0.4349, tmp_w=0); b.fmadd(4, 6, 0, 4)
+b.str_s(1, 16, 0); b.str_s(2, 16, 4); b.str_s(4, 16, 8)
+b.fmul(1, 1, 23); b.fmul(2, 2, 23); b.fmul(4, 4, 23); b.str_s(1, 17, 0); b.str_s(2, 17, 4); b.str_s(4, 17, 8)
+# World normal
+b.ldr_s(3, 11, 0); b.ldr_s(5, 11, 4); b.ldr_s(6, 11, 8); b.ldr_s(20, 11, 12)
+b.fmul(3, 3, 23); b.fmul(5, 5, 23); b.fmul(6, 6, 23); b.fmul(20, 20, 23)
+b.str_s(3, 13, 0); b.str_s(5, 13, 4); b.str_s(6, 13, 8); b.str_s(20, 13, 12)
+
+b.label("p1_v_next")
 b.add_imm(10, 10, 16); b.add_imm(11, 11, 16); b.add_imm(12, 12, 16)
 b.add_imm(13, 13, 16); b.add_imm(16, 16, 16); b.add_imm(17, 17, 16); b.add_imm(18, 18, 8)
 b.add_imm(14, 14, 1); b.b("p1_lp")
@@ -3347,6 +3676,9 @@ b.label("p2_cam_setup")
 b.ldr_u(0, 14, 0, w=True); b.ldr_u(1, 14, 4, w=True); b.ldr_u(2, 14, 8, w=True)
 b.mov_imm64(4, OFF_XFORM); b.add_reg(4, 19, 4)
 b.add_reg(5, 4, 0, lsl=4); b.add_reg(6, 4, 1, lsl=4); b.add_reg(7, 4, 2, lsl=4)
+# True Near-Plane Triangle Culling: reject any triangle with a vertex behind camera (iz <= 0)!
+b.ldr_s(0, 5, 8); b.ldr_s(1, 6, 8); b.ldr_s(2, 7, 8)
+b.fmin(0, 0, 1); b.fmin(0, 0, 2); b.fcmp_zero(0); b.bcc("le", "p2_next")
 b.ldr_s(8, 5, 0);  b.ldr_s(9, 5, 4)
 b.ldr_s(10, 6, 0); b.ldr_s(11, 6, 4)
 b.ldr_s(12, 7, 0); b.ldr_s(13, 7, 4)
@@ -3794,8 +4126,9 @@ for vr, tpx, tpy in ((1, TC_PX0, TC_PY0), (2, TC_PX1, TC_PY1), (3, TC_PX2, TC_PY
     b.ldr_s(6, 5, 0); b.fmul(6, 6, 9); b.str_s(6, 24, tpx)
     b.ldr_s(6, 5, 4); b.fmul(6, 6, 9); b.str_s(6, 24, tpy)
 
-# Populate world-space P*iz*inva into TRI_CACHE (when Tiled Lights OR TBN Normal Mapping is active!)
+# Populate world-space P*iz*inva into TRI_CACHE (when Tiled Lights, TBN Normal Mapping, OR FPS camera is active!)
 b.ldr_u(0, 24, TC_LMASK, w=True); st_ldr(5, ST_NRM_ON, w=True); b.orr_reg(0, 0, 5, w=True)
+st_ldr(5, ST_FPS_ON, w=True); b.orr_reg(0, 0, 5, w=True)
 b.cbz(0, "p4_tc_hit")
 b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0)
 for vr, tc_iz, twx, twy, twz in (
@@ -3866,8 +4199,8 @@ b.fast_rcp(8, 0, 1) # s8 = z = 1/iz (4 cycles!)
 st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_sh_nd")
 st_ldr(1, ST_DEPTH_PTR); b.str_s_reg(8, 1, 16)
 b.label("p4_sh_nd")
-# Interpolate pixel world position (PWX, PWY, PWZ) ONLY when active dynamic lights touch this tile!
-b.ldr_u(0, 24, TC_LMASK, w=True); b.cbz(0, "p4_no_wp")
+# Interpolate pixel world position (PWX, PWY, PWZ) when active dynamic lights OR FPS camera is active!
+b.ldr_u(0, 24, TC_LMASK, w=True); st_ldr(1, ST_FPS_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_no_wp")
 b.ldr_s(0, 24, TC_WX0); b.fmul(1, 29, 0); b.ldr_s(0, 24, TC_WX1); b.fmadd(1, 30, 0, 1); b.ldr_s(0, 24, TC_WX2); b.fmadd(1, 31, 0, 1); b.fmul(1, 1, 8); b.str_s(1, 24, TC_PWX)
 b.ldr_s(0, 24, TC_WY0); b.fmul(1, 29, 0); b.ldr_s(0, 24, TC_WY1); b.fmadd(1, 30, 0, 1); b.ldr_s(0, 24, TC_WY2); b.fmadd(1, 31, 0, 1); b.fmul(1, 1, 8); b.str_s(1, 24, TC_PWY)
 b.ldr_s(0, 24, TC_WZ0); b.fmul(1, 29, 0); b.ldr_s(0, 24, TC_WZ1); b.fmadd(1, 30, 0, 1); b.ldr_s(0, 24, TC_WZ2); b.fmadd(1, 31, 0, 1); b.fmul(1, 1, 8); b.str_s(1, 24, TC_PWZ)
@@ -3960,7 +4293,10 @@ b.str_reg(0, 18, 16, w=True); b.b("p4_snx")
 b.label("p4_noodle_pbr")
 st_ldr(5, ST_EXT_TEX_PTR)
 b.cbz(5, "p4_proc_tex")
-# External 512x512 4x4-Morton PBR Texture Lookup (--tex <path.ppm>)!
+# External 4x4-Morton PBR Texture Lookup: auto-dispatches 512x512 (bit-exact!) vs 2048x2048 HD + 2x2 Bilinear!
+st_ldr(5, ST_EXT_TEX_SZ, w=True)
+b.cmp_imm(5, 512, w=True); b.bcc("ne", "p4_ext_2k")
+# --- Fast 512x512 Path (bit-exact Ferrari/Soldier/Camaro!) ---
 b.fadd(1, 1, 1); b.fcvtms_w_s(1, 1); b.movz(3, 511, w=True); b.and_reg(1, 1, 3, w=True)
 b.fadd(2, 2, 2); b.fcvtms_w_s(2, 2); b.and_reg(2, 2, 3, w=True)
 b.lsr_imm(0, 2, 2, w=True); b.lsl_imm(0, 0, 7, w=True)
@@ -3971,15 +4307,84 @@ b.movz(15, 2, w=True); b.and_reg(17, 1, 15, w=True); b.orr_reg(3, 3, 17, lsl=1, 
 b.and_reg(17, 2, 15, w=True); b.orr_reg(3, 3, 17, lsl=2, w=True)
 b.orr_reg(0, 0, 3, w=True); b.lsl_imm(17, 0, 2)
 b.mov_imm64(1, OFF_EXT_ALB); b.add_reg(1, 19, 1); b.add_reg(1, 1, 17)
-b.ldr_u(0, 1, 0, w=True) # w0 = RGBA8 Albedo from external texture!
-b.mov_imm64(2, 0x100000); b.add_reg(1, 1, 2)
-b.ldr_u(2, 1, 0, w=True) # w2 = RGBA8 Derived Automotive PBR ORM!
+b.ldr_u(0, 1, 0, w=True) # w0 = RGBA8 Albedo
+b.mov_imm64(1, OFF_EXT_ORM); b.add_reg(1, 19, 1); b.add_reg(1, 1, 17)
+b.ldr_u(2, 1, 0, w=True) # w2 = RGBA8 PBR ORM
+b.b("p4_ext_nrm_chk")
+
+# --- 2048x2048 HD 4x4-Morton + 2x2 Bilinear Albedo Filter (16x sharper, ZERO blockiness up close!) ---
+b.label("p4_ext_2k")
+b.load_f32(0, 8.0, tmp_w=3) # s1, s2 are already *256 -> *8 = *2048!
+b.fmul(1, 1, 0); b.fmul(2, 2, 0)
+b.fcvtms_w_s(1, 1); b.fcvtms_w_s(2, 2) # ix, iy (exact floor)
+b.scvtf_s_w(3, 1); b.fsub(3, 1, 3)     # frac_x [0..1)
+b.scvtf_s_w(4, 2); b.fsub(4, 2, 4)     # frac_y [0..1)
+b.load_f32(5, 16.0, tmp_w=3)
+b.fmul(3, 3, 5); b.fcvtzs_w_s(12, 3)   # w12 = fx (0..15)
+b.fmul(4, 4, 5); b.fcvtzs_w_s(14, 4)   # w14 = fy (0..15)
+b.mov_imm32(3, 2047)
+b.and_reg(1, 1, 3, w=True); b.and_reg(2, 2, 3, w=True)
+# Compute 4x4-Morton byte offset for center (ix, iy) -> x17 (used for ORM + Normal + tap00!)
+b.lsr_imm(0, 2, 2, w=True); b.lsl_imm(0, 0, 9, w=True)
+b.lsr_imm(5, 1, 2, w=True); b.orr_reg(0, 0, 5, w=True); b.lsl_imm(0, 0, 4, w=True)
+b.movz(15, 1, w=True); b.and_reg(5, 1, 15, w=True)
+b.and_reg(17, 2, 15, w=True); b.orr_reg(5, 5, 17, lsl=1, w=True)
+b.movz(15, 2, w=True); b.and_reg(17, 1, 15, w=True); b.orr_reg(5, 5, 17, lsl=1, w=True)
+b.and_reg(17, 2, 15, w=True); b.orr_reg(5, 5, 17, lsl=2, w=True)
+b.orr_reg(0, 0, 5, w=True); b.lsl_imm(17, 0, 2)
+# 2x2 Bilinear Albedo from OFF_EXT_ALB (taps: (ix,iy), (ix+1,iy), (ix,iy+1), (ix+1,iy+1))!
+b.mov_imm64(5, OFF_EXT_ALB); b.add_reg(5, 19, 5)
+b.ldr_reg(0, 5, 17, w=True); b.fmov_s_w(4, 0) # s4 = t00
+b.add_imm(15, 1, 1, w=True); b.and_reg(15, 15, 3, w=True) # ix1
+b.add_imm(0, 2, 1, w=True);  b.and_reg(0, 0, 3, w=True)   # iy1
+# Super-clean register-safe 2x2 bilinear taps (s0=ix, s1=ix1, s2=iy, s3=iy1; x5=ALB_base, x12=fx, x14=fy, x17=m00 preserved!):
+b.fmov_s_w(0, 1)  # s0 = ix
+b.fmov_s_w(1, 15) # s1 = ix1
+b.fmov_s_w(2, 2)  # s2 = iy
+b.fmov_s_w(3, 0)  # s3 = iy1
+for (tx_s, ty_s, dst_s) in ((1, 2, 5), (0, 3, 6), (1, 3, 7)):
+    b.fmov_w_s(1, tx_s); b.fmov_w_s(2, ty_s)
+    b.lsr_imm(0, 2, 2, w=True); b.lsl_imm(0, 0, 9, w=True)
+    b.lsr_imm(3, 1, 2, w=True); b.orr_reg(0, 0, 3, w=True); b.lsl_imm(0, 0, 4, w=True)
+    b.movz(15, 1, w=True); b.and_reg(3, 1, 15, w=True)
+    b.and_reg(1, 2, 15, w=True); b.orr_reg(3, 3, 1, lsl=1, w=True)
+    b.fmov_w_s(1, tx_s)
+    b.movz(15, 2, w=True); b.and_reg(1, 1, 15, w=True); b.orr_reg(3, 3, 1, lsl=1, w=True)
+    b.and_reg(1, 2, 15, w=True); b.orr_reg(3, 3, 1, lsl=2, w=True)
+    b.orr_reg(0, 0, 3, w=True); b.lsl_imm(0, 0, 2)
+    b.ldr_reg(0, 5, 0, w=True); b.fmov_s_w(dst_s, 0)
+# Bilinear weights w00(w1), w10(w2), w01(w3), w11(w15) summing to 256:
+b.movz(0, 16, w=True)
+b.sub_reg(5, 0, 12, w=True) # ifx
+b.sub_reg(0, 0, 14, w=True) # ify
+b.mul(1, 5, 0, w=True)      # w00
+b.mul(2, 12, 0, w=True)     # w10
+b.mul(3, 5, 14, w=True)     # w01
+b.mul(15, 12, 14, w=True)   # w11
+b.mov_imm32(0, 0xFF000000)  # w0 = bilinear RGBA8 Albedo!
+for sh in (0, 8, 16):
+    b.fmov_w_s(5, 4)
+    if sh: b.lsr_imm(5, 5, sh, w=True)
+    b.lsl_imm(5, 5, 24, w=True); b.lsr_imm(5, 5, 24, w=True)
+    b.mul(12, 5, 1, w=True)
+    for ts, wt in ((5, 2), (6, 3), (7, 15)):
+        b.fmov_w_s(5, ts)
+        if sh: b.lsr_imm(5, 5, sh, w=True)
+        b.lsl_imm(5, 5, 24, w=True); b.lsr_imm(5, 5, 24, w=True)
+        b.madd(12, 5, wt, 12, w=True)
+    b.add_imm(12, 12, 128, w=True); b.lsr_imm(12, 12, 8, w=True)
+    b.orr_reg(0, 0, 12, lsl=sh, w=True)
+b.mov_imm64(1, OFF_EXT_ORM); b.add_reg(1, 19, 1); b.add_reg(1, 1, 17)
+b.ldr_u(2, 1, 0, w=True) # w2 = RGBA8 PBR ORM
+
+b.label("p4_ext_nrm_chk")
 # Optional 4x4-Morton Tangent-Space Normal Map fetch (reuses exact Morton offset x17!)
 st_ldr(5, ST_NRM_ON, w=True); b.cbz(5, "p4_nnrm")
 b.mov_imm64(5, OFF_EXT_NRM); b.add_reg(5, 19, 5); b.ldr_reg(14, 5, 17, w=True)
 b.str_u(14, 24, TC_PNX, w=True) # stash packed RGBA8 tangent normal until TBN transform!
 b.label("p4_nnrm")
-# Per-Car Metallic Paint Tint for multi-car fleets (obj_id > 0 && paint texel metal==118)!
+# Per-Car Metallic Paint Tint (skip in --fps mode!)
+st_ldr(12, ST_FPS_ON, w=True); b.cbnz(12, "p4_tex_done")
 b.ldr_u(12, 24, TC_OBJID, w=True); b.cbz(12, "p4_tex_done")
 b.lsr_imm(1, 2, 16, w=True); b.movz(3, 255, w=True); b.and_reg(1, 1, 3, w=True)
 b.cmp_imm(1, 118, w=True); b.bcc("ne", "p4_tex_done")
@@ -4063,9 +4468,10 @@ b.ldr_s(4, 24, TC_SMZ0); b.fmul(2, 29, 4); b.ldr_s(4, 24, TC_SMZ1); b.fmadd(2, 3
 b.bl("sample_shadow_pcf")
 b.fmov_s_s(8, 0) # s8 = vis [0..1]
 
-# NdotV, hemi, R, NdotH, shadowed GGX (using FRECPE!)
-b.fneg(19, 18); b.load_f32(0, 0.05); b.fmax(19, 19, 0)
+# NdotV, hemi, R, NdotH, shadowed GGX (real 3D player view vector V in --fps mode, bit-exact fixed V otherwise!)
 b.load_f32(0, 0.5); b.fmadd(15, 17, 0, 0) # s15 = hemi
+st_ldr(0, ST_FPS_ON, w=True); b.cbnz(0, "p4_fps_view")
+b.fneg(19, 18); b.load_f32(0, 0.05); b.fmax(19, 19, 0)
 b.fadd(3, 19, 19)
 b.fmul(0, 3, 16); b.fmul(1, 3, 17); b.load_f32(2, 1.0); b.fmadd(2, 3, 18, 2) # (s0,s1,s2) = R
 
@@ -4073,6 +4479,33 @@ b.load_f32(4,  0.2656); b.fmul(7, 16, 4)
 b.load_f32(4,  0.4604); b.fmadd(7, 17, 4, 7)
 b.load_f32(4, -0.8470); b.fmadd(7, 18, 4, 7)
 b.load_f32(4,  0.0);    b.fmax(7, 7, 4)
+b.b("p4_ggx_go")
+
+b.label("p4_fps_view")
+# True 360-deg world view vector V = normalize(PLR_POS - PW) -> exact floor/wall/viewmodel Fresnel & reflections!
+st_ldr_s(0, ST_PLR_X); b.ldr_s(3, 24, TC_PWX); b.fsub(0, 0, 3)
+st_ldr_s(1, ST_PLR_Y); b.ldr_s(3, 24, TC_PWY); b.fsub(1, 1, 3)
+st_ldr_s(2, ST_PLR_Z); b.ldr_s(3, 24, TC_PWZ); b.fsub(2, 2, 3)
+b.fmul(3, 0, 0); b.fmadd(3, 1, 1, 3); b.fmadd(3, 2, 2, 3); b.load_f32(4, 1e-6); b.fadd(3, 3, 4)
+b.fast_rsqrt(7, 3, 5)
+b.fmul(4, 0, 7); b.fmul(5, 1, 7); b.fmul(6, 2, 7) # (s4,s5,s6) = unit V!
+b.fmul(19, 16, 4); b.fmadd(19, 17, 5, 19); b.fmadd(19, 18, 6, 19)
+b.load_f32(0, 0.05); b.fmax(19, 19, 0) # s19 = NdotV
+b.fadd(3, 19, 19)
+b.fmul(0, 3, 16); b.fsub(0, 0, 4) # Rx = 2*NdotV*Nx - Vx
+b.fmul(1, 3, 17); b.fsub(1, 1, 5) # Ry = 2*NdotV*Ny - Vy
+b.fmul(2, 3, 18); b.fsub(2, 2, 6) # Rz = 2*NdotV*Nz - Vz
+# Exact 3D half-vector H = normalize(L + V) -> NdotH in s7!
+b.load_f32(3,  0.4500); b.fadd(4, 4, 3)
+b.load_f32(3,  0.7800); b.fadd(5, 5, 3)
+b.load_f32(3, -0.4349); b.fadd(6, 6, 3)
+b.fmul(3, 4, 4); b.fmadd(3, 5, 5, 3); b.fmadd(3, 6, 6, 3); b.load_f32(7, 1e-6); b.fadd(3, 3, 7)
+b.fast_rsqrt(7, 3, 11)
+b.fmul(4, 4, 7); b.fmul(5, 5, 7); b.fmul(6, 6, 7)
+b.fmul(7, 16, 4); b.fmadd(7, 17, 5, 7); b.fmadd(7, 18, 6, 7)
+b.load_f32(3, 0.0); b.fmax(7, 7, 3)
+
+b.label("p4_ggx_go")
 b.fmul(16, 10, 8)                         # s16 = NdotL * vis
 b.fmul(4, 13, 13); b.fmul(5, 4, 4)        # s4 = rough^2, s5 = a2
 b.fmul(7, 7, 7)
@@ -4083,6 +4516,10 @@ b.load_f32(3, 16.0); b.fmin(17, 17, 3)
 
 b.load_f32(3, 1.0); b.fsub(18, 3, 19)
 b.fmul(5, 18, 18); b.fmul(5, 5, 5); b.fmul(18, 5, 18) # s18 = f5 = (1-NdotV)^5
+# Physically-based roughness-attenuated Fresnel in --fps mode: matte concrete/gloves NEVER turn into grazing chrome mirrors!
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4_f5_ok")
+b.fsub(5, 3, 13); b.fmul(5, 5, 5); b.fmul(18, 18, 5)
+b.label("p4_f5_ok")
 b.fmov_s_s(19, 4)                                     # s19 = rough^2
 b.load_f32(3, 0.68); b.load_f32(4, 0.32); b.fmadd(8, 8, 3, 4) # s8 = ibl_occ
 
@@ -4132,8 +4569,9 @@ b.label("p4_em_chk_red")
 b.load_f32(5, 0.55, tmp_w=2); b.fcmp(1, 5); b.bcc("lt", "p4_em_chk_v")
 b.load_f32(5, 0.035, tmp_w=2); b.fcmp(2, 5); b.bcc("gt", "p4_em_chk_v")
 b.load_f32(5, 1.35, tmp_w=2); b.dup_4s_s(5, 5); b.vfmla(0, 9, 5); b.b("p4_no_emiss")
-# 3) Soldier Tactical Visor (obj_id == 1 && ST_SKEL_ON != 0): crisp amber-cyan HUD rim glow!
+# 3) Soldier Tactical Visor (obj_id == 1 && ST_SKEL_ON != 0 && ST_FPS_ON == 0): crisp amber-cyan HUD rim glow!
 b.label("p4_em_chk_v")
+st_ldr(1, ST_FPS_ON, w=True);  b.cbnz(1, "p4_no_emiss")
 st_ldr(1, ST_SKEL_ON, w=True); b.cbz(1, "p4_no_emiss")
 b.ldr_u(1, 24, TC_OBJID, w=True); b.cmp_imm(1, 1, w=True); b.bcc("ne", "p4_no_emiss")
 b.load_f32(1, 0.25, tmp_w=2); b.load_f32(2, 1.35, tmp_w=2); b.load_f32(3, 2.1, tmp_w=2)
@@ -5465,6 +5903,24 @@ b.label("hg_nx"); b.add_imm(9, 9, 1, w=True); b.b("hg_x")
 b.label("hg_nr"); b.add_imm(7, 7, 1, w=True); b.b("hg_r")
 b.label("hg_nc"); b.add_imm(5, 5, 1, w=True); b.b("hg_c")
 b.label("hud_done")
+# In --fps mode, draw a crisp minimalist green tactical crosshair at screen center (W/2, H/2)!
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "hud_ret")
+st_ldr(1, ST_RENDER_W, w=True); b.lsr_imm(1, 1, 1, w=True) # cx
+st_ldr(2, ST_RENDER_H, w=True); b.lsr_imm(2, 2, 1, w=True) # cy
+st_ldr(13, ST_STRIDE, w=True)
+b.mov_imm32(4, 0xFF48FF88) # crisp tactical neon-green reticle!
+b.movz(5, 4, w=True)       # 4..10 px arms (leaving 3px clean center gap!)
+b.label("hud_xh")
+b.cmp_imm(5, 11, w=True); b.bcc("hs", "hud_ret")
+# Horizontal ticks: (cx+d, cy) and (cx-d, cy)
+b.mul(6, 2, 13)
+b.add_reg(7, 1, 5, w=True); b.add_reg(7, 6, 7, lsl=2); b.str_reg(4, 18, 7, w=True)
+b.sub_reg(7, 1, 5, w=True); b.add_reg(7, 6, 7, lsl=2); b.str_reg(4, 18, 7, w=True)
+# Vertical ticks: (cx, cy+d) and (cx, cy-d)
+b.add_reg(7, 2, 5, w=True); b.mul(7, 7, 13); b.add_reg(7, 7, 1, lsl=2); b.str_reg(4, 18, 7, w=True)
+b.sub_reg(7, 2, 5, w=True); b.mul(7, 7, 13); b.add_reg(7, 7, 1, lsl=2); b.str_reg(4, 18, 7, w=True)
+b.add_imm(5, 5, 1, w=True); b.b("hud_xh")
+b.label("hud_ret")
 b.ldp_post(28, 29, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
@@ -5614,13 +6070,38 @@ b.movz(0, 13, w=True); b.str_u(0, 11, 0, w=True); b.mov_imm32(0, (12 << 16) | 1)
 b.movz(0, 7, w=True); b.str_u(0, 11, 0, w=True); b.mov_imm32(0, (16 << 16) | 1); b.str_u(0, 11, 4, w=True); b.movz(0, 15, w=True); b.str_u(0, 11, 8, w=True); b.movz(0, 12, w=True); b.str_u(0, 11, 12, w=True); b.add_imm(11, 11, 16)
 b.movz(0, 15, w=True); b.str_u(0, 11, 0, w=True); b.mov_imm32(0, (16 << 16) | 2); b.str_u(0, 11, 4, w=True); b.str_u(12, 11, 8, w=True); b.str_u(13, 11, 12, w=True); b.add_imm(11, 11, 16)
 b.movz(0, 12, w=True); b.str_u(0, 11, 0, w=True); b.mov_imm32(0, (8 << 16) | 6); b.str_u(0, 11, 4, w=True); b.add_imm(11, 11, 8)
-# Bind wl_seat (id=16) + wl_seat.get_keyboard (id=17) for live interactive camera & DoF controls!
+# Bind wl_seat (id=16) + wl_seat.get_keyboard (id=17) + wl_seat.get_pointer (id=18) for live interactive & FPS controls!
 st_ldr(0, ST_SEAT_NAME, w=True); b.cbz(0, "wl_no_seat")
 emit_wl_bind(ST_SEAT_NAME, "str_wl_seat", 1, 16)
 b.movz(0, 16, w=True); b.str_u(0, 11, 0, w=True)
 b.mov_imm32(0, (12 << 16) | 1); b.str_u(0, 11, 4, w=True) # wl_seat.get_keyboard (opcode 1)
 b.movz(0, 17, w=True); b.str_u(0, 11, 8, w=True)
 b.add_imm(11, 11, 12)
+b.movz(0, 16, w=True); b.str_u(0, 11, 0, w=True)
+b.mov_imm32(0, (12 << 16) | 0); b.str_u(0, 11, 4, w=True) # wl_seat.get_pointer (opcode 0)
+b.movz(0, 18, w=True); b.str_u(0, 11, 8, w=True)
+b.add_imm(11, 11, 12)
+# In --fps mode, bind native Hyprland zwp_relative_pointer_manager_v1 (19->20) + zwp_pointer_constraints_v1 (21->22) for true locked 360-deg raw mouse look!
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "wl_no_seat")
+st_ldr(0, ST_RELPTR_NAME, w=True); b.cbz(0, "wl_no_seat")
+st_ldr(0, ST_PTRCON_NAME, w=True); b.cbz(0, "wl_no_seat")
+emit_wl_bind(ST_RELPTR_NAME, "str_wl_relptr", 1, 19)
+# zwp_relative_pointer_manager_v1.get_relative_pointer(obj=19, op=1, len=16, new_id=20, pointer=18)
+b.movz(0, 19, w=True); b.str_u(0, 11, 0, w=True)
+b.mov_imm32(0, (16 << 16) | 1); b.str_u(0, 11, 4, w=True)
+b.movz(0, 20, w=True); b.str_u(0, 11, 8, w=True)
+b.movz(0, 18, w=True); b.str_u(0, 11, 12, w=True)
+b.add_imm(11, 11, 16)
+emit_wl_bind(ST_PTRCON_NAME, "str_wl_ptrcon", 1, 21)
+# zwp_pointer_constraints_v1.lock_pointer(obj=21, op=1, len=28, new_id=22, surface=12, pointer=18, region=0, lifetime=2)
+b.movz(0, 21, w=True); b.str_u(0, 11, 0, w=True)
+b.mov_imm32(0, (28 << 16) | 1); b.str_u(0, 11, 4, w=True)
+b.movz(0, 22, w=True); b.str_u(0, 11, 8, w=True)
+b.movz(0, 12, w=True); b.str_u(0, 11, 12, w=True)
+b.movz(0, 18, w=True); b.str_u(0, 11, 16, w=True)
+b.str_u(31, 11, 20, w=True) # region = NULL
+b.movz(0, 2, w=True); b.str_u(0, 11, 24, w=True) # lifetime = PERSISTENT (2)
+b.add_imm(11, 11, 28)
 b.label("wl_no_seat")
 b.sub_reg(2, 11, 10)
 b.mov(0, 21); b.mov(1, 10); b.movz(3, 0); b.movz(4, 0); b.movz(5, 0); b.movz(8, 206); b.svc(0)
@@ -5639,7 +6120,10 @@ st_ldr(0, ST_RENDER_W, w=True); b.str_u(0, 10, 36, w=True); st_ldr(0, ST_RENDER_
 b.add_imm(11, 10, 44)
 # 3) Optional wl_surface.frame(id=12, op=3, len=12, new_id=cb_id) when VSync pacing is ON!
 st_ldr(0, ST_VSYNC_ON, w=True); b.cbz(0, "wpf_commit")
-b.movz(0, 1023, w=True); b.and_reg(0, 24, 0, w=True); b.add_imm(0, 0, 18, w=True) # rotating cb_id 18..1041 (16=wl_seat, 17=wl_keyboard)
+b.movz(0, 1023, w=True); b.and_reg(0, 24, 0, w=True)
+b.movz(1, 19, w=True); b.movz(2, 23, w=True)
+st_ldr(3, ST_FPS_ON, w=True); b.cmp_imm(3, 0, w=True); b.csel(1, 2, 1, 1, w=True) # 23..1046 in FPS (after lock_pointer=22), 19..1042 otherwise!
+b.add_reg(0, 0, 1, w=True)
 st_str(0, ST_FRAME_CB_ID, w=True)
 b.movz(1, 1, w=True); st_str(1, ST_FRAME_PENDING, w=True)
 b.movz(1, 12, w=True); b.str_u(1, 11, 0, w=True)
@@ -5672,7 +6156,7 @@ b.add_reg(15, 10, 14); b.cmp_reg(15, 11); b.bcc("hi", "wl_done")
 
 b.cmp_imm(12, 2, w=True); b.bcc("ne", "wl_not_reg")
 b.cbnz(13, "wl_next"); b.ldr_u(0, 10, 8, w=True); b.add_imm(1, 10, 16)
-for lbl, field in (("str_wl_comp", ST_COMP_NAME), ("str_wl_shm", ST_SHM_NAME), ("str_xdg_wm", ST_XDG_NAME), ("str_wp_vp", ST_VP_NAME), ("str_wl_seat", ST_SEAT_NAME)):
+for lbl, field in (("str_wl_comp", ST_COMP_NAME), ("str_wl_shm", ST_SHM_NAME), ("str_xdg_wm", ST_XDG_NAME), ("str_wp_vp", ST_VP_NAME), ("str_wl_seat", ST_SEAT_NAME), ("str_wl_relptr", ST_RELPTR_NAME), ("str_wl_ptrcon", ST_PTRCON_NAME)):
     b.adr(2, lbl); b.bl("streq"); b.cbz(3, f"wl_nc_{field}")
     st_str(0, field, w=True); b.b("wl_next"); b.label(f"wl_nc_{field}")
 b.b("wl_next")
@@ -5701,8 +6185,70 @@ b.cmp_imm(12, 14, w=True); b.bcc("ne", "wl_chk_kbd")
 b.cmp_imm(13, 1, w=True); b.bcc("ne", "wl_tl_cfg")
 b.movz(0, 4); b.orr_reg(26, 26, 0); b.b("wl_next")
 
-# --- Live Wayland wl_keyboard (obj_id=17) interactive camera + DoF + grade controls! ---
+# --- Live Wayland zwp_relative_pointer_v1 (20), wl_pointer (18) & wl_keyboard (17) controls! ---
 b.label("wl_chk_kbd")
+b.cmp_imm(12, 20, w=True); b.bcc("ne", "wl_chk_ptr18")
+# zwp_relative_pointer_v1.relative_motion (op=0, len=32): [24]=dx_unaccel (24.8 fixed), [28]=dy_unaccel (24.8 fixed)!
+b.cbnz(13, "wl_next")
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "wl_next")
+b.ldr_u(0, 10, 24, w=True); b.scvtf_s_w(0, 0) # signed dx_unaccel * 256
+b.ldr_u(1, 10, 28, w=True); b.scvtf_s_w(1, 1) # signed dy_unaccel * 256
+b.load_f32(2, 0.0022 / 256.0, tmp_w=2)        # crisp 1:1 FPS mouse sensitivity!
+st_ldr_s(3, ST_CAM_YAW);   b.fmadd(3, 0, 2, 3); st_str_s(3, ST_CAM_YAW)
+st_ldr_s(3, ST_CAM_PITCH); b.fmadd(3, 1, 2, 3)
+b.load_f32(4, -1.15, tmp_w=2); b.fmax(3, 3, 4); b.load_f32(4, 1.15, tmp_w=2); b.fmin(3, 3, 4)
+st_str_s(3, ST_CAM_PITCH); b.b("wl_next")
+
+b.label("wl_chk_ptr18")
+b.cmp_imm(12, 18, w=True); b.bcc("ne", "wl_chk_kbd17")
+# wl_pointer events: 0=enter(serial,surf,sx,sy), 1=leave, 2=motion, 3=button
+b.cmp_imm(13, 0, w=True); b.bcc("eq", "wl_ptr_enter")
+b.cmp_imm(13, 2, w=True); b.bcc("eq", "wl_ptr_mot")
+b.cmp_imm(13, 3, w=True); b.bcc("eq", "wl_ptr_btn")
+b.cmp_imm(13, 1, w=True); b.bcc("ne", "wl_next")
+st_str(31, ST_PTR_VALID, w=True); b.b("wl_next")
+b.label("wl_ptr_enter")
+st_str(31, ST_PTR_VALID, w=True)
+# In --fps mode, hide OS cursor cleanly via wl_pointer.set_cursor(id=18, op=0, len=24, serial, NULL, 0, 0)!
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "wl_next")
+b.ldr_u(0, 10, 8, w=True) # enter serial
+b.mov_imm64(1, OFF_WL_TX); b.add_reg(1, 19, 1)
+b.movz(2, 18, w=True); b.str_u(2, 1, 0, w=True)
+b.mov_imm32(2, (24 << 16) | 0); b.str_u(2, 1, 4, w=True)
+b.str_u(0, 1, 8, w=True); b.str_u(31, 1, 12, w=True); b.str_u(31, 1, 16, w=True); b.str_u(31, 1, 20, w=True)
+b.mov(0, 21); b.movz(2, 24); b.movz(3, 0); b.movz(4, 0); b.movz(5, 0); b.movz(8, 206); b.svc(0)
+b.b("wl_next")
+b.label("wl_ptr_mot")
+# Skip fallback wl_pointer.motion when native relative_pointer is active!
+st_ldr(0, ST_RELPTR_NAME, w=True); b.cbnz(0, "wl_next")
+b.ldr_u(0, 10, 12, w=True); b.scvtf_s_w(0, 0)
+b.ldr_u(1, 10, 16, w=True); b.scvtf_s_w(1, 1)
+b.load_f32(2, 1.0/256.0, tmp_w=2); b.fmul(0, 0, 2); b.fmul(1, 1, 2)
+st_ldr(2, ST_PTR_VALID, w=True); b.cbz(2, "wl_ptr_init")
+st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_ptr_save")
+st_ldr_s(2, ST_PTR_LAST_X); b.fsub(2, 0, 2)
+st_ldr_s(3, ST_PTR_LAST_Y); b.fsub(3, 1, 3)
+b.load_f32(4, 0.0045, tmp_w=2)
+st_ldr_s(5, ST_CAM_YAW); b.fmadd(5, 2, 4, 5); st_str_s(5, ST_CAM_YAW)
+st_ldr_s(5, ST_CAM_PITCH); b.fmadd(5, 3, 4, 5)
+b.load_f32(4, -1.15, tmp_w=2); b.fmax(5, 5, 4); b.load_f32(4, 1.15, tmp_w=2); b.fmin(5, 5, 4)
+st_str_s(5, ST_CAM_PITCH); b.b("wl_ptr_save")
+b.label("wl_ptr_init")
+b.movz(2, 1, w=True); st_str(2, ST_PTR_VALID, w=True)
+b.label("wl_ptr_save")
+st_str_s(0, ST_PTR_LAST_X); st_str_s(1, ST_PTR_LAST_Y); b.b("wl_next")
+b.label("wl_ptr_btn")
+b.ldr_u(0, 10, 16, w=True); b.ldr_u(1, 10, 20, w=True) # btn, state
+b.cbz(1, "wl_next"); b.cmp_imm(0, 272, w=True); b.bcc("ne", "wl_next") # BTN_LEFT (0x110 = 272)
+st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_next")
+# Left-click Fire P320: trigger Clip 3 (Fire blowback) + HDR Muzzle Flash + subtle pitch recoil!
+b.movz(2, 3, w=True); st_str(2, ST_ACTION_CLIP, w=True)
+b.load_f32(0, 0.0, tmp_w=2);   st_str_s(0, ST_ACTION_T)
+b.load_f32(0, 0.065, tmp_w=2); st_str_s(0, ST_MUZZLE_T)
+st_ldr_s(0, ST_CAM_PITCH); b.load_f32(1, 0.028, tmp_w=2); b.fsub(0, 0, 1); st_str_s(0, ST_CAM_PITCH)
+b.b("wl_next")
+
+b.label("wl_chk_kbd17")
 b.cmp_imm(12, 17, w=True); b.bcc("ne", "wl_chk_frame_cb")
 # opcode 2 = wl_keyboard.leave -> clear held key mask so keys never stick on focus loss!
 b.cmp_imm(13, 2, w=True); b.bcc("ne", "wl_kbd_k")
@@ -5715,16 +6261,22 @@ b.ldr_u(1, 10, 20, w=True) # w1 = state (0=release, 1=press)
 # Map held keys -> bit in w2 (0 if not a continuous held key)
 b.movz(2, 0, w=True)
 for kc, bitv in (
-    (105, 1), (30, 1),   # Left / A -> bit 0 (orbit left)
-    (106, 2), (32, 2),   # Right / D -> bit 1 (orbit right)
-    (103, 4), (17, 4),   # Up / W -> bit 2 (pitch up)
-    (108, 8), (31, 8),   # Down / S -> bit 3 (pitch down)
+    (30, 1),             # A -> bit 0 (strafe/orbit left)
+    (32, 2),             # D -> bit 1 (strafe/orbit right)
+    (17, 4),             # W -> bit 2 (forward/pitch up)
+    (31, 8),             # S -> bit 3 (back/pitch down)
     (18, 16), (13, 16),  # E / = -> bit 4 (zoom in)
     (16, 32), (12, 32),  # Q / - -> bit 5 (zoom out)
     (26, 64),            # [ -> bit 6 (focus closer)
     (27, 128),           # ] -> bit 7 (focus further)
     (51, 256),           # , -> bit 8 (aperture narrower)
     (52, 512),           # . -> bit 9 (aperture wider)
+    (42, 1024), (54, 1024),   # Left/Right Shift -> bit 10 (FPS SPRINT / RUN!)
+    (29, 2048), (97, 2048),   # Left/Right Ctrl  -> bit 11 (FPS CROUCH!)
+    (105, 4096),              # Arrow Left  -> bit 12 (FPS look left / showroom orbit left)
+    (106, 8192),              # Arrow Right -> bit 13 (FPS look right / showroom orbit right)
+    (103, 16384),             # Arrow Up    -> bit 14 (FPS look up / showroom pitch up)
+    (108, 32768),             # Arrow Down  -> bit 15 (FPS look down / showroom pitch down)
 ):
     b.movz(3, bitv, w=True); b.cmp_imm(0, kc, w=True); b.csel(2, 3, 2, 0, w=True)
 b.cbz(2, "wl_kbd_toggle")
@@ -5741,9 +6293,16 @@ b.cbz(1, "wl_next")
 # Esc (1) -> clean exit!
 b.cmp_imm(0, 1, w=True); b.bcc("ne", "wl_k_sp")
 b.movz(2, 4); b.orr_reg(26, 26, 2); b.b("wl_next")
-# Space (57) -> toggle auto-turntable spin (0.0 <-> 0.65 rad/s)!
+# Space (57) -> in FPS mode FIRE P320 (Clip 3 + Muzzle Flash!), else toggle auto-spin!
 b.label("wl_k_sp")
 b.cmp_imm(0, 57, w=True); b.bcc("ne", "wl_k_f")
+st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_k_sp_shw")
+b.movz(2, 3, w=True); st_str(2, ST_ACTION_CLIP, w=True)
+b.load_f32(0, 0.0, tmp_w=2);   st_str_s(0, ST_ACTION_T)
+b.load_f32(0, 0.065, tmp_w=2); st_str_s(0, ST_MUZZLE_T)
+st_ldr_s(0, ST_CAM_PITCH); b.load_f32(1, 0.028, tmp_w=2); b.fsub(0, 0, 1); st_str_s(0, ST_CAM_PITCH)
+b.b("wl_next")
+b.label("wl_k_sp_shw")
 st_ldr_s(0, ST_CAM_SPIN); b.fcmp_zero(0); b.bcc("ne", "wl_k_sp0")
 b.load_f32(0, 0.65, tmp_w=2); st_str_s(0, ST_CAM_SPIN); b.b("wl_next")
 b.label("wl_k_sp0")
@@ -5794,9 +6353,13 @@ b.load_f32(0, 0.45, tmp_w=3); st_str_s(0, ST_CA_AMT)
 b.load_f32(0, 0.35, tmp_w=3); st_str_s(0, ST_GRAIN_AMT); b.b("wl_next")
 b.label("wl_kc_off")
 b.load_f32(0, 0.0, tmp_w=3); st_str_s(0, ST_CAS_AMT); st_str_s(0, ST_CA_AMT); st_str_s(0, ST_GRAIN_AMT); b.b("wl_next")
-# R (19) -> reset showroom camera angle + DoF focus!
+# R (19) -> in FPS mode TACTICAL RELOAD (Clip 4!), else reset showroom camera!
 b.label("wl_k_r")
 b.cmp_imm(0, 19, w=True); b.bcc("ne", "wl_k_num")
+st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_k_r_shw")
+b.movz(2, 4, w=True); st_str(2, ST_ACTION_CLIP, w=True)
+b.load_f32(0, 0.0, tmp_w=2); st_str_s(0, ST_ACTION_T); b.b("wl_next")
+b.label("wl_k_r_shw")
 b.load_f32(0, 0.0, tmp_w=2);  st_str_s(0, ST_CAM_YAW)
 b.load_f32(0, 0.24, tmp_w=2); st_str_s(0, ST_CAM_PITCH)
 b.load_f32(0, 7.0, tmp_w=2);  st_str_s(0, ST_CAM_Z); st_str_s(0, ST_DOF_FOCUS)
@@ -5952,6 +6515,8 @@ rostr("str_wl_shm",      "wl_shm")
 rostr("str_xdg_wm",      "xdg_wm_base")
 rostr("str_wp_vp",       "wp_viewporter")
 rostr("str_wl_seat",     "wl_seat")
+rostr("str_wl_relptr",   "zwp_relative_pointer_manager_v1")
+rostr("str_wl_ptrcon",   "zwp_pointer_constraints_v1")
 rostr("str_memfd",       "neon3d_fb")
 rostr("str_title_pfx",   "neon-3d TAA+180deg-MBlur+PBR (pure zerolang) | ")
 rostr("str_title_mid",   " | ")

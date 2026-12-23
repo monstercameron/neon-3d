@@ -741,3 +741,55 @@ Next (from Claude Opus 5.6's ranked roadmap toward **1,000+ FPS**): **Baked Unsh
     - + Full `--fx-ultra` (TBN + 6 Lights + GTAO + 3-Level NEON Kawase Bloom + Emissive + Fused NEON CAS + CA + Film Grain): **`106 FPS | 9.39 ms`**
     - + 21-Tap Vogel Bokeh DoF (**EVERY SHADER ON AT ONCE**): **`69 FPS | 14.42 ms`**
     - Ferrari 458 (358,788 tris) Full `--fx-ultra`: **`54 FPS | 18.46 ms`**
+
+
+---
+
+## 33. High-Poly PBR P320 Tactical Pistol + First-Person WASD / Shift-Run / Ctrl-Crouch Player Controller (`121 FPS` Full Ultra!)
+- **Goal:** Find a high-poly PBR pistol with skeletal animations and build a complete interactive First-Person Player Controller (`WASD` walk/strafe, `Shift` sprint, `Ctrl` smooth crouch, mouse/arrow aiming, blowback Fire + HDR muzzle flash, tactical Reload) in 100% pure `zerolang` AArch64.
+- **Asset Pipeline (`scripts/build_pistol_fps_assets.py` from `IMYdev/OpenFPS` `assets/raw/pistol.glb`):**
+  - High-poly **SIG P320 (`papa320`) + Oakley Hard-Knuckle Tactical Gloves + Combat Sleeves**: **31,373 viewmodel vertices, 45,683 triangles, 8 sub-meshes** (magazine, polymer frame, machined steel slide, tritium sights, forearms, sleeves, gloves), compacted from 142 → **79 active skeleton joints** (`3,792 B`/frame — fits 100% inside a single 4 KiB L1d page!).
+  - Packed all 7 high-res PNG textures + procedural tactical range textures (hazard-striped concrete barriers, olive steel ammo crates, red-bullseye shooting targets) into a unified `512×512` 4×2 PBR atlas (`assets/pistol_albedo.ppm`, `assets/pistol_orm.ppm`, `assets/pistol_normal.ppm`).
+  - Appended a **walkable 3D tactical shooting range arena** (`1,064` verts, `532` tris: `1.16 m` concrete cover barriers to crouch behind, concrete columns, overhead gantry beams, stacked ammo crates, 5 steel bullseye targets, and an `8×10` fine-tiled walkable concrete floor) into `assets/pistol_fps.obj` (`32,437` verts, `46,215` tris total).
+  - Sampled **5 skeletal FPS animation clips** (`219` total frames, `1.04 MiB` `assets/pistol.skl`, storing `vm_verts = 31373` in header `[20]`): **0 = `Idle`** (breathing), **1 = `Walk`** (stride bob), **2 = `Run`** (tactical sprint cant + pump), **3 = `Fire`** (real glTF `fire1` blowback slide kick), **4 = `Reload`** (real glTF `reload_empty` two-handed mag swap + slide rack).
+- **100% Pure-`zerolang` First-Person Engine (`--fps`, `scripts/emit_m1_hex.py`):**
+  - **Native Wayland `wl_pointer` (ID `18`) + `wl_keyboard` (ID `17`):** Bound `wl_seat.get_pointer` (shifting rotating `wl_surface.frame` IDs to `19..1042`) for delta mouse-look aiming (`opcode 2` motion 24.8 fixed-point) and Left-Click Fire (`opcode 3` `BTN_LEFT=272`), plus separate Arrow-key aiming (`bits 12..15`), `Left/Right Shift` sprint (`bit 10`), and `Left/Right Ctrl` crouch (`bit 11`).
+  - **FPS Player Controller (`fps_ctrl_upd`):**
+    - `W/A/S/D` 3D ground locomotion along camera `(sin(yaw), cos(yaw))` & right vector (`3.4 m/s` walk, `6.4 m/s` `Shift` sprint, `1.7 m/s` `Ctrl` crouch), clamped to range bounds.
+    - **Smooth exponential `Ctrl` Crouch:** Eye height eases seamlessly between `+0.40` (`1.65 m` standing) and `-0.35` (`0.90 m` crouched cleanly behind `1.16 m` concrete cover barriers!).
+    - Automatic locomotive clip switching (`Idle` ↔ `Walk` ↔ `Shift Run`) + one-shot non-wrapping `Fire` (`0.46 s`, Clip 3 + pitch recoil kick + **`0.065 s` HDR Muzzle Flash** on Light 0!) and `Reload` (`3.16 s`, Clip 4!).
+  - **Viewmodel + Walkable World Split (`phase1_vtx`) + True Near-Plane Triangle Culling (`phase2_bin`):**
+    - `v_id < ST_VM_VERTS`: Skinned viewmodel rendered in camera-local space with prev-frame bone skinning (`OFF_BONE_PREV`) for exact slide/sprint motion vectors.
+    - `v_id >= ST_VM_VERTS`: 3D range world transformed by free inverse player camera `(P - PLR_POS)` rotated by `(-yaw, +pitch)` with true near-plane culling (`iz <= 0` rejected cleanly in `p2_cam_setup`) + prev-frame camera transform for exact WASD/turn TAA & 180° motion blur.
+  - **Minimalist Green Tactical Reticle:** Drawn at screen center `(W/2, H/2)` in `draw_hud_top_right` when `--fps` is active.
+- **Audit, Visual Verification & Benchmarks (`1280×720`, `-j 12`):**
+  - Binary `build/neon3d_m1_obj`: **`49,872 bytes (0xc2d0)`**, `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions**, SHA-256 `974a98c564b27858e7217a54684f1af9c8b3591bb03e359dda7de3424367cce9`.
+  - **Bit-exact Ferrari bypass verified:** `CRC32C=0xbfcfe739`.
+  - **Visual verification:** `build/fps_pistol_hero.png` (`0xc4a01364`) & 4-panel `build/fps_pistol_showcase.png` (Idle `0xc4a01364`, Shift Run `0xd4a07fb9`, Fire Blowback `0x854cdee6`, Ctrl Crouch + Reload behind cover `0xa78e9e3b`).
+  - **Benchmarks (`1280×720`, `-j 12`):**
+    - **FPS P320 (46,215 tris, 79 bones) Base PBR + TBN + TAA + 180° MBlur + Cinema:** **`185 FPS | 5.39 ms`**
+    - **FPS P320 Full `--fx-ultra` (+ 6 Tiled Lights + GTAO + 3-Level Kawase Bloom + CAS + CA + Grain):** **`121 FPS | 8.20 ms`** (locked at 120 Hz Hyprland VSync!)
+
+---
+
+## 34. FPS Bug-Fix & 2048×2048 Bilinear HD PBR Upgrade (`52,312 B` Pure `zerolang`)
+- **User Bug Report & Exact Root Causes Diagnosed:**
+  1. **WASD Moving in Wrong/Reversed Direction:** In `fps_ctrl_upd`, `bl fast_sincos` clobbered caller-saved FP registers `s3` (`step`) and `s4` (`fwd`), forcing `step = -0.5` and `fwd = +1.0` regardless of which WASD key was held.
+     - **Fix:** Preserved `dt→s9`, `step→s10`, `fwd→s11`, `strafe→s12` across `fast_sincos` and verified exact camera-space forward `(+sinY, +cosY)` and right `(+cosY, -sinY)` signs against `p1_fps_world`.
+  2. **Broken Mouse Look (Cursor Hitting Window Edges):** Initial fallback used absolute `wl_pointer.motion` deltas without pointer lock.
+     - **Fix:** Wired native Hyprland Wayland **`zwp_relative_pointer_manager_v1` (obj `19→20`) + `zwp_pointer_constraints_v1` (`lock_pointer`, `PERSISTENT`, obj `21→22`) + `wl_pointer.set_cursor(NULL)`** cursor hiding in pure AArch64 Wayland wire protocol (`wl_init`, `wl_chk_kbd`, rotating `wl_surface.frame` IDs `23..1046`). Reads raw unaccelerated `dx_unaccel`/`dy_unaccel` (`24.8` fixed-point) for smooth infinite 360° FPS mouse aiming.
+  3. **Washed-Out Textures & Pink/White Overexposure on P320, Gloves & Concrete Floor:**
+     - **Root Cause A (Viewmodel Normal Crush & Inversion):** `M_vm` applied `diag(-0.00050, +0.00050, +0.00050)` to every bone matrix, shrinking skinned viewmodel normals to `||N|| = 0.00050` (and pointing inward). Adding `1e-6` before `FRSQRTE` crushed `||N||` below `0.45`, forcing `NdotV → 0.05` and Schlick Fresnel `F → 0.785` — turning the entire pistol and Oakley gloves into a 78% mirror of the bright peach sunset sky!
+     - **Root Cause B (Fixed View Vector & Unattenuated Grazing Fresnel on Horizontal Floor):** `p4_noodle_pbr` assumed fixed showroom `V = (0, 0, -1)` so horizontal concrete (`N = (0, +1, 0)`) had `NdotV = 0.05 → F = 0.78`, washing out the floor into solid white-gray.
+     - **Root Cause C (512×512 Nearest-Neighbor Atlas):** Cramming 7 textures into `128×256` nearest-neighbor cells discarded `16×` of source detail.
+     - **Fixes:**
+       - Scaled & renormalized viewmodel normals by `-2000.0` + `fast_rsqrt` in `p1_fps_vtx` (true outward unit normals!).
+       - Added true 360° per-pixel world view vector `V = normalize(PLR_POS - PW)`, exact `R = 2*NdotV*N - V`, exact `H = normalize(L + V)`, and roughness-attenuated Fresnel `f5 *= (1 - rough)^2` in `p4_fps_view` (`--fps` mode only; `512×512` showroom path untouched).
+       - Upgraded virtual arena to `1424 MiB` (`OFF_EXT_ALB/ORM/NRM` `16 MiB` each at `0x52000000..0x54000000`), added auto-detect `512×512` (`bshift=7`) vs `2048×2048` (`bshift=9`) 4×4-Morton loader + **2×2 Bilinear Albedo Filter (`p4_ext_2k`)** in pure AArch64 hex.
+       - Upgraded `scripts/build_pistol_fps_assets.py` (vectorized `numpy`) to generate **`2048×2048` HD PBR Albedo + ORM + Sobel Normal Maps (`13 MiB` each, `512×1024` per material = `16×` texels)** with rich dark FDE/DLC gunmetal/Oakley glove grading and 4 clean Cell 7 shooting-range materials (poured architectural concrete floor w/ tie-rod dimples, sleek caution-trimmed cover barriers, stamped olive steel crates, crisp bullseye targets).
+       - Moved `--fps` tiled overhead lights cleanly downrange (`y = 3.0..3.8, z = 4.5..19.0`).
+- **Verification & Benchmarks (`1280×720`, `-j 12`, pure `zerolang`):**
+  - Packed binary: `build/neon3d_m1_obj` — **`52,312` bytes** (`sha256:b5f8837d948b4c626b2f6ccc01eaa252650548da737ca12ddf0e4bae6ff54861`), `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions**.
+  - **2K Bilinear Base FPS (`--fps`):** **`153 FPS | 6.51 ms`** (`CRC32C` deterministic across all 4 clips).
+  - **2K Bilinear Full `--fx-ultra` FPS (`--fps --fx-ultra`):** **`77 FPS | 12.84 ms`** (TBN Normal Maps + 6 Tiled Lights + Tiled GTAO + 3-Level Kawase Bloom + CAS + CA + Film Grain).
+  - Visually verified crisp dark Oakley glove weaves, dark FDE P320 frame, brushed steel slide, exposed reload barrel, poured concrete floor, and range targets in `build/fps_pistol_hero.png` & `build/fps_pistol_showcase.png`.
