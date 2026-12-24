@@ -411,10 +411,22 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
         b.mov_imm64(1, OFF_ECS_HDR); b.add_reg(1, 19, 1); b.ldr_u(1, 1, EH_N_ENT, w=True)
         b.cmp_reg(out_reg, 1, w=True); b.bcc("hs", "lvm_loop")
 
-    # Dispatch sys_id (w13): 0..33
-    for sid in range(34):
-        b.cmp_imm(13, sid, w=True); b.bcc("eq", f"sys_{sid}")
-    b.b("lvm_loop")
+    # Binary-tree dispatch sys_id (w13: 0..33 -> max 5 compares vs 34 linear!)
+    def emit_sys_tree(lo, hi, tag):
+        if lo == hi:
+            b.cmp_imm(13, lo, w=True); b.bcc("eq", f"sys_{lo}"); b.b("lvm_loop")
+            return
+        if hi - lo <= 3:
+            for sid in range(lo, hi + 1):
+                b.cmp_imm(13, sid, w=True); b.bcc("eq", f"sys_{sid}")
+            b.b("lvm_loop")
+            return
+        mid = (lo + hi) // 2 + 1
+        b.cmp_imm(13, mid, w=True); b.bcc("hs", f"sd_{tag}_hi")
+        emit_sys_tree(lo, mid - 1, f"{tag}l")
+        b.label(f"sd_{tag}_hi")
+        emit_sys_tree(mid, hi, f"{tag}r")
+    emit_sys_tree(0, 33, "r")
 
     # 0: ecs.count() -> n_entities
     b.label("sys_0")
@@ -437,7 +449,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_s(0, 1, 0); b.ldr_s(1, 1, 4); b.ldr_s(2, 1, 8)
     b.str_s(0, 12, 0); b.str_s(1, 12, 4); b.str_s(2, 12, 8); b.b("lvm_loop")
 
-    # 4: ecs.set_pos(eid, x, y, z) -> updates ECS_POS & shifts AABB immediately!
+    # 4: ecs.set_pos(eid, x, y, z) -> updates ECS_POS, shifts AABB, syncs SoA broadphase & wakes!
     b.label("sys_4")
     load_valid_eid(0)
     add_comp_ptr(1, ECS_POS, 0, sh=4)
@@ -453,6 +465,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_s(6, 1, 0); b.fadd(6, 6, 3); b.str_s(6, 1, 0)
     b.ldr_s(6, 1, 4); b.fadd(6, 6, 4); b.str_s(6, 1, 4)
     b.ldr_s(6, 1, 8); b.fadd(6, 6, 5); b.str_s(6, 1, 8)
+    b.bl("ecs_sync_bp_aabb"); b.bl("ecs_wake_entity")
     b.b("lvm_loop")
 
     # 5: ecs.get_vel(eid) -> vx, vy, vz
@@ -465,7 +478,8 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.label("sys_6")
     load_valid_eid(0); add_comp_ptr(1, ECS_VEL, 0, sh=4)
     b.ldr_s(0, 12, 4); b.ldr_s(1, 12, 8); b.ldr_s(2, 12, 12)
-    b.str_s(0, 1, 0); b.str_s(1, 1, 4); b.str_s(2, 1, 8); b.b("lvm_loop")
+    b.str_s(0, 1, 0); b.str_s(1, 1, 4); b.str_s(2, 1, 8)
+    b.bl("ecs_wake_entity"); b.b("lvm_loop")
 
     # 7: ecs.get_angvel(eid) -> wx, wy, wz
     b.label("sys_7")
@@ -477,7 +491,8 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.label("sys_8")
     load_valid_eid(0); add_comp_ptr(1, ECS_ANGVEL, 0, sh=4)
     b.ldr_s(0, 12, 4); b.ldr_s(1, 12, 8); b.ldr_s(2, 12, 12)
-    b.str_s(0, 1, 0); b.str_s(1, 1, 4); b.str_s(2, 1, 8); b.b("lvm_loop")
+    b.str_s(0, 1, 0); b.str_s(1, 1, 4); b.str_s(2, 1, 8)
+    b.bl("ecs_wake_entity"); b.b("lvm_loop")
 
     # 9: ecs.set_rot_y(eid, yaw_rad) -> quat(0, sin(y/2), 0, cos(y/2))
     b.label("sys_9")
@@ -486,6 +501,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.stp_pre(2, 12, 31, -16); b.bl("fast_sincos"); b.ldp_post(2, 12, 31, 16)
     add_comp_ptr(3, ECS_ROT, 2, sh=4)
     b.str_u(31, 3, 0, w=True); b.str_s(0, 3, 4); b.str_u(31, 3, 8, w=True); b.str_s(1, 3, 12)
+    b.mov(0, 2, w=True); b.bl("ecs_wake_entity")
     b.b("lvm_loop")
 
     # 10: ecs.reset_entity(eid) -> restores single entity from pristine OFF_ECS_RAW[eid]!
@@ -499,6 +515,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     add_comp_ptr(4, ECS_PREV_ROT, 2, sh=4);                    b.str_q(0, 4, 0)
     b.ldr_q(0, 3, 48); add_comp_ptr(4, ECS_VEL, 2, sh=4);      b.str_q(0, 4, 0)
     b.ldr_q(0, 3, 64); add_comp_ptr(4, ECS_ANGVEL, 2, sh=4);   b.str_q(0, 4, 0)
+    b.mov(0, 2, w=True); b.bl("ecs_wake_entity")
     b.movz(0, 0, w=True); b.bl("ecs_rebuild_mats_aabbs")
     b.b("lvm_loop")
 
@@ -511,7 +528,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     load_valid_eid(0)
     b.ldr_s(0, 12, 4);  b.ldr_s(1, 12, 8);  b.ldr_s(2, 12, 12)
     b.ldr_s(3, 12, 16); b.ldr_s(4, 12, 20); b.ldr_s(5, 12, 24)
-    b.bl("ecs_apply_impulse")
+    b.bl("ecs_apply_impulse_wake")
     b.b("lvm_loop")
 
     # 13: phys.explode(cx, cy, cz, radius, strength) -> radial 3D Jolt shockwave!
@@ -541,14 +558,15 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.fmul(1, 1, 4); b.load_f32(6, 3.8, tmp_w=1); b.fadd(1, 1, 6) # Jy + upward pop!
     b.fmul(2, 2, 4)                   # Jz
     b.load_f32(3, 0.16, tmp_w=1); b.load_f32(4, -0.22, tmp_w=1); b.load_f32(5, 0.14, tmp_w=1)
-    b.mov(0, 13); b.bl("ecs_apply_impulse")
+    b.mov(0, 13); b.bl("ecs_apply_impulse_wake")
     b.label("s13_n")
     b.add_imm(13, 13, 1); b.b("s13_lp")
 
-    # 14: phys.set_gravity(gy)
+    # 14: phys.set_gravity(gy) -> wakes all sleeping dynamic bodies so gravity changes take instant effect!
     b.label("sys_14")
     b.ldr_s(0, 12, 0)
-    b.mov_imm64(1, OFF_ECS_HDR); b.add_reg(1, 19, 1); b.str_s(0, 1, EH_GRAV_Y); b.b("lvm_loop")
+    b.mov_imm64(1, OFF_ECS_HDR); b.add_reg(1, 19, 1); b.str_s(0, 1, EH_GRAV_Y)
+    b.bl("ecs_wake_all"); b.b("lvm_loop")
 
     # 15: phys.raycast(impulse) -> eid, hx, hy, hz, is_target (-1 if miss; pure engine physics primitive!)
     b.label("sys_15")

@@ -20,7 +20,7 @@ import os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from emit_ecs_jolt import (
     emit_ecs_jolt_subsystem, OFF_ECS_HDR, OFF_ECS_COMP, OFF_VERT_EID,
-    ECS_POS, ECS_PREV_POS, ECS_ROT_MAT, ECS_PREV_MAT
+    ECS_MASK, ECS_POS, ECS_PREV_POS, ECS_ROT_MAT, ECS_PREV_MAT, ECS_MOVED, ECS_VIS_MASK
 )
 from emit_lua_vm import (
     emit_lua_vm_subsystem, OFF_LUA_VM, LUA_LIGHT_OV
@@ -729,6 +729,9 @@ ST_SMAP_CACHED   = 0x760  # u32: 1 once static world shadow map is cached in OFF
 ST_SMAP_BAKING   = 0x764  # u32: 1 during one-time frame-0 static world shadow map bake!
 ST_CACHE_PTR     = 0x768  # u64: optional CLI --cache <path.n3d> pre-baked binary startup asset cache!
 ST_CACHE_HIT     = 0x770  # u32: 1 if valid .n3d binary cache was loaded (skips OBJ/PPM/Morton/Mip/Tess!)
+ST_ANY_VEL       = 0x774  # u32: 1 if ANY tile wrote non-zero velocity in Phase 4 (0 -> skip Phase 6 barrier!)
+ST_FUSED_BLOOM0  = 0x778  # u32: 1 when Phase 5 fuses L1d-hot Bloom Stage 0 (skips Stage 0 barrier + 33 MiB read!)
+ST_FUSED_GTAO    = 0x77C  # u32: 1 when Phase 5 fuses Half-Res GTAO (skips Phase 9 barrier!)
 ST_BUF_ID_BASE   = 0x6F0  # u32: active trio of wl_buffer IDs (9 initially, strictly sequential via ST_NEXT_WL_ID!)
 ST_NEXT_WL_ID    = 0x6F4  # u32: strictly monotonic Wayland client object new_id allocator (spec-compliant!)
 ST_FOV_SCALE     = 0x6F8  # f32: focal_len / min(W,H) = 0.5/tan(fov/2) (1.15 showroom, 0.65 wide FPS = 75v/108h!)
@@ -1279,8 +1282,9 @@ b.cmp_imm(14, 3, w=True); b.bcc("eq", "run_bench_mode")
 # Fires P320 shots into right crate pyramid + left bullseye target + kinetic push and steps 60Hz Jolt solver!
 st_ldr(0, ST_ECS_ON, w=True); b.cbz(0, "ppm_no_psim")
 st_ldr_s(0, ST_PHYS_SIM_T); b.fcmp_zero(0); b.bcc("lt", "ppm_no_psim")
-# Use callee-saved x24 (i) & x26 (total frames) across ecs_* calls!
+# Use callee-saved x24 (i) & x26 (total frames) across ecs_* calls! Time pure Lua+Physics loop in ns!
 b.load_f32(1, 60.0, tmp_w=0); b.fmul(0, 0, 1); b.fcvtzs_w_s(26, 0) # w26 = total sim frames
+b.bl("read_time_ns"); st_str(0, ST_T0_NS)
 b.movz(24, 0, w=True)
 b.label("ppm_ps_lp")
 b.cmp_reg(24, 26, w=True); b.bcc("hs", "ppm_ps_done")
@@ -1332,6 +1336,26 @@ b.bl("lua_call_update")
 b.load_f32(0, 1.0/60.0, tmp_w=0); b.bl("ecs_physics_step")
 b.add_imm(24, 24, 1, w=True); b.b("ppm_ps_lp")
 b.label("ppm_ps_done")
+# Report pure physics+Lua timing (us*100/step via format_hud_str) to stderr (fd=2, zero stdout interference!)
+b.cbz(26, "ppm_ps_notime")
+b.bl("read_time_ns"); st_ldr(2, ST_T0_NS); b.sub_reg(6, 0, 2) # elapsed ns for w26 steps
+# Count remaining awake bodies (w0) + compute ns/step -> format_hud_str(awake_cnt, us_x100)!
+b.mov_imm64(7, OFF_ECS_HDR); b.add_reg(7, 19, 7); b.ldr_u(8, 7, 0, w=True) # n_ent
+b.mov_imm64(7, OFF_ECS_COMP + ECS_MASK); b.add_reg(7, 19, 7)
+b.movz(0, 0); b.movz(9, 0)
+b.label("ppm_ps_caw")
+b.cmp_reg(9, 8); b.bcc("hs", "ppm_ps_caw_d")
+b.add_reg(10, 7, 9, lsl=3); b.ldr_u(10, 10, 4, w=True)
+b.cmp_imm(10, 1, w=True); b.bcc("ne", "ppm_ps_caw_n"); b.add_imm(0, 0, 1)
+b.label("ppm_ps_caw_n"); b.add_imm(9, 9, 1); b.b("ppm_ps_caw")
+b.label("ppm_ps_caw_d")
+# x0 = awake count, x1 = (elapsed_ns / (w26 * 10)) = us * 100 per step!
+b.movz(10, 10); b.mul(10, 26, 10); b.udiv(1, 6, 10)
+b.bl("format_hud_str")
+b.add_imm(1, 27, ST_HUD_STR); st_ldr(2, ST_HUD_LEN, w=True)
+b.movz(3, 10, w=True); b.strb_reg(3, 1, 2); b.add_imm(2, 2, 1)
+b.movz(0, 2); b.movz(8, 64); b.svc(0) # write to stderr!
+b.label("ppm_ps_notime")
 b.movz(24, 0); b.movz(26, 0)
 b.label("ppm_no_psim")
 
@@ -3935,6 +3959,7 @@ b.stp_q_post(0, 1, 2, 32); b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "clr_sm_cnt")
 b.label("rf_phases")
 b.bl("update_skel_bones")   # Sub-frame 4-wide NEON bone matrix LERP (< 2 us!)
 b.bl("update_tiled_lights") # 6 Dynamic Point/Spot Lights + 64x64 tile bitmask culling (< 3 us!)
+b.bl("ecs_cull_frustum")    # Shared Physics ECS_BP_SOA -> 256-bit Graphics Frustum Visibility Mask (< 0.4 us!)
 b.add_imm(1, 22, 1023, w=True); b.lsr_imm(1, 1, 10, w=True)
 b.movz(0, 1, w=True); b.bl("dispatch_phase") # Phase 1: Vertex + Prev-Frame + Light-Space (1024-vtx chunks!)
 # One-time Frame-0 Static Shadow Map Bake in --fps mode: pre-caches 95% static shoothouse shadows in OFF_SMAP_STAT!
@@ -3975,23 +4000,43 @@ st_ldr(0, ST_CAS_AMT, w=True); st_ldr(1, ST_CA_AMT, w=True); b.orr_reg(0, 0, 1, 
 st_ldr(0, ST_DOF_ON, w=True); b.cbnz(0, "rf_swap_a")
 st_ldr(0, ST_FB_PTR); st_ldr(1, ST_DOF_TMP); st_str(1, ST_FB_PTR); st_str(0, ST_DOF_TMP)
 b.label("rf_swap_a")
+st_str(31, ST_ANY_VEL, w=True) # cleared before Phase 4; set if any tile has non-zero motion!
 st_ldr(1, ST_NUM_TILES, w=True)
 b.movz(0, 4, w=True); b.bl("dispatch_phase") # Phase 4: L1d V-Buffer (4-Wide NEON) + Baked Floor LUT + PBR
 
-# Phase 5: Parallel 64x64 Tile TAA Resolve (writes sharp resolved frame -> ST_HIST_WRITE & ST_FB_PTR!)
+# Compute Phase 5 Fusion Flags (kills up to THREE 17-core barriers + 33.2 MiB 4K DRAM read!):
+#   - ST_FUSED_GTAO   = 1 iff TAA ON && GTAO ON
+#   - ST_FUSED_BLOOM0 = 1 iff TAA ON && BLOOM ON && DoF OFF && MUZZLE_T <= 0 && (MBlur skipped!)
+st_str(31, ST_FUSED_GTAO, w=True); st_str(31, ST_FUSED_BLOOM0, w=True)
 st_ldr(0, ST_TAA_ON, w=True); b.cbz(0, "rf_skip_taa")
+st_ldr(1, ST_GTAO_ON, w=True); st_str(1, ST_FUSED_GTAO, w=True)
+st_ldr(1, ST_BLOOM_ON, w=True); b.cbz(1, "rf_p5_go")
+st_ldr(1, ST_DOF_ON, w=True); b.cbnz(1, "rf_p5_go")
+st_ldr_s(0, ST_MUZZLE_T); b.fcmp_zero(0); b.bcc("gt", "rf_p5_go")
+st_ldr(1, ST_SHUTTER_DEG, w=True); b.cbz(1, "rf_fb0_ok")
+st_ldr(1, ST_MBLUR_Q8, w=True); b.cbz(1, "rf_fb0_ok")
+st_ldr(1, ST_ANY_VEL, w=True); b.cbnz(1, "rf_p5_go")
+b.label("rf_fb0_ok")
+b.movz(1, 1, w=True); st_str(1, ST_FUSED_BLOOM0, w=True)
+b.label("rf_p5_go")
+# Phase 5: Super-Fused 64x64 Tile TAA + L1d-Hot Bloom Stage 0 + Half-Res GTAO!
 st_ldr(1, ST_NUM_TILES, w=True)
 b.movz(0, 5, w=True); b.bl("dispatch_phase")
 b.label("rf_skip_taa")
 
-# Phase 6: Parallel 64x64 Tile 180-deg Cinema Shutter Motion Blur (reads sharp source -> writes ST_FB_PTR!)
+# Phase 6: 180-deg Motion Blur (0-cost barrier skip when TAA ON & no tile moved or MBlur Q8 == 0!)
 st_ldr(0, ST_SHUTTER_DEG, w=True); b.cbz(0, "rf_skip_mb")
+st_ldr(0, ST_TAA_ON, w=True); b.cbz(0, "rf_run_mb")
+st_ldr(0, ST_MBLUR_Q8, w=True); b.cbz(0, "rf_skip_mb")
+st_ldr(0, ST_ANY_VEL, w=True); b.cbz(0, "rf_skip_mb")
+b.label("rf_run_mb")
 st_ldr(1, ST_NUM_TILES, w=True)
 b.movz(0, 6, w=True); b.bl("dispatch_phase")
 b.label("rf_skip_mb")
 
-# Phase 9: Parallel 64x64 Tile Ground-Truth Ambient Occlusion (reuses ST_DEPTH_PTR -> modulates ST_FB_PTR!)
+# Phase 9: Half-Res GTAO (0-cost barrier skip when already fused inside Phase 5!)
 st_ldr(0, ST_GTAO_ON, w=True); b.cbz(0, "rf_skip_gtao")
+st_ldr(0, ST_FUSED_GTAO, w=True); b.cbnz(0, "rf_skip_gtao")
 st_ldr(1, ST_NUM_TILES, w=True)
 b.movz(0, 9, w=True); b.bl("dispatch_phase")
 b.label("rf_skip_gtao")
@@ -4007,12 +4052,14 @@ b.bl("draw_hdr_muzzle_flash")
 
 # Phase 10: Parallel 3-Level 4-Wide NEON Dual-Filter Kawase HDR Bloom Pyramid (4-row strips = 4x fewer atomics!)
 st_ldr(0, ST_BLOOM_ON, w=True); b.cbz(0, "rf_skip_bloom")
+st_ldr(0, ST_FUSED_BLOOM0, w=True); b.cbnz(0, "rf_bloom_s1") # Stage 0 already ran L1d-hot inside Phase 5!
 # Stage 0: Extract + 2x2 downsample -> OFF_BLOOM_0 (ceil((H/2)/4) 4-row chunks!)
 b.movz(0, 0, w=True); st_str(0, ST_BLOOM_STAGE, w=True)
 st_ldr(2, ST_RENDER_H, w=True); b.lsr_imm(1, 2, 1, w=True); b.add_imm(1, 1, 3, w=True); b.lsr_imm(1, 1, 2, w=True)
 b.movz(0, 10, w=True); b.bl("dispatch_phase")
 # Inject true >1.0 linear HDR muzzle flash energy directly into OFF_BLOOM_0 before Stages 1..4 Kawase blur!
 b.bl("splat_hdr_muzzle_bloom")
+b.label("rf_bloom_s1")
 # Stage 1: Kawase 5-tap downsample OFF_BLOOM_0 -> OFF_BLOOM_1 (ceil((H/4)/4) chunks)
 b.movz(0, 1, w=True); st_str(0, ST_BLOOM_STAGE, w=True)
 st_ldr(2, ST_RENDER_H, w=True); b.lsr_imm(1, 2, 2, w=True); b.add_imm(1, 1, 3, w=True); b.lsr_imm(1, 1, 2, w=True)
@@ -4293,13 +4340,37 @@ b.str_s(3, 13, 0); b.str_s(5, 13, 4); b.str_s(6, 13, 8); b.str_s(20, 13, 12)
 b.b("p1_v_next")
 
 # --- PATH B: Walkable 3D Tactical Shooting Range World + Dynamic SoA ECS Entities (v_id >= ST_VM_VERTS) ---
+# Shared Physics <-> Graphics Optimizations:
+#   1) Persistent Static World Cache (ST_SMAP_CACHED==1): skips OFF_WPOS write, 9-FMA light-space transform,
+#      OFF_SM_VTX write, and OFF_PREV_XY write (when ST_CAM_STILL==1) on 88.8% static world vertices!
+#   2) Shared Sleeping Entity Cache (ECS_MOVED[eid]==0): reuses cached OFF_WPOS & OFF_SM_VTX directly
+#      (zero ECS_ROT_MAT*pos, zero ECS_PREV_MAT*pos, zero light-space shadow transform)!
+#   3) Shared Physics ECS_VIS_MASK Frustum Cull: skips camera projection/MV/normal for off-screen ECS bodies!
 b.label("p1_fps_world")
 b.movn(4, 0, w=True) # w4 = 0xFFFFFFFF (static world default!)
+b.movz(6, 0, w=True) # w6 = 1 iff cached (static or sleeping) AND ST_SMAP_CACHED==1!
 st_ldr(0, ST_ECS_ON, w=True); b.cbz(0, "p1_fw_stat")
 b.mov_imm64(1, OFF_VERT_EID); b.add_reg(1, 19, 1); b.add_reg(1, 1, 14, lsl=2)
 b.ldr_u(4, 1, 0, w=True) # w4 = entity_id (or 0xFFFFFFFF if static)
 b.movn(2, 0, w=True); b.cmp_reg(4, 2, w=True); b.bcc("eq", "p1_fw_stat")
-# Dynamic ECS Entity Transform: world_pos = ECS_POS[eid] + ECS_ROT_MAT[eid] * local_pos(s0, s1, s2)!
+# Dynamic ECS entity: check Shared Physics ECS_MOVED[eid] & ST_SMAP_CACHED!
+st_ldr(0, ST_SMAP_CACHED, w=True); b.cbz(0, "p1_fw_dyn_go")
+b.mov_imm64(1, OFF_ECS_COMP + ECS_MOVED); b.add_reg(1, 19, 1); b.add_reg(1, 1, 4, lsl=2)
+b.ldr_u(0, 1, 0, w=True); b.cbnz(0, "p1_fw_dyn_go")
+# SLEEPING DYNAMIC ENTITY: check ECS_VIS_MASK first; if culled behind camera -> instant 1-store exit!
+b.lsr_imm(1, 4, 5, w=True); b.mov_imm64(2, OFF_ECS_COMP + ECS_VIS_MASK); b.add_reg(2, 19, 2)
+b.add_reg(2, 2, 1, lsl=2); b.ldr_u(1, 2, 0, w=True)
+b.movz(2, 31, w=True); b.and_reg(2, 4, 2, w=True); b.movz(3, 1, w=True); b.lsl_reg(3, 3, 2, w=True)
+b.and_reg(1, 1, 3, w=True); b.cbnz(1, "p1_fw_slp_vis")
+b.load_f32(23, -1.0, tmp_w=0); b.str_s(23, 12, 8); b.b("p1_v_next") # 100% culled sleeping body!
+b.label("p1_fw_slp_vis")
+b.movz(6, 1, w=True)
+b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0); b.add_reg(0, 0, 14, lsl=4)
+b.ldr_s(3, 0, 0); b.ldr_s(5, 0, 4); b.ldr_s(6, 0, 8) # reuse cached world pos (0 matrix ops!)
+b.b("p1_fw_wpos_ok")
+
+b.label("p1_fw_dyn_go")
+# Dynamic Awake ECS Entity Transform: world_pos = ECS_POS[eid] + ECS_ROT_MAT[eid] * local_pos(s0, s1, s2)!
 b.mov_imm64(1, OFF_ECS_COMP + ECS_ROT_MAT); b.add_reg(1, 19, 1); b.add_reg(1, 1, 4, lsl=6)
 b.mov_imm64(2, OFF_ECS_COMP + ECS_POS);     b.add_reg(2, 19, 2); b.add_reg(2, 2, 4, lsl=4)
 b.ldr_s(7, 2, 0); b.ldr_s(8, 2, 4); b.ldr_s(9, 2, 8)
@@ -4310,11 +4381,14 @@ b.fmadd(5, 10, 0, 8); b.fmadd(5, 11, 1, 5); b.fmadd(5, 12, 2, 5) # wy
 b.ldr_s(10, 1, 32); b.ldr_s(11, 1, 36); b.ldr_s(12, 1, 40)
 b.fmadd(6, 10, 0, 9); b.fmadd(6, 11, 1, 6); b.fmadd(6, 12, 2, 6) # wz
 b.b("p1_fw_wpos")
+
 b.label("p1_fw_stat")
 b.fmov_s_s(3, 0); b.fmov_s_s(5, 1); b.fmov_s_s(6, 2) # static world (wx, wy, wz)
+st_ldr(6, ST_SMAP_CACHED, w=True); b.cbnz(6, "p1_fw_wpos_ok") # Frame 1+: OFF_WPOS already cached!
 b.label("p1_fw_wpos")
 b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0); b.add_reg(0, 0, 14, lsl=4)
 b.str_s(3, 0, 0); b.str_s(5, 0, 4); b.str_s(6, 0, 8)
+b.label("p1_fw_wpos_ok")
 # Camera space: (P - PLR_POS) rotated by (-yaw, +pitch)!
 st_ldr_s(7, ST_PLR_X); b.fsub(7, 3, 7) # dx
 st_ldr_s(8, ST_PLR_Y); b.fsub(8, 5, 8) # dy
@@ -4337,7 +4411,12 @@ b.fmul(1, 15, 28); b.fmadd(1, 1, 23, 30)
 b.fmul(2, 16, 29); b.fmsub(2, 2, 23, 31)
 b.fmul(7, 20, 23)
 b.str_s(1, 12, 0); b.str_s(2, 12, 4); b.str_s(23, 12, 8); b.str_s(7, 12, 12)
-# Previous-frame FPS world screen position (uses ECS_PREV_POS + ECS_PREV_MAT for tumbling crates 180-deg MBlur!)
+# Previous-frame FPS world screen position:
+# If cached static/sleeping (w6==1) AND camera still (ST_CAM_STILL==1) -> SKIP OFF_PREV_XY completely!
+b.cbz(6, "p1_fw_pchk")
+st_ldr(0, ST_CAM_STILL, w=True); b.cbnz(0, "p1_fw_sm_cached")
+b.b("p1_fw_pstat")
+b.label("p1_fw_pchk")
 b.movn(2, 0, w=True); b.cmp_reg(4, 2, w=True); b.bcc("eq", "p1_fw_pstat")
 b.ldr_s(0, 10, 0); b.ldr_s(1, 10, 4); b.ldr_s(2, 10, 8) # reload local_pos
 b.mov_imm64(1, OFF_ECS_COMP + ECS_PREV_MAT); b.add_reg(1, 19, 1); b.add_reg(1, 1, 4, lsl=6)
@@ -4369,7 +4448,8 @@ b.fmul(9, 15, 28);  b.fmul(9, 9, 23)
 b.fmul(11, 16, 29); b.fmul(11, 11, 23)
 b.fmul(12, 17, 23)
 b.str_s(9, 18, 0); b.str_s(11, 18, 4); b.str_s(12, 18, 8)
-# World light-space shadow map (wider 16x16 range coverage around the player arena!)
+b.cbnz(6, "p1_fw_sm_cached")
+# World light-space shadow map (only for Frame 0 OR moving dynamic entities!)
 b.load_f32(0, -0.6950, tmp_w=0); b.fmul(1, 3, 0); b.load_f32(0, -0.7191, tmp_w=0); b.fmadd(1, 6, 0, 1)
 b.load_f32(0, 64.0, tmp_w=0); b.load_f32(2, 512.0, tmp_w=0); b.fmadd(1, 1, 0, 2)
 b.load_f32(0, -0.5609, tmp_w=0); b.fmul(2, 3, 0); b.load_f32(0, 0.6259, tmp_w=0); b.fmadd(2, 5, 0, 2); b.load_f32(0, 0.5421, tmp_w=0); b.fmadd(2, 6, 0, 2)
@@ -4377,6 +4457,11 @@ b.load_f32(0, 64.0, tmp_w=0); b.load_f32(4, 512.0, tmp_w=0); b.fmadd(2, 2, 0, 4)
 b.load_f32(0, 0.4500, tmp_w=0); b.fmul(4, 3, 0); b.load_f32(0, 0.7800, tmp_w=0); b.fmadd(4, 5, 0, 4); b.load_f32(0, -0.4349, tmp_w=0); b.fmadd(4, 6, 0, 4)
 b.str_s(1, 16, 0); b.str_s(2, 16, 4); b.str_s(4, 16, 8)
 b.fmul(1, 1, 23); b.fmul(2, 2, 23); b.fmul(4, 4, 23); b.str_s(1, 17, 0); b.str_s(2, 17, 4); b.str_s(4, 17, 8)
+b.b("p1_fw_nrm_go")
+b.label("p1_fw_sm_cached")
+# Static/sleeping cached OFF_SM_VTX -> 1 NEON vfmul_el by cur_iz -> OFF_SM_P! (skips 9 FMAs + OFF_SM_VTX write!)
+b.ldr_q(1, 16, 0); b.vfmul_el(1, 1, 23, 0); b.str_q(1, 17, 0)
+b.label("p1_fw_nrm_go")
 # World normal (rotated by ECS_ROT_MAT[eid] for live specular highlights on tumbling crates/targets!)
 b.ldr_s(0, 11, 0); b.ldr_s(1, 11, 4); b.ldr_s(2, 11, 8); b.ldr_s(20, 11, 12)
 b.movn(2, 0, w=True); b.cmp_reg(4, 2, w=True); b.bcc("eq", "p1_fw_nstat")
@@ -5026,6 +5111,10 @@ b.label("p4_store_maxvel")
 b.ldr_u(0, 31, SP_MAX_VEL, w=True)
 b.mov_imm64(1, OFF_TILE_MAXVEL); b.add_reg(1, 19, 1); b.add_reg(1, 1, 25, lsl=2)
 b.str_u(0, 1, 0, w=True)
+# Read-before-write ST_ANY_VEL=1 iff this tile has motion (allows 0-cost Phase 6 skip when all tiles still!)
+b.cbz(0, "p4_tile_done")
+st_ldr(1, ST_ANY_VEL, w=True); b.cbnz(1, "p4_tile_done")
+b.movz(1, 1, w=True); st_str(1, ST_ANY_VEL, w=True)
 b.b("p4_tile_done")
 
 # =========================================================================
@@ -5698,7 +5787,10 @@ b.cmp_imm(5, 255, w=True); b.bcc("eq", "p4_oid_st")
 st_ldr(0, ST_VM_VERTS, w=True); b.cmp_reg(1, 0, w=True); b.bcc("lo", "p4_oid_st")
 st_ldr(0, ST_ECS_ON, w=True); b.cbz(0, "p4_oid_stat")
 b.mov_imm64(0, OFF_VERT_EID); b.add_reg(0, 19, 0); b.add_reg(0, 0, 1, lsl=2); b.ldr_u(0, 0, 0, w=True)
-b.add_imm(31, 0, 1, w=True, s=True); b.bcc("ne", "p4_oid_st") # eid != 0xFFFFFFFF -> dynamic ECS body!
+b.add_imm(31, 0, 1, w=True, s=True); b.bcc("eq", "p4_oid_stat") # eid == 0xFFFFFFFF -> static world!
+# Shared Physics -> Graphics: sleeping dynamic entity (ECS_MOVED[eid]==0) ALSO gets zero-velocity fast path!
+b.mov_imm64(15, OFF_ECS_COMP + ECS_MOVED); b.add_reg(15, 19, 15); b.add_reg(15, 15, 0, lsl=2)
+b.ldr_u(15, 15, 0, w=True); b.cbnz(15, "p4_oid_st")
 b.label("p4_oid_stat")
 b.mov_imm32(0, 0x80000000); b.orr_reg(5, 5, 0, w=True)
 b.label("p4_oid_st")
@@ -6142,6 +6234,72 @@ b.label("p5_ny")
 b.add_imm(7, 7, 1, w=True); b.b("p5_y")
 
 b.label("p5_tile_done")
+# --- SUPER-FUSED PHASE 5 TAIL: L1d-Hot Bloom Stage 0 + Half-Res GTAO (kills 2 full 17-core barriers + 33 MiB DRAM read!) ---
+st_ldr(0, ST_FUSED_BLOOM0, w=True); b.cbz(0, "p5_chk_fgtao")
+# This worker JUST wrote [tile_x0..+tile_w] x [tile_y0..+tile_h] into ST_FB_PTR (x18) -> 100% L1d-hot!
+# Extract 2x2 HDR bloom directly into OFF_BLOOM_0 (32x32 bloom texels/tile, 4-texel NEON dark skip!)
+b.load_f32(20, 1.0 / 255.0, tmp_w=0); b.dup_4s_s(20, 20)
+b.load_f32(22, 0.78, tmp_w=0); b.load_f32(23, 0.0, tmp_w=0)
+b.load_f32(24, 0.16, tmp_w=0); b.load_f32(25, 1.05, tmp_w=0)
+b.mov_imm32(0, 0x00FFFFFF); b.dup_4s(26, 0)
+b.movz(0, 0, w=True);       b.dup_4s(27, 0)
+b.lsl_imm(29, 14, 2, w=True) # RGBA16F bloom_stride = (W/2)*8 = W*4 (x29 is scratch here!)
+b.lsr_imm(7, 12, 1, w=True)  # bh = tile_h >> 1
+b.lsr_imm(6, 11, 1, w=True)  # bw = tile_w >> 1
+b.mov_imm64(16, OFF_BLOOM_0); b.add_reg(16, 19, 16)
+b.lsr_imm(0, 28, 1, w=True); b.mul(0, 0, 29); b.add_reg(16, 16, 0)
+b.lsr_imm(0, 26, 1, w=True); b.add_reg(16, 16, 0, lsl=3) # x16 = &OFF_BLOOM_0[ty0/2, tx0/2]
+b.mul(17, 28, 13); b.add_reg(17, 17, 26, lsl=2); b.add_reg(17, 18, 17) # x17 = &ST_FB_PTR[ty0, tx0]
+b.movz(9, 0, w=True) # by = 0..bh-1
+b.label("p5b_y")
+b.cmp_reg(9, 7, w=True); b.bcc("hs", "p5_chk_fgtao")
+b.mov(10, 17); b.add_reg(2, 10, 13) # row0, row1 in L1d-hot ST_FB_PTR
+b.mov(3, 16)                        # dst in OFF_BLOOM_0
+b.movz(8, 0, w=True) # bx = 0..bw-1
+b.label("p5b_x")
+b.cmp_reg(8, 6, w=True); b.bcc("hs", "p5b_ny")
+b.add_imm(0, 8, 4, w=True); b.cmp_reg(0, 6, w=True); b.bcc("hi", "p5b_2px")
+b.ldp_q_post(0, 1, 10, 32); b.ldp_q_post(4, 5, 2, 32)
+b.vumax_b(0, 0, 1); b.vumax_b(4, 4, 5); b.vumax_b(0, 0, 4)
+b.vand(0, 0, 26); b.umaxv_16b(0, 0); b.umov_b0(0, 0)
+b.cmp_imm(0, 222, w=True); b.bcc("hs", "p5b_back4")
+b.stp_q_post(27, 27, 3, 32)
+b.add_imm(8, 8, 4, w=True); b.b("p5b_x")
+b.label("p5b_back4")
+b.sub_imm(10, 10, 32); b.sub_imm(2, 2, 32)
+b.label("p5b_2px")
+b.add_imm(0, 8, 2, w=True); b.cmp_reg(0, 6, w=True); b.bcc("hi", "p5b_1px")
+b.ldr_q(0, 10, 0); b.ldr_q(1, 2, 0)
+b.vumax_b(0, 0, 1); b.vand(0, 0, 26); b.umaxv_16b(0, 0); b.umov_b0(0, 0)
+b.cmp_imm(0, 222, w=True); b.bcc("hs", "p5b_1px")
+b.str_q(27, 3, 0); b.add_imm(3, 3, 16)
+b.add_imm(10, 10, 16); b.add_imm(2, 2, 16); b.add_imm(8, 8, 2, w=True); b.b("p5b_x")
+b.label("p5b_1px")
+b.ldr_d(0, 10); b.ldr_d(1, 2)
+b.vuhadd_16b(0, 0, 1); b.vext_16b(1, 0, 0, 4); b.vurhadd_16b(0, 0, 1)
+b.fmov_w_s(4, 0); b.movz(1, 255, w=True)
+b.lsr_imm(5, 4, 16, w=True); b.and_reg(5, 5, 1, w=True); b.scvtf_s_w(0, 5)
+b.lsr_imm(5, 4, 8, w=True);  b.and_reg(5, 5, 1, w=True); b.scvtf_s_w(1, 5); b.ins_s(0, 1, 1)
+b.and_reg(5, 4, 1, w=True);  b.scvtf_s_w(1, 5); b.ins_s(0, 2, 1)
+b.vfmul(0, 0, 20); b.vfmul(0, 0, 0)
+b.umov_s(4, 0, 0); b.fmov_s_w(1, 4)
+b.umov_s(4, 0, 1); b.fmov_s_w(4, 4); b.fmax(1, 1, 4)
+b.umov_s(4, 0, 2); b.fmov_s_w(4, 4); b.fmax(1, 1, 4)
+b.fsub(4, 1, 22); b.fmax(4, 4, 23)
+b.fadd(5, 1, 24); b.fast_rcp(1, 5, 6)
+b.fmul(4, 4, 1); b.fmul(4, 4, 25); b.dup_4s_s(4, 4)
+b.vfmul(0, 0, 4); b.vfcvtn_4h(0, 0); b.str_d(0, 3)
+b.add_imm(10, 10, 8); b.add_imm(2, 2, 8); b.add_imm(3, 3, 8)
+b.add_imm(8, 8, 1, w=True); b.b("p5b_x")
+b.label("p5b_ny")
+b.add_reg(17, 17, 13, lsl=1); b.add_reg(16, 16, 29)
+b.add_imm(9, 9, 1, w=True); b.b("p5b_y")
+
+b.label("p5_chk_fgtao")
+st_ldr(0, ST_FUSED_GTAO, w=True); b.cbz(0, "p5_td_ret")
+b.mov(0, 26, w=True); b.mov(1, 28, w=True) # tile_x0, tile_y0
+b.bl("p9_gtao_one_tile")
+b.label("p5_td_ret")
 emit_item_done(); b.b("p5_next_tile")
 
 b.label("p5_done")
@@ -7121,6 +7279,48 @@ b.udiv(2, 0, 1, w=True)
 b.mul(3, 2, 1, w=True); b.sub_reg(3, 0, 3, w=True)
 b.lsl_imm(26, 3, 6, w=True)
 b.lsl_imm(28, 2, 6, w=True)
+b.bl("p9_tile_body")
+emit_item_done(); b.b("p9_next_tile")
+
+b.label("p9_done")
+b.add_imm(31, 31, 16)
+b.ldp_post(26, 28, 31, 16)
+b.ldp_post(24, 25, 31, 16)
+b.ldp_post(22, 23, 31, 16)
+b.ldp_post(20, 21, 31, 16)
+b.ldp_post(29, 30, 31, 16); b.ret()
+
+# Reusable single-tile Half-Res GTAO entrypoint called from Phase 5 (w0=tile_x0, w1=tile_y0)!
+b.label("p9_gtao_one_tile")
+b.stp_pre(29, 30, 31, -16)
+b.stp_pre(20, 21, 31, -16)
+b.stp_pre(22, 23, 31, -16)
+b.stp_pre(24, 25, 31, -16)
+b.stp_pre(26, 28, 31, -16)
+b.stp_pre(18, 13, 31, -16)
+b.mov(26, 0, w=True); b.mov(28, 1, w=True)
+b.mov_imm64(20, OFF_GTAO_HALF); b.add_reg(20, 19, 20)
+st_ldr(21, ST_DEPTH_PTR)
+st_ldr(13, ST_STRIDE, w=True)
+st_ldr(14, ST_RENDER_W, w=True)
+st_ldr(15, ST_RENDER_H, w=True)
+b.lsr_imm(22, 14, 1, w=True)
+b.sub_imm(23, 15, 1, w=True)
+b.adr(24, "gtao_dirs")
+b.adr(17, "p4q_pool")
+b.load_f32(20, 500.0, tmp_w=0); b.load_f32(21, 24.0, tmp_w=0); b.load_f32(22, 3.0, tmp_w=0); b.load_f32(23, 22.0, tmp_w=0)
+KH(24, 0.015); KH(25, 0.75); KH(26, 1.33333); KH(27, 3.2); KH(28, 1.0)
+st_ldr_s(29, ST_GTAO_STR); b.load_f32(0, 0.20, tmp_w=0); b.fmul(29, 29, 0); b.dup_4s_s(29, 29); b.vfcvtn_4h(29, 29); b.vtrn1_2d(29, 29, 29)
+KH(30, 0.36); KH(19, 255.0); KI(18, 0)
+b.bl("p9_tile_body")
+b.ldp_post(18, 13, 31, 16)
+b.ldp_post(26, 28, 31, 16)
+b.ldp_post(24, 25, 31, 16)
+b.ldp_post(22, 23, 31, 16)
+b.ldp_post(20, 21, 31, 16)
+b.ldp_post(29, 30, 31, 16); b.ret()
+
+b.label("p9_tile_body")
 b.add_imm(25, 26, 64, w=True); b.cmp_reg(25, 14, w=True); b.csel(25, 14, 25, 12, w=True)
 b.add_imm(12, 28, 64, w=True); b.cmp_reg(12, 15, w=True); b.csel(12, 15, 12, 12, w=True)
 b.sub_imm(29, 14, 16, w=True) # W - 16 (safe 16px = 8 half-res texel clamp!)
@@ -7195,15 +7395,7 @@ b.cbz(0, "p9_ny"); b.strb_u(1, 18, 0); b.add_imm(18, 18, 1); b.sub_imm(0, 0, 1, 
 b.label("p9_ny")
 b.add_imm(7, 7, 2, w=True); b.b("p9_y")
 b.label("p9_tile_done")
-emit_item_done(); b.b("p9_next_tile")
-
-b.label("p9_done")
-b.add_imm(31, 31, 16)
-b.ldp_post(26, 28, 31, 16)
-b.ldp_post(24, 25, 31, 16)
-b.ldp_post(22, 23, 31, 16)
-b.ldp_post(20, 21, 31, 16)
-b.ldp_post(29, 30, 31, 16); b.ret()
+b.ret()
 
 # =========================================================================
 # PHASE 10: Parallel 3-Level 4-Wide NEON Dual-Filter Kawase HDR Bloom Pyramid!

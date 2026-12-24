@@ -9,9 +9,11 @@
 --   * Warm realistic overhead HDR range bay lighting + reactive hit/explosion light pulses!
 --   * Key V: Moon Gravity | Key G: Concussion Grenade | Key T: Kinetic Push | Key X: Full Range Reset
 
-local target_down   = {}  -- per-entity knockdown respawn timer (s)
+local target_ids    = {}  -- cached list of COMP_TARGET entity IDs (5 targets vs scanning 103 entities!)
+local target_down   = {}  -- per-target knockdown respawn timer (s)
 local target_base_x = {}  -- initial X coordinate for lateral sway
 local target_phase  = {}  -- per-target sway phase
+n_targets = 0
 
 walk_speed    = 3.4
 sprint_speed  = 6.4
@@ -47,12 +49,20 @@ function on_init()
     hud.set_mode(0)
     hud.set_score(0, 0)
 
+    n_targets = 0
     local n = ecs.count()
     for e = 0, n - 1 do
-        target_down[e] = 0
-        local x, y, z = ecs.get_pos(e)
-        target_base_x[e] = x
-        target_phase[e] = e * 1.15
+        local mask = ecs.get_mask(e)
+        local is_tgt = math.floor(mask / 16) % 2
+        if is_tgt == 1 then
+            local idx = n_targets
+            target_ids[idx] = e
+            target_down[idx] = 0
+            local x, y, z = ecs.get_pos(e)
+            target_base_x[idx] = x
+            target_phase[idx] = e * 1.15
+            n_targets = n_targets + 1
+        end
     end
 end
 
@@ -110,7 +120,11 @@ function fire_p320()
                 combo = combo + 1
                 combo_t = 4.0
                 score = score + 100 * combo
-                target_down[eid] = 3.5
+                for i = 0, n_targets - 1 do
+                    if target_ids[i] == eid then
+                        target_down[i] = 3.5
+                    end
+                end
                 light.spark(hx, hy, hz, 0.12)
                 phys.apply_impulse(eid, 0, 3.8, 9.5, 0.12, 0.25, 0.0)
                 hud.set_score(score, combo)
@@ -215,31 +229,27 @@ function on_update(dt, elapsed)
         light.set_color(4, 7.0, 6.6, 6.0)
     end
 
-    -- Update swaying bullseye targets & auto-respawn knocked targets
-    local n = ecs.count()
-    for e = 0, n - 1 do
-        local mask = ecs.get_mask(e)
-        local is_tgt = math.floor(mask / 16) % 2
-        if is_tgt == 1 then
-            local tdown = target_down[e]
-            if tdown > 0 then
-                tdown = tdown - dt
-                if tdown <= 0 then
-                    target_down[e] = 0
-                    ecs.reset_entity(e)
-                else
-                    target_down[e] = tdown
-                end
+    -- Update ONLY cached bullseye targets (5 iterations vs 103!) & auto-respawn knocked targets
+    for i = 0, n_targets - 1 do
+        local e = target_ids[i]
+        local tdown = target_down[i]
+        if tdown > 0 then
+            tdown = tdown - dt
+            if tdown <= 0 then
+                target_down[i] = 0
+                ecs.reset_entity(e)
             else
-                local x, y, z = ecs.get_pos(e)
-                if y < -0.58 then
-                    target_down[e] = 3.5
-                else
-                    local sway = math.sin(range_time * 1.45 + target_phase[e]) * 0.28
-                    ecs.set_pos(e, target_base_x[e] + sway, y, z)
-                    ecs.set_vel(e, 0, 0, 0)
-                    ecs.set_angvel(e, 0, 0, 0)
-                end
+                target_down[i] = tdown
+            end
+        else
+            local x, y, z = ecs.get_pos(e)
+            if y < -0.58 then
+                target_down[i] = 3.5
+            else
+                local sway = math.sin(range_time * 1.45 + target_phase[i]) * 0.28
+                ecs.set_pos(e, target_base_x[i] + sway, y, z)
+                ecs.set_vel(e, 0, 0, 0)
+                ecs.set_angvel(e, 0, 0, 0)
             end
         end
     end
