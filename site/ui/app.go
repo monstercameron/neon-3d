@@ -41,7 +41,7 @@ var (
 	}}
 	mutedNoteStyle = ds.Lazy{Build: func() css.Sheet {
 		return css.Style(css.Decls(
-			"color: var(--fw-fg-muted); font-size: var(--fw-text-sm)",
+			"color: var(--fw-muted); font-size: var(--fw-text-sm)",
 		))
 	}}
 )
@@ -64,10 +64,15 @@ func newBundle() *i18n.Bundle {
 	return b
 }
 
-// NewApp constructs the GoWebFrameWerks + GoWebFrameWidgets application.
+// NewApp constructs the multi-page GoWebFrameWerks + GoWebFrameWidgets report:
+//   - /             Thesis, Causal Optimization Precedence DAG, Benchmarks & Gallery
+//   - /uarch        Qualcomm Oryon 18-Core CPU Microarchitecture & PMU ISA Exploration
+//   - /architecture NEON-3D Core Engine Microarchitecture Infographic Walkthrough
 func NewApp(opts ...router.MuxOption) *app.App {
 	mux := router.New(opts...)
 	mux.HandleIndex(reportPage)
+	mux.Handle("/uarch", uarchPage)
+	mux.Handle("/architecture", engineArchPage)
 	mux.Handle("/precedence", reportPage)
 	mux.Handle("/benchmarks", reportPage)
 	mux.Handle("/gallery", reportPage)
@@ -84,7 +89,7 @@ func NewApp(opts ...router.MuxOption) *app.App {
 	)
 }
 
-func reportPage(ctx context.Context, _ *router.Context) h.Node {
+func pageShell(ctx context.Context, _ *router.Context, activePage, pageTitle string, body h.Node) h.Node {
 	i18n.SyncDocumentLang(ctx)
 	mode := widgets.NewModeToggle(ctx, widgets.ModeToggleOpts{
 		Common: kit.Common{ID: "mode-toggle", Size: kit.SizeSm},
@@ -92,56 +97,87 @@ func reportPage(ctx context.Context, _ *router.Context) h.Node {
 	})
 	btt := widgets.NewBackToTop(ctx, widgets.BackToTopOpts{})
 
-	selectedNode := rx.New("N14")
-	tableRows := rx.NewEqual(precedenceRows, slices.Equal[[]PrecedenceRow])
-	activeTab := rx.New("dag")
+	isPage := func(p string) rx.Getter[bool] {
+		return func(*rx.Track) bool { return activePage == p }
+	}
 
 	return mode.Root(
 		rootStyle.Sheet(),
-		head.BindTitle(kit.Lit("NEON-3D · Are We Ready to Ditch Programming Languages?").Getter(ctx)),
+		head.BindTitle(kit.Lit(pageTitle).Getter(ctx)),
 		btt.Top(),
 		widgets.NavBar(ctx, widgets.NavBarOpts{
 			Brand:     kit.Lit("NEON-3D"),
 			Version:   kit.Lit("98 KiB ELF64"),
-			BrandHref: "#thesis",
+			BrandHref: "/",
 			Sticky:    true,
-			ScrollSpy: true,
 			Links: []widgets.NavLink{
-				{ID: "nav-thesis", Label: kit.Lit("Thesis"), Href: "#thesis"},
-				{ID: "nav-precedence", Label: kit.Lit("Precedence DAG"), Href: "#precedence"},
-				{ID: "nav-benchmarks", Label: kit.Lit("Benchmarks"), Href: "#benchmarks"},
-				{ID: "nav-gallery", Label: kit.Lit("Gallery"), Href: "#gallery"},
-				{ID: "nav-warstories", Label: kit.Lit("War Stories"), Href: "#warstories"},
+				{ID: "nav-home", Label: kit.Lit("Thesis & Precedence"), Href: "/", Current: isPage("home")},
+				{ID: "nav-uarch", Label: kit.Lit("Oryon CPU uArch"), Href: "/uarch", Current: isPage("uarch")},
+				{ID: "nav-arch", Label: kit.Lit("Engine Infographic"), Href: "/architecture", Current: isPage("architecture")},
 			},
 			Trailing: func(ctx context.Context) h.Node {
 				return mode.Node(ctx)
 			},
 		}),
-		widgets.Container(ctx, widgets.ContainerOpts{
-			Tag: "main",
-			Fit: widgets.FitWide,
-			Body: func(ctx context.Context) h.Node {
-				return widgets.Stack(ctx, widgets.StackOpts{
-					Gap: widgets.GapXL,
-					Items: []func(context.Context) h.Node{
-						heroSection,
-						statsStripSection,
-						thesisSection,
-						func(ctx context.Context) h.Node {
-							return precedenceSection(ctx, selectedNode, tableRows, activeTab)
-						},
-						benchmarksSection,
-						gallerySection,
-						warStoriesSection,
-						reproSection,
-					},
-				})
-			},
-		}),
+		body,
 		footerSection(ctx),
 		btt.Node(ctx),
 		h.Div(h.ID("modal-root")),
 	)
+}
+
+func reportPage(ctx context.Context, rc *router.Context) h.Node {
+	selectedNode := rx.New("N14")
+	tableRows := rx.NewEqual(precedenceRows, slices.Equal[[]PrecedenceRow])
+	activeTab := rx.New("dag")
+
+	body := widgets.Container(ctx, widgets.ContainerOpts{
+		Tag: "main",
+		Fit: widgets.FitWide,
+		Body: func(ctx context.Context) h.Node {
+			return widgets.Stack(ctx, widgets.StackOpts{
+				Gap: widgets.GapXL,
+				Items: []func(context.Context) h.Node{
+					heroSection,
+					statsStripSection,
+					deepDiveNavSection,
+					thesisSection,
+					func(ctx context.Context) h.Node {
+						return precedenceSection(ctx, selectedNode, tableRows, activeTab)
+					},
+					benchmarksSection,
+					gallerySection,
+					warStoriesSection,
+					reproSection,
+				},
+			})
+		},
+	})
+	return pageShell(ctx, rc, "home", "NEON-3D · Are We Ready to Ditch Programming Languages?", body)
+}
+
+func deepDiveNavSection(ctx context.Context) h.Node {
+	return widgets.FeatureGrid(ctx, widgets.FeatureGridOpts{
+		Label:   kit.Lit("Dedicated technical deep-dive pages"),
+		Columns: 2,
+		Ruled:   true,
+		Items: []widgets.CardOpts{
+			{
+				Eyebrow: kit.Lit("DEDICATED PAGE · HARDWARE PMU RESEARCH"),
+				Title:   kit.Lit("Qualcomm Oryon 18-Core CPU uArch Exploration ->"),
+				Tone:    widgets.ToneInfo,
+				Href:    "/uarch",
+				Text:    kit.Lit("Prime vs Perf 2x pipe asymmetry, 256 KiB vs 64 KiB L1d Sattolo latency cliffs, DC ZVA & STNP bandwidth, SME 6x cluster contention, FDIV.4S vs 1-NR bombshell, and searchable 24-instruction PMU matrix."),
+			},
+			{
+				Eyebrow: kit.Lit("DEDICATED PAGE · VISUAL WALKTHROUGH"),
+				Title:   kit.Lit("Core Engine Microarchitecture Infographic ->"),
+				Tone:    widgets.ToneSuccess,
+				Href:    "/architecture",
+				Text:    kit.Lit("Visual blueprints of the 10-phase TBDR pipeline, per-phase microsecond budget, 95.7 KiB ELF64 anatomy, 18-core 64-bit ticket barrier, flat zero-malloc mmap slabs, and 32-register SIMD pinning."),
+			},
+		},
+	})
 }
 
 func heroSection(ctx context.Context) h.Node {
@@ -186,8 +222,8 @@ func heroSection(ctx context.Context) h.Node {
 							return widgets.Card(ctx, widgets.CardOpts{
 								Flat: true,
 								Actions: []widgets.Action{
-									{ID: "go-dag", Label: kit.Lit("Explore Precedence DAG"), Href: "#precedence", Variant: kit.Primary},
-									{ID: "go-gallery", Label: kit.Lit("Inspect 4K/1080p Renders"), Href: "#gallery", Variant: kit.Outline},
+									{ID: "go-uarch", Label: kit.Lit("Oryon CPU uArch Graphs"), Href: "/uarch", Variant: kit.Primary},
+									{ID: "go-arch", Label: kit.Lit("Engine uArch Infographic"), Href: "/architecture", Variant: kit.Outline},
 								},
 							})
 						},
@@ -644,12 +680,12 @@ func footerSection(ctx context.Context) h.Node {
 				Value: kit.Lit("zerolang + zero prove"),
 			},
 			{
-				Label: kit.Lit("SECTIONS"),
+				Label: kit.Lit("PAGES"),
 				Links: []widgets.FooterLink{
-					{Label: kit.Lit("Thesis"), Href: "#thesis"},
-					{Label: kit.Lit("Precedence DAG"), Href: "#precedence"},
-					{Label: kit.Lit("Benchmarks"), Href: "#benchmarks"},
-					{Label: kit.Lit("Gallery"), Href: "#gallery"},
+					{Label: kit.Lit("Thesis & Precedence"), Href: "/"},
+					{Label: kit.Lit("Oryon CPU uArch"), Href: "/uarch"},
+					{Label: kit.Lit("Engine Infographic"), Href: "/architecture"},
+					{Label: kit.Lit("GitHub Repo"), Href: "https://github.com/monstercameron/neon-3d", External: true},
 				},
 			},
 		},

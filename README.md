@@ -15,12 +15,11 @@
 
 **Live GitHub Pages Report:** [https://monstercameron.github.io/neon-3d/](https://monstercameron.github.io/neon-3d/)
 
-This repository includes an interactive **Thesis & Causal Optimization Precedence Report** built with **GoWebFrameWerks** and **GoWebFrameWidgets** and exported as a static GitHub Pages bundle in [`docs/`](docs/):
+This repository includes a 3-page interactive **Thesis, Oryon uArch & Engine Microarchitecture Report** built with **GoWebFrameWerks** and **GoWebFrameWidgets** and exported as a static GitHub Pages bundle in [`docs/`](docs/):
 
-- **Interactive Causal Precedence DAG** (`widgets.NodeEditor` — ordered by strict dependency precedence `T0 → T4`, not calendar dates)
-- **Searchable, Facet-Filterable Precedence Ledger** (`widgets.DataTable`)
-- **Interactive Telemetry Charts** (`charts.Line` & `charts.Bar` with data tables for 720p progression, 360p→4K scaling, and subsystem speedups)
-- **High-Resolution Lightbox Render Gallery** (`widgets.ImageGallery`)
+- **[Thesis & Causal Precedence (`/#/`)](https://monstercameron.github.io/neon-3d/):** Interactive `widgets.NodeEditor` Precedence DAG (`T0 → T4`, not calendar dates), searchable `widgets.DataTable`, 720p/4K/speedup charts, and full-res `widgets.ImageGallery` Lightbox.
+- **[Qualcomm Oryon 18-Core CPU uArch (`/#/uarch`)](https://monstercameron.github.io/neon-3d/#/uarch):** Hardware PMU charts for Prime vs Perf 2× core asymmetry, Sattolo 64B cache latency cliffs (`256 KiB` vs `64 KiB` L1d), `DC ZVA` / `STNP Q` bandwidth, 6-core SME vs NEON contention, `FDIV.4S` vs `v_rcp` latency, hot-path ISA replacement speedups, and a searchable 24-instruction PMU matrix.
+- **[Core Engine uArch Infographic (`/#/architecture`)](https://monstercameron.github.io/neon-3d/#/architecture):** Visual SVG blueprints walking through the 10-phase TBDR pipeline, per-phase microsecond budget, `95.7 KiB` ELF64 binary anatomy, 18-core cluster pinning & single-word 64-bit ticket barrier, flat zero-`malloc` `mmap` slabs, and 32-register SIMD pinning.
 
 The source Go/Wasm app lives in [`site/`](site/) and deploys from `main` / `/docs`.
 
