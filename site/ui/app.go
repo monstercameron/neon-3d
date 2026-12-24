@@ -167,7 +167,7 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 				Title:   kit.Lit("Qualcomm Oryon 18-Core CPU uArch Exploration ->"),
 				Tone:    widgets.ToneInfo,
 				Href:    "#/uarch",
-				Text:    kit.Lit("Prime vs Perf 2x pipe asymmetry, 256 KiB vs 64 KiB L1d Sattolo latency cliffs, DC ZVA & STNP bandwidth, SME 6x cluster contention, FDIV.4S vs 1-NR bombshell, and searchable 24-instruction PMU matrix."),
+				Text:    kit.Lit("Interactive 18-core hardware PMU flamegraph (720p & Native 4K, 425k cycle samples) & per-core stacked compute breakdown, Prime vs Perf 2x pipe asymmetry, 256 KiB vs 64 KiB L1d cliffs, SME 6x contention, FDIV.4S vs 1-NR bombshell, and 24-instruction PMU matrix."),
 			},
 			{
 				Eyebrow: kit.Lit("DEDICATED PAGE · VISUAL WALKTHROUGH"),

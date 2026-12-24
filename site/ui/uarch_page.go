@@ -178,6 +178,7 @@ func uarchPage(ctx context.Context, rc *router.Context) h.Node {
 				Items: []func(context.Context) h.Node{
 					uarchHeaderSection,
 					uarchStatStrip,
+					uarchFlamegraphSection,
 					uarchAsymmetryAndCacheSection,
 					uarchBandwidthAndSMESection,
 					uarchReplacementsSection,
@@ -230,7 +231,7 @@ func uarchAsymmetryAndCacheSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("01 · CORE ASYMMETRY & CACHE HIERARCHY"),
+						Eyebrow:      kit.Lit("02 · CORE ASYMMETRY & CACHE HIERARCHY"),
 						Title:        kit.Lit("Zero ISA Asymmetry, 2x Microarchitectural Asymmetry"),
 						Lead:         kit.Lit("Every EL0 ID register is identical across all 18 cores, yet Prime (Cluster 1 & 2) doubles NEON/FP width, MUL pipes, L1d load width, and quadruples effective L1d capacity (256 KiB vs 64 KiB) compared to Perf (Cluster 0)."),
 						HeadingLevel: 2,
@@ -298,7 +299,7 @@ func uarchBandwidthAndSMESection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("02 · STREAMING BANDWIDTH, SME CLUSTER CONTENTION & FDIV BOMBSHELL"),
+						Eyebrow:      kit.Lit("03 · STREAMING BANDWIDTH, SME CLUSTER CONTENTION & FDIV BOMBSHELL"),
 						Title:        kit.Lit("Empirical Proofs That Overturned Textbook Assumptions"),
 						Lead:         kit.Lit("Benchmarking bare hardware disproved three textbook assumptions: (1) Streaming SVE-512 is 6x slower cluster-wide than 6-core NEON, (2) IEEE FDIV.4S beats 1-NR FRECPE on Oryon, and (3) DC ZVA + STNP Q crush standard STP Q streaming stores."),
 						HeadingLevel: 2,
@@ -364,7 +365,7 @@ func uarchReplacementsSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("03 · HOT-PATH ISA REPLACEMENT STUDY"),
+						Eyebrow:      kit.Lit("04 · HOT-PATH ISA REPLACEMENT STUDY"),
 						Title:        kit.Lit("10 Verified Instruction Wins vs 2 Empirically Proven Traps"),
 						Lead:         kit.Lit("Every replacement candidate was microbenchmarked on Prime & Perf cores and verified for exact error bounds (bit-exact or <= 1/255 sRGB) before entering A64HexBuilder."),
 						HeadingLevel: 2,
@@ -396,7 +397,7 @@ func uarchMatrixTableSection(ctx context.Context, rows *rx.Signal[[]ISAMatrixRow
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("04 · FULL MEASURED PMU ISA MATRIX"),
+						Eyebrow:      kit.Lit("05 · FULL MEASURED PMU ISA MATRIX"),
 						Title:        kit.Lit("Interactive Oryon Instruction Latency, Throughput & Engine Verdict"),
 						Lead:         kit.Lit("Filter by instruction class or adoption verdict, or search any mnemonic (e.g., FDIV, UHADD, DC ZVA, LD4, FMOPA, TBL)."),
 						HeadingLevel: 2,
