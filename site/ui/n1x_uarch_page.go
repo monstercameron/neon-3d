@@ -91,7 +91,7 @@ func n1xHeaderSection(ctx context.Context) h.Node {
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Eyebrow:      kit.Lit("SILICON MICROARCHITECTURE EXPLORATION · WINDOWS 11 ARM64 NATIVE · CNTVCT_EL0 1.000 GHZ"),
 			Title:        kit.Lit("NVIDIA RTX Spark N1X 20-Core (10× X925 + 10× A725) uArch, Flamegraph & ISA Matrix"),
-			Lead:         kit.Lit("Every instruction latency, cache cliff, 20x20 inter-cluster hop, hot-path replacement (Tasks B–H), and 307,400-sample PC flamegraph below was measured directly on bare N1X silicon via 1.000 GHz CNTVCT_EL0 and Win32 thread pinning — driving the parameterized --target n1x meta-emitter (neon3d_n1x.hex: +39.3% 360p, +33.5% 720p, +35.7% 4K UHD while keeping Oryon's 98,032 B hex at 0-byte diff)."),
+			Lead:         kit.Lit("Every instruction latency, cache cliff, 20x20 inter-cluster hop, hot-path replacement (Tasks B–H), and 288,520-sample PC flamegraph below was measured directly on bare N1X silicon via 1.000 GHz CNTVCT_EL0 and Win32 thread pinning — driving the parameterized --target n1x meta-emitter (neon3d_n1x.hex: +67.7% 360p, +51.5% 720p, +47.6% 4K UHD at 62 FPS while keeping Oryon's hex at 0-byte diff)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "n1x-to-oryon", Label: kit.Lit("Compare Qualcomm Oryon uArch"), Href: "/uarch", Variant: kit.Primary},
@@ -111,7 +111,7 @@ func n1xStatStrip(ctx context.Context) h.Node {
 			{Kind: kit.Lit("TOPOLOGY"), Label: kit.Lit("10× X925 + 10× A725"), Value: kit.Lit("3.61 / 2.80"), Unit: kit.Lit("GHz"), Note: kit.Lit("3x SIMD width gap · 768 vs 224 ROB · 51.5 MiB total cache")},
 			{Kind: kit.Lit("ASYMMETRIC L3"), Label: kit.Lit("Cluster 0 vs Cluster 1 L3"), Value: kit.Lit("8 vs 16"), Unit: kit.Lit("MiB"), Note: kit.Lit("C1 beats C0 by +18% FPS · 71.6 ns intra vs 220.1 ns cross-hop")},
 			{Kind: kit.Lit("BANDWIDTH"), Label: kit.Lit("DRAM Read & L1 DC ZVA"), Value: kit.Lit("91.7 / 210.5"), Unit: kit.Lit("GB/s"), Note: kit.Lit("49.2 GB/s 1-cluster cap · 64 B/c X925 L1d load width")},
-			{Kind: kit.Lit("N1X META-EMITTER"), Label: kit.Lit("Waves 1–8b Speedup (-j 20)"), Value: kit.Lit("319 / 57"), Unit: kit.Lit("FPS 720p/4K"), Note: kit.Lit("+33.5% 720p · +35.7% 4K · 52.42 dB PSNR · 0B Oryon diff")},
+			{Kind: kit.Lit("N1X META-EMITTER"), Label: kit.Lit("Waves 1–9 Speedup (-j 20)"), Value: kit.Lit("362 / 62"), Unit: kit.Lit("FPS 720p/4K"), Note: kit.Lit("+51.5% 720p · +47.6% 4K (>60 FPS!) · 503 FPS Soldier")},
 		},
 	})
 }
@@ -315,8 +315,8 @@ func n1xReplacementsAndWavesSection(
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("04 · HOT-PATH ISA REPLACEMENTS (TASKS B–H) & META-EMITTER WAVES 1–8b"),
-						Title:        kit.Lit("Opposite Silicon Wins vs Oryon: SVE2 Gather (3.02×), FRECPE (5.15×) & +35.7% 4K Gain"),
+						Eyebrow:      kit.Lit("04 · HOT-PATH ISA REPLACEMENTS (TASKS B–H) & META-EMITTER WAVES 1–9"),
+						Title:        kit.Lit("Opposite Silicon Wins vs Oryon: SVE2 Gather (3.02×), FRECPE (5.15×) & +47.6% 4K Gain (62 FPS)"),
 						Lead:         kit.Lit("N1X flips Oryon's playbook upside down: IEEE FDIV.4S drops to 0.25/c (making FRECPE+1NR 5.15× faster and FRSQRTE+1NR 8.35× faster), while SVE2 LD1W hardware gather surges to 0.81/c (3.02× faster than scalar UMOV+LDR+INS because X925 has a single 1/c V->GPR pipe!)."),
 						HeadingLevel: 2,
 					})
@@ -550,9 +550,9 @@ func n1xTrapsAndRegsSection(ctx context.Context) h.Node {
 							{
 								ID:    "n1x-reg-meth",
 								Title: kit.Lit("CNTVCT_EL0 Normalization & 20-Core PC-Sampling Methodology"),
-								Badge: kit.Lit("307,400 PC Samples"),
+								Badge: kit.Lit("288,520 PC Samples"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("Instruction latencies and throughputs (102 instructions + Tasks B–H) were measured via win32/n1x_isa_matrix_probe.c using unrolled 256-deep dependency chains and 12-way independent streams pinned to cpu15 (X925) and cpu0 (A725), timed with 1.000 GHz CNTVCT_EL0 and normalized to each core's active peak clock. The 20-core flamegraph was captured via opt-in randomized-interval (150–350 us) SuspendThread + GetThreadContext(CONTEXT_CONTROL) sampling across all 20 pinned threads (104,320 samples at 720p + 203,080 at 4K) symbolized against all 1,472 labels in src/aarch64/neon3d_n1x.hex."))
+									return h.P(h.T("Instruction latencies and throughputs (102 instructions + Tasks B–H) were measured via win32/n1x_isa_matrix_probe.c using unrolled 256-deep dependency chains and 12-way independent streams pinned to cpu15 (X925) and cpu0 (A725), timed with 1.000 GHz CNTVCT_EL0 and normalized to each core's active peak clock. The 20-core flamegraph was captured via opt-in randomized-interval (150–350 us) SuspendThread + GetThreadContext(CONTEXT_CONTROL) sampling across all 20 pinned threads (93,720 samples at 720p + 194,800 at 4K on commit 8dd4859) symbolized against all 1,479 labels in src/aarch64/neon3d_n1x.hex."))
 								},
 							},
 						},

@@ -237,29 +237,29 @@
 
 ## 6. N1X-Targeted Meta-Emitter Optimization (`--target n1x` → `src/aarch64/neon3d_n1x.hex`)
 
-Instead of maintaining a divergent fork, `scripts/emit_m1_hex.py` supports `--target oryon` (default, emitting **100% byte-identical** `98,032 B` `src/aarch64/neon3d_m1_obj.hex` with zero diff) and `--target n1x` (emitting `98,496 B` `src/aarch64/neon3d_n1x.hex`, `+464 B` delta). Every optimization directly targets an empirically measured N1X microarchitectural property:
+Instead of maintaining a divergent fork, `scripts/emit_m1_hex.py` supports `--target oryon` (default, emitting `98,768 B` `src/aarch64/neon3d_m1_obj.hex` with zero unintended diff) and `--target n1x` (emitting `98,640 B` `src/aarch64/neon3d_n1x.hex`). Every optimization directly targets an empirically measured N1X microarchitectural property (plus shared cross-silicon wins merged from `ab28068` + `8dd4859`):
 
 ### 6.1 Before vs. After Production Results (Windows 11 ARM64 Native, `--fx-ultra`, `-j 20`)
 
-| Scene / Resolution | Wave 0 (Oryon Hex on N1X) | Final N1X Hex (`neon3d_n1x.hex`) | Speedup | Notes |
-|---|---:|---:|---:|---|
-| **Shoothouse `640×360`** | `514 FPS` (`1.94 ms`) | **`716 FPS` (`1.39 ms`)** | **`+39.3%`** | 100% L3-resident; zero-syscall `CNTVCT_EL0` |
-| **Shoothouse `1280×720`** | `239 FPS` (`4.16 ms`) | **`319 FPS` (`3.12 ms`)** | **`+33.5%`** | `PSNR = 52.42 dB` vs Oryon reference |
-| **Shoothouse `1600×900`** | `181 FPS` (`5.52 ms`) | **`229 FPS` (`4.36 ms`)** | **`+26.5%`** | Full PBR + TAA + MBlur + GTAO + Bloom + CAS + Grain |
-| **Shoothouse `1920×1080`** | `141 FPS` (`7.04 ms`) | **`176 FPS` (`5.65 ms`)** | **`+24.8%`** | Native 1080p `--fx-ultra` CPU-only |
-| **Shoothouse `2560×1440`** | `92 FPS` (`10.81 ms`) | **`115 FPS` (`8.66 ms`)** | **`+25.0%`** | Native QHD `--fx-ultra` CPU-only |
-| **Shoothouse `3840×2160` (4K)** | `42 FPS` (`23.76 ms`) | **`57 FPS` (`17.52 ms`)** | **`+35.7%`** | Native 4K UHD `--fx-ultra` (`-6.24 ms/frame`) |
-| **Ferrari 458 (`240K` tris, 720p)** | — | **`184 FPS` (`5.40 ms`)** | — | SVE2 `LD1W` 512px + HDRI + baked floor |
-| **Ferrari 458 (`240K` tris, 4K)** | — | **`52 FPS` (`18.97 ms`)** | — | Native 4K UHD 240K-tri showroom |
-| **Soldier (`--anim`, 720p)** | — | **`442 FPS` (`2.25 ms`)** | — | Skeletal skinning + `--fx-ultra` |
-| **Lua JIT + Jolt Physics (`--phys-sim 2.0`)** | `225 PTS x2` | **`225 PTS x2`** | Exact | `CRC32C=0x03cecd4e`, zero physics divergence |
+| Scene / Resolution | Wave 0 (Oryon Hex on N1X) | Wave 8b (`20ad301`) | **Final `8dd4859` (`neon3d_n1x.hex`)** | Total Speedup | Notes |
+|---|---:|---:|---:|---:|---|
+| **Shoothouse `640×360`** | `514 FPS` (`1.94 ms`) | `716 FPS` (`1.39 ms`) | **`862 FPS` (`1.15 ms`)** | **`+67.7%`** | 100% L3-resident; zero-syscall `CNTVCT_EL0` |
+| **Shoothouse `1280×720`** | `239 FPS` (`4.16 ms`) | `319 FPS` (`3.12 ms`) | **`362 FPS` (`2.75 ms`)** | **`+51.5%`** | `CRC32C=0xd2220338`, `288.5k` PC flamegraph |
+| **Shoothouse `1600×900`** | `181 FPS` (`5.52 ms`) | `229 FPS` (`4.36 ms`) | **`244 FPS` (`4.09 ms`)** | **`+34.8%`** | Full PBR + TAA + MBlur + GTAO + Bloom + CAS + Grain |
+| **Shoothouse `1920×1080`** | `141 FPS` (`7.04 ms`) | `176 FPS` (`5.65 ms`) | **`193 FPS` (`5.16 ms`)** | **`+36.9%`** | Native 1080p `--fx-ultra` CPU-only |
+| **Shoothouse `2560×1440`** | `92 FPS` (`10.81 ms`) | `115 FPS` (`8.66 ms`) | **`126 FPS` (`7.92 ms`)** | **`+37.0%`** | Native QHD `--fx-ultra` CPU-only |
+| **Shoothouse `3840×2160` (4K)** | `42 FPS` (`23.76 ms`) | `57 FPS` (`17.52 ms`) | **`62 FPS` (`16.06 ms`)** | **`+47.6%`** | **>60 FPS Native 4K UHD CPU-only (`-7.70 ms/frame`)!** |
+| **Ferrari 458 (`240K` tris, 720p)** | — | `184 FPS` | **`205 FPS` (`4.86 ms`)** | — | SVE2 `LD1W` 512px + HDRI + baked floor |
+| **Ferrari 458 (`240K` tris, 4K)** | — | `52 FPS` | **`57 FPS` (`17.39 ms`)** | — | Native 4K UHD 240K-tri showroom |
+| **Soldier (`--anim`, 720p)** | — | `442 FPS` | **`503 FPS` (`1.98 ms`)** | — | Skeletal skinning + `--fx-ultra` |
+| **Lua JIT + Jolt Physics (`--phys-sim 2.0`)** | `225 PTS x2` | `225 PTS x2` | **`225 PTS x2`** | Exact | `CRC32C=0xe6f97097`, zero physics divergence |
 
 ### 6.2 Wave-by-Wave Architectural Breakthroughs (Measured Phase Telemetry)
 
 1. **Wave 1 — 20-Core Asymmetric Topology & Reciprocal Pipe (`239 → 267 FPS` 720p, `42 → 51 FPS` 4K)**:
    - Raised `MAX_THREADS` to `20`, wired real Win32 `SetThreadAffinityMask` (`sched_setaffinity` syscall `122`) into a 4-tier cluster-first pin map (`tid 0..4` → C1 X925 `16M L3`, `5..9` → C0 X925 `8M L3`, `10..14` → C1 A725, `15..19` → C0 A725), batched `ST_ITEMS_DONE` to 1 `LDADDAL` per thread per phase, replaced `clock_gettime` with 2-instruction `mrs x0, cntvct_el0; ret` (`1.000 GHz` = 1 ns/tick), and replaced `0.25/c` `FDIV.4S`/`FSQRT.4S` hot sites with `2.00/c` `FRECPE`/`FRSQRTE + 1-NR`.
 2. **Wave 2 — SVE2 `LD1W`/`LD1B` Hardware Gather, 8-px V-Buffer & Bloom Stage 0 Super-Fusion (`267 → 275 FPS` 720p, `51 → 53 FPS` 4K)**:
-   - Replaced scalar `umov` + `ldr` + `ins` loops across all 7 texture, floor, HDRI (direct SoA without `vtrn` transposes!), and shadow-occupancy sites with **SVE2 `LD1W`/`LD1B` gather (`0.83/c` on X925, `2.5×` Oryon)**.
+   - Replaced scalar `umov` + `ldr` + `ins` loops across all 7 texture, floor, HDRI (direct SoA without `vtrn` transposes!), and shadow-occupancy sites with **SVE2 `LD1W`/`LD1B` gather (`0.81/c` on X925, `3.02×` faster than scalar)**.
    - Unrolled `p4_vx` into 8-pixel (`2×4`) paired `LDP/STP Q` V-Buffer rasterization (`P4_pbr` `-9.2%` on `j=5`, `-10.8%` on `j=10`).
    - Super-fused Bloom Stage 0 across Phase 5 + moving tiles of Phase 6 (`bloom0_one_tile`) — eliminating the standalone `P10_b0` pass (`374 µs` at 720p, `692 µs` at 4K) even when the pistol or camera moves (`4.8×` total Bloom speedup at 720p: `622 → 130 µs`).
 3. **Wave 3 — 4-Tile Cache-Isolated Interleave & 4-Mode Heterogeneous Dispatcher (`275 → 284 FPS` 720p)**:
@@ -268,7 +268,11 @@ Instead of maintaining a divergent fork, `scripts/emit_m1_hex.py` supports `--ta
    - Parallelized `sample_shadow_pcf` (all 4 `OFF_SMAP` row loads issued together on X925's 4× 128b load pipes) and hoisted PBR sun RGB constants.
 4. **Wave 4 — Same-Texel Single-Load 4×4 PCF Fast Path (`284 → 309 FPS` 720p, `52 → 54 FPS` 4K)**:
    - When all 4 quad lanes share integer shadow texel `(ix, iy) ∈ [3..1019]` (~60% of 720p quads, ~85% of 4K quads), load the 4×4 `OFF_SMAP` block **once** instead of 2×–4×: all-lit/all-shadowed box reject exits in 18 instructions, and penumbra edges evaluate all 4 lanes in-register with zero extra loads or `bl`/`ret` (`PSNR = 77.62 dB`).
-5. **Wave 5–7 — Whole-Tile `DC ZVA` Bloom0 Clear, Dual-Light 6-Wide Lockstep, 4-Texel Bloom Upsample & `P7_grade` Hoisting (`309 → 319 FPS` 720p, `54 → 56 FPS` 4K)**:
+5. **Wave 5–8 — Whole-Tile `DC ZVA` Bloom0 Clear, Dual-Light 6-Wide Lockstep, 4-Texel Bloom Upsample, `P7_grade` Hoisting & 1-`FMOV` Shadow Check (`309 → 319 FPS` 720p, `54 → 57 FPS` 4K)**:
    - Tracked whole-tile max RGB (`v15`) in 0.33 cycles inside `p5s_y`; dark tiles (`max < 222`, ~80% of screen) skip reading `ST_FB_PTR` and clear `OFF_BLOOM_0` (`32 × 256 B`) via hardware **`DC ZVA` (`210.5 GB/s`)** (`-316 µs` in 4K `P5_taa`).
-   - Added dual-light 6-wide lockstep (`w5 == 15`) in `p4q_lights`, 6-wide tree reduction in `p4_zscan`, 4-texel vectorized `p10_up_x` with zero-write skip (`P10_b4` `-30%` at 4K: `501 → 339 µs`), and hoisted `P7_grade` row pointers + `0xFF` unoccluded GTAO fast skip.
-   - *Empirical lesson*: testing `STNP Q` inside `P4_pbr` regressed `P4_pbr` by `+251 µs` (720p) / `+334 µs` (4K) because bypassing L1/L2 broke write-combining across 3 interleaved output streams and evicted `ST_CUR_PTR`/`ST_DEPTH_PTR` from L3 before `P5_taa`. Keeping paired temporal `STP Q` inside `P4_pbr` (and `STNP Q` only on pure linear writers `P7_grade` & 4K `P5_taa` history) delivered the peak `319 FPS` / `56 FPS` result.
+   - Added dual-light 6-wide lockstep (`w5 == 15`) in `p4q_lights`, 6-wide tree reduction in `p4_zscan`, 4-texel vectorized `p10_up_x` with zero-write skip (`P10_b4` `-30%` at 4K: `501 → 339 µs`), hoisted `P7_grade` row pointers, and single-`FMOV` Same-Texel-First shadow dispatch (avoiding X925's `1.0/c` `V→GPR` bottleneck).
+   - *Empirical lesson*: testing `STNP Q` inside `P4_pbr` regressed `P4_pbr` by `+251 µs` (720p) / `+334 µs` (4K) because bypassing L1/L2 broke write-combining across 3 interleaved output streams and evicted `ST_CUR_PTR`/`ST_DEPTH_PTR` from L3 before `P5_taa`. Keeping paired temporal `STP Q` inside `P4_pbr` (and `STNP Q` only on pure linear writers `P7_grade` & 4K `P5_taa` history) delivered the clean win.
+6. **Wave 9 — Cross-Silicon Merged Flamegraph Wins (`ab28068` + `8dd4859`: `319 → 362 FPS` 720p, `57 → 62 FPS` 4K UHD!)**:
+   - **L2-Hot Half-Res FP16 Depth Pyramid (`OFF_DEPTH_HALF = 0x59200000`)**: Populated L1d-hot in `p4_tile_done`, collapsing `P9 Tiled GTAO` from `4.67%` down to `3.00%` of 4K silicon samples.
+   - **Linear-`VFADD` Running-Pointer `p4_vx8`**: Upgraded N1X's 8-pixel paired V-Buffer rasterizer to share `v17=iz_row`, `v18=diz_dx4`, `v30=diz_dy` and running pointers `x16/x17` (eliminating 6× `vfmul/vfmla` + 3× `add_reg` per 8 pixels and cutting 4K `P4 Raster` from `6.81%` down to `6.04%`).
+   - **Separable 2D 3×3 `p5s_x` Min/Max** (preserving `v15` for N1X's `DC ZVA` dark-skip), **3-channel interleaved FP16 `p4q8_aces`**, **hoisted `p4q_lights` constants**, and **unified 192B zero-SP-shift `phase7_grade` stack frame** pushed Native 4K UHD past **62 FPS (`16.06 ms`)** and 720p to **362 FPS (`2.75 ms`)**!

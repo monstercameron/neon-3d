@@ -180,7 +180,7 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 				Title:   kit.Lit("NVIDIA RTX Spark N1X 20-Core CPU uArch ->"),
 				Tone:    widgets.ToneWarning,
 				Href:    "#/n1x",
-				Text:    kit.Lit("Interactive 20-core PC-sampled flamegraph (307k samples, 4-mode DSU scheduler), 10x X925 + 10x A725 3x SIMD asymmetry, asymmetric 8/16 MiB L3 cliffs, 20x20 inter-cluster 220 ns bounce heatmap, 102-instruction ISA matrix, Tasks B–H, and Waves 1–8b (+35.7% 4K)."),
+				Text:    kit.Lit("Interactive 20-core PC-sampled flamegraph (288.5k samples, 4-mode DSU scheduler), 10x X925 + 10x A725 3x SIMD asymmetry, asymmetric 8/16 MiB L3 cliffs, 20x20 inter-cluster 220 ns bounce heatmap, 102-instruction ISA matrix, Tasks B–H, and Waves 1–9 (362 FPS 720p / 62 FPS 4K, +47.6% 4K)."),
 			},
 			{
 				Eyebrow: kit.Lit("DEDICATED PAGE · OS DISPLAY & INPUT HOOKS"),

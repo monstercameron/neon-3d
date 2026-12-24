@@ -278,9 +278,9 @@ var n1xAffinityValues = []charts.Values{
 var n1xResCompareLabels = kit.Lits("360p", "720p", "900p", "1080p", "1440p", "4K UHD")
 
 var n1xResCompareValues = []charts.Values{
-	{Key: "oryon", Name: kit.Lit("Qualcomm Oryon 18-Core (Linux, 17T)"), Slot: 1, Values: []float64{920, 462, 301, 214, 124, 66}},
+	{Key: "oryon", Name: kit.Lit("Qualcomm Oryon 18-Core (Linux, 17T)"), Slot: 1, Values: []float64{920, 515, 301, 214, 124, 72}},
 	{Key: "n1x_base", Name: kit.Lit("N1X 20-Core Baseline (Oryon Hex, Win64)"), Slot: 3, Values: []float64{514, 239, 181, 141, 92, 42}},
-	{Key: "n1x_opt", Name: kit.Lit("N1X 20-Core Optimized (neon3d_n1x.hex, Win64)"), Slot: 2, Values: []float64{716, 319, 229, 176, 115, 57}},
+	{Key: "n1x_opt", Name: kit.Lit("N1X 20-Core Optimized (8dd4859, Win64)"), Slot: 2, Values: []float64{862, 362, 244, 193, 126, 62}},
 }
 
 // Chart I: Wave-by-Wave N1X Optimization Progression (Shoothouse 720p --fx-ultra, -j 20)
@@ -290,11 +290,12 @@ var n1xWaveLabels = kit.Lits(
 	"Wave 2: SVE2 LD1W + Bloom0",
 	"Wave 3: 4-Mode DSU + 4-Tile",
 	"Wave 4: Same-Texel PCF",
-	"Final: Prod N1X Hex",
+	"Wave 5-8: DC ZVA + 1-FMOV",
+	"Wave 9: Merged + Linear p4_vx8",
 )
 
 var n1xWaveValues = []charts.Values{
-	{Key: "fps720", Name: kit.Lit("720p --fx-ultra FPS (-j 20)"), Slot: 2, Values: []float64{239, 267, 275, 284, 309, 319}},
+	{Key: "fps720", Name: kit.Lit("720p --fx-ultra FPS (-j 20)"), Slot: 2, Values: []float64{239, 267, 275, 284, 309, 319, 362}},
 }
 
 type N1XOptRow struct {
@@ -312,6 +313,7 @@ var n1xOptRows = []N1XOptRow{
 	{ID: "w3", Wave: "Wave 3", Change: "4-tile cache-isolated interleave + 4-mode DSU dispatch + 4-row PCF", Silicon: "Kills 32B OFF_GTAO_HALF false sharing & 3.12x A725 stragglers", Impact720: "275 -> 284 FPS (P5 -233 us)", Impact4K: "P2 -98 us, P3 -40 us"},
 	{ID: "w4", Wave: "Wave 4", Change: "Same-texel single-load 4x4 PCF (all-lit/shad box reject + in-reg penumbra)", Silicon: "4x 128b SMAP loads fired once instead of 2x-4x per quad", Impact720: "284 -> 309 FPS (+8.8%)", Impact4K: "52 -> 54 FPS (P4 -552 us)"},
 	{ID: "w5", Wave: "Wave 5-8", Change: "Whole-tile DC ZVA Bloom0 + dual-light 6-wide lockstep + 4-texel p10_up4 + P7 hoist + 1-FMOV PCF", Silicon: "210.5 GB/s DC ZVA, 6-wide pipes, single 1/c V->GPR pipe", Impact720: "309 -> 319 FPS (+33.5% tot)", Impact4K: "54 -> 57 FPS (+35.7% tot)"},
+	{ID: "w9", Wave: "Wave 9", Change: "Merged ab28068 + 8dd4859: OFF_DEPTH_HALF L2 FP16 GTAO + separable p5s_x + linear-VFADD p4_vx8 + interleaved p4q8_aces", Silicon: "4x less GTAO depth traffic, 6-pipe FP16 ILP, zero FMA in p4_vx8", Impact720: "319 -> 362 FPS (+51.5% tot)", Impact4K: "57 -> 62 FPS (+47.6% tot!)"},
 }
 
 // N1XTaskRow captures side-by-side neon-3d hot-path replacement benchmarks (Tasks B-H) on X925 & A725.
