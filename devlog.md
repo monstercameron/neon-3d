@@ -879,3 +879,5 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - **120-Frame Benchmark (`--fps --ecs --lua --fx-ultra` Full AAA):** **`121 FPS | 8.21 ms`** (`< 0.05 ms/frame` Lua VM overhead!)
   - **512×512 Ferrari Bit-Exact Regression Check:** `CRC32C=0x9c584b12` (100% bit-exact, caught and fixed a `w0` padding clobber in `hb_bdr` during visual review!).
   - Visually verified live `25 PTS` HUD readout, radial Lua `phys.explode` crate blast, and swaying targets in `build/lua_fps_gameplay_hero.png` & `build/lua_fps_gameplay_sheet.png`.
+  - **Live Hyprland Wayland Playtest:** Mapped cleanly (`xwayland: 0`, `mapped: 1`, `acceptsInput: 1`) at **`84 FPS`** windowed (`--fps --ecs --lua --fx-ultra --res 1280x720 -j 12`) with zero Wayland protocol errors and clean `exit code 0` after a 20s live session.
+  - **Lua VM Hot-Reload Workflow:** Edit `scripts/range_game.lua` → `python3 scripts/luac_nlua.py scripts/range_game.lua assets/range_game.nlua` → press `F5` inside the live window.
