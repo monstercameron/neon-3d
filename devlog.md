@@ -1010,3 +1010,41 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
 - **Measured Exact SIG P320 Muzzle Crown for Upcoming HDR Gun Flash Shader:**
   - Computed exact viewmodel camera-space muzzle coordinates from `pistol.skl`: `muzzle_cam = (0.155, -0.165, 0.955)` (slide Z `[0.5716..0.9447]`), projecting aspect-ratio-invariantly via `ST_HALF_W + 0.24346 * ST_CAM_FX`, `ST_HALF_H + 0.25916 * ST_CAM_FY`.
   - Designed 3-stage randomized HDR Gun Flash Shader (depth-tested Chebyshev flame petals + radial micro-sparks → direct linear HDR Kawase bloom splat into `OFF_BLOOM_0` → randomized per-shot Light 0 bounce flicker via `ST_MUZZLE_SEED`), queued to land right after integrating the concurrent Claude Opus 5.6 High optimization review.
+
+---
+
+## 44. 18-Core Qualcomm Oryon Inter-Core Latency & Multi-Core Scaling Micro-Experiments
+- **Hardware Topology Verified (`lscpu -e` + `/sys/devices/system/cpu/cpu*/cache`):**
+  - **Cluster 0 (Perf):** `cpu0–5`, `3.61 GHz` max, shared L2 (`0-5`), `2×` NEON FMA/cycle (`0.63×` Prime).
+  - **Cluster 1 (Prime A):** `cpu6–11`, `4.45 GHz` max, shared L2 (`6-11`), `4×` NEON FMA/cycle.
+  - **Cluster 2 (Prime B):** `cpu12–17`, `4.45 GHz` max, shared L2 (`12-17`), `4×` NEON FMA/cycle.
+- **Measured Standalone Hardware Micro-Benchmarks (`/tmp/perf_scaling_lab/`):**
+  1. **Core-to-Core Cache-Line Hop Latency Matrix (EXP 1, one-way ns):**
+     - Intra-Cluster Prime (`cpu6↔7..11`, `cpu12↔13..17`): **`26.0 – 32.0 ns`**
+     - Intra-Cluster Perf (`cpu0↔1..5`): **`33.3 – 40.1 ns`**
+     - Cross-Cluster Prime ↔ Prime (`cpu6..11 ↔ cpu12..17`): **`166 – 175 ns` (`6.3×` cliff!)**
+     - Cross-Cluster Prime ↔ Perf (`cpu6..17 ↔ cpu0..5`): **`189 – 203 ns` (`7.4×` cliff!)**
+  2. **Coherence Granule / False-Sharing Stride Probe (EXP 6A, ns/atomic_inc):**
+     - `8 B`: `108.3 ns` (`j=12`) / `136.3 ns` (`j=18`) — **`26.3×` catastrophic false-sharing collapse** (explains `OFF_TILE_CNT[240]` 4B-stride contention!).
+     - `32 B`: `22.5 ns` / `25.8 ns` (`5×` penalty).
+     - **`64 B`: `4.22 ns` / `5.18 ns`** — identical to `128 B` (`4.39 / 5.18 ns`) and `256 B` (`4.54 / 5.18 ns`), confirming exact **64-byte coherence granule** with zero 128B spatial false sharing.
+  3. **Phase 2 Tile Binning Contention (EXP 7A, 55k FPS triangles w/ 41k foreground cluster, µs/frame):**
+     - `Global-Atomic`: `226 µs` (`j=1`) → `440 µs` (`j=2`) → **`699.5 µs` (`j=12`)** → `716.9 µs` (`j=18`) — severe negative scaling (`3.1×` slower at `j=12` than `j=1`!).
+     - `Per-Cluster (3×)`: `249.9 µs` (`j=12`, `2.8×`) / `174.0 µs` (`j=18`, `4.1×`).
+     - **`Per-Worker (0-atomic private bins)`:** **`20.8 µs` (`j=12`, `33.59×` speedup!!)** / **`34.9 µs` (`j=18`, `20.56×` speedup!!)**.
+  4. **4-Pass `1280×720` Framebuffer Scaling & L2 Cache Locality (EXP 3, ms/frame | FPS):**
+     - `Global-Atomic`: `j=6` `1.131 ms (884 FPS)` → **`j=8` regresses to `1.362 ms (734 FPS)`** crossing L2 clusters → `j=12` `1.025 ms (976 FPS)` → `j=18` `0.904 ms (1106 FPS)`.
+     - **`Cluster-Sticky Screen Bands + Work-Stealing`:** eliminates the `j=6→8` cliff (`1.049 ms`), reaches **`0.696 ms (1437 FPS, 1.47×)`** at `j=12` (speed-weighted) and **`0.706 ms (1417 FPS, 1.28×)`** at `j=18` by keeping framebuffer tiles hot in the same L2 cluster across passes!
+     - **`Tile-Fused Single-Pass (L1/L2 resident, 0 DRAM ping-pong)`:** `j=6` `0.338 ms (2962 FPS, 3.35×)` → `j=12` **`0.230 ms (4357 FPS, 4.47×)`** → `j=15` `0.159 ms (6303 FPS, 6.16×)` → `j=18` **`0.154 ms (6506 FPS, 5.88×)`**!
+  5. **Preemption / Inter-Core Stall Resilience (EXP 5, `j=12`, 240 items):**
+     - `Wait-All-Workers (dp_wait)`: even at `stall=0 µs`, OS jitter caused **`p99 = 1,999.7 µs`**; with a `1.5 ms` single-core stall, `p90 = 1,554 µs`, `p99 = 1,593 µs`.
+     - **`Item-Done + 64-bit (epoch<<32 | idx) Ticket`:** `p50 = 16.5 µs`, `p90 = 18.0 µs`, **`p99 = 24.5 µs`** — **`74×` lower p99 latency** and **100% immune to single-core preemption stalls!**
+  6. **Kawase Bloom Stages 1–4 Core Scaling (EXP 4) & Barrier Tax (EXP 2 & 6B):**
+     - Empty barrier tax is tiny (`0.33 µs` flat-YIELD at `j=12`, `0.68 µs` at `j=18`; faster than cluster-tree `WFE` `0.46 / 0.85 µs` when uncontended).
+     - Small pyramid passes (`OFF_BLOOM_1/2`) hit `93.1 µs` on **1 single L2 cluster (`j=6`)** and **regress at `j=8` (`100.1 µs`) and `j=18` (`96.6 µs`)** due to `170–200 ns` cross-cluster snooping.
+     - **Zero-Barrier Row-Wavefront (`P4→P5→P9`, EXP 6B):** matches 3-barrier at `j=6..12` (`0.235 ms`) and delivers **`2.78×` speedup at `j=18`** (`0.698 ms → 0.251 ms`) by absorbing Perf-core straggler tails without stalling Prime cores.
+- **Top Ranked Architectural Scaling Wins to Integrate into `emit_m1_hex.py` (Right After Opus Review):**
+  1. **Per-Worker / Per-Cluster Lock-Free Tile Binning** (eliminates `33.6×` Phase 2 atomic hotspot + fixes silent 1,024-tri overflow!).
+  2. **64-Bit Ticketed Item-Done Dispatch + Cluster-Affinity Pinning** (eliminates `74×` p99 preemption stalls and enables stable `j=12..18` scaling in live Hyprland!).
+  3. **Cluster-Sticky Screen-Band Scheduling + Local-First Work-Stealing** (`1.28×–1.47×` multi-pass framebuffer L2 locality gain across `j=8..18` with zero visual change!).
+  4. **Single-Cluster (1-L2) Kawase Pyramid Stages 1–4 + Post-FX Pass Fusion** (eliminates cross-cluster L2 bounce and DRAM framebuffer ping-pong!).
