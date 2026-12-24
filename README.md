@@ -13,6 +13,8 @@
 
 ## Live Interactive Report (GoWebFrameWerks + GoWebFrameWidgets)
 
+**Live GitHub Pages Report:** [https://monstercameron.github.io/neon-3d/](https://monstercameron.github.io/neon-3d/)
+
 This repository includes an interactive **Thesis & Causal Optimization Precedence Report** built with **GoWebFrameWerks** and **GoWebFrameWidgets** and exported as a static GitHub Pages bundle in [`docs/`](docs/):
 
 - **Interactive Causal Precedence DAG** (`widgets.NodeEditor` — ordered by strict dependency precedence `T0 → T4`, not calendar dates)
@@ -20,7 +22,7 @@ This repository includes an interactive **Thesis & Causal Optimization Precedenc
 - **Interactive Telemetry Charts** (`charts.Line` & `charts.Bar` with data tables for 720p progression, 360p→4K scaling, and subsystem speedups)
 - **High-Resolution Lightbox Render Gallery** (`widgets.ImageGallery`)
 
-To publish on GitHub Pages, set **Settings → Pages → Build and deployment → Source: Deploy from a branch → `main` / `/docs`**. The source app lives in [`site/`](site/).
+The source Go/Wasm app lives in [`site/`](site/) and deploys from `main` / `/docs`.
 
 ---
 
