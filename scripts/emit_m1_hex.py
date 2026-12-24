@@ -485,8 +485,8 @@ OFF_TILE_CNT    = 0x0D940000  # 256 KiB 64B-padded u32[4096] per-tile counts (ZE
 OFF_TILE_MAXVEL = 0x0D980000  #  16 KiB u32[4096] per-64x64-tile max velocity (packed i16[2] for 180-deg MBlur!)
 OFF_SM_OCC      = 0x0D984000  #   4 KiB u8[64x64] dilated coarse shadow occupancy grid (L1d hot!)
 OFF_SM_CNT      = 0x0D985000  #   4 KiB 64B-padded u32[64] per-band shadow counts (ZERO false sharing!)
-OFF_BONE_CUR    = 0x0DA00000  #   4 KiB 64 x mat3x4 (L1d-hot current frame interpolated skinning matrices!)
-OFF_BONE_PREV   = 0x0DA01000  #   4 KiB 64 x mat3x4 (previous frame skinning matrices for skeletal TAA/MBlur!)
+OFF_BONE_CUR    = 0x0DA00000  #   8 KiB 128 x 64B cache-line-aligned column-major [col0,col1,col2,colT] ping-pong A!
+OFF_BONE_PREV   = 0x0DA02000  #   8 KiB 128 x 64B cache-line-aligned column-major [col0,col1,col2,colT] ping-pong B!
 OFF_SKIN_VTX    = 0x0DA04000  #   2 MiB 262k verts x 8B (u8[4] joints, u8[4] weights, 1-to-1 with OFF_VERTS!)
 OFF_SKEL_FILE   = 0x0DC00000  #   4 MiB raw loaded .skl ("NSKL") binary skeletal animation file!
 OFF_TRI_SETUP   = 0x0E000000  #  32 MiB 64B-aligned per-triangle setup cache lines (524k tris!)
@@ -653,6 +653,10 @@ ST_SKEL_CLIPS    = 0x330 # u32: animation clip count
 ST_SKEL_CLIP     = 0x334 # u32: active clip index (0=Run, 1=Walk, 2=Idle; live key G cycles!)
 ST_SKEL_TIME     = 0x338 # f32: optional fixed --anim-t <sec> (<0 = live ST_ELAPSED_F32!)
 ST_SKEL_MATS     = 0x33C # u32: byte offset from OFF_SKEL_FILE to keyframe mat3x4 table
+ST_BONE_CUR_OFF  = 0x340 # u64: zero-copy ping-pong offset (OFF_BONE_CUR or OFF_BONE_PREV)
+ST_BONE_PREV_OFF = 0x348 # u64: zero-copy previous-frame bone buffer offset
+ST_SKEL_LAST_KEY = 0x350 # u64: ((clip << 32) | f_bits) pose cache key (skips LERP + prev skinning when still!)
+ST_SKEL_NEED_PREV= 0x358 # u32: 1 iff (CUR != PREV) && (TAA_ON || SHUTTER_DEG != 0)
 # (ST_HUD_STR moved to 0x6A0 for 96B capacity with Lua PTS/combo readout!)
 ST_EXT_NRM_PTR  = 0x360 # u64: optional CLI --normal <path.ppm> 512x512 tangent-space normal map!
 ST_NRM_ON       = 0x368 # u32: 1 = TBN Tangent-Space Normal Mapping active (key N toggles!)
@@ -789,6 +793,7 @@ st_str(0, ST_FRAME_PENDING, w=True); st_str(0, ST_FRAME_CB_ID, w=True)
 st_str(0, ST_TURNTABLE, w=True); st_str(0, ST_SEAT_NAME, w=True); st_str(0, ST_KEY_MASK, w=True)
 st_str(0, ST_DOF_ON, w=True);    st_str(0, ST_DOF_FOCUS_SET, w=True)
 st_str(0, ST_SKEL_ON, w=True);   st_str(0, ST_SKEL_CLIP, w=True)
+b.movn(0, 0); st_str(0, ST_SKEL_LAST_KEY); b.movz(0, 0, w=True); st_str(0, ST_SKEL_NEED_PREV, w=True)
 st_str(0, ST_NRM_ON, w=True);    st_str(0, ST_LIGHTS_ON, w=True)
 st_str(0, ST_EMISSIVE_ON, w=True); st_str(0, ST_GTAO_ON, w=True); st_str(0, ST_BLOOM_ON, w=True)
 st_str(0, ST_FPS_ON, w=True); st_str(0, ST_VM_VERTS, w=True); st_str(0, ST_ACTION_CLIP, w=True); st_str(0, ST_PTR_VALID, w=True)
@@ -2948,23 +2953,15 @@ b.label("lsk_done")
 b.ldp_post(29, 30, 31, 16); b.ret()
 
 # =========================================================================
-# update_skel_bones: Per-frame 4-wide NEON LERP of all joint mat3x4 matrices
-# (sub-frame cyclic interpolation -> L1d-hot OFF_BONE_CUR + OFF_BONE_PREV!)
+# update_skel_bones: Zero-Copy Ping-Pong + Pose-Cache + 4-Wide NEON LERP & 4x4 Column Transpose!
+#   - Stores each joint as 64B (1 exact Oryon L1d cache line!) [col0, col1, col2, colT] (lane 3 = 0.0)
+#   - Zero-copy pointer ping-pong between OFF_BONE_CUR (0x0DA00000) & OFF_BONE_PREV (0x0DA02000)
+#   - Exact pose-key cache ((clip << 32) | f_bits): skips LERP + prev-bone skinning when pose is unchanged!
 # =========================================================================
 b.label("update_skel_bones")
 st_ldr(0, ST_SKEL_ON, w=True); b.cbz(0, "usb_ret")
 
-# 1) Save previous frame's bone matrices OFF_BONE_CUR -> OFF_BONE_PREV (when TAA_VALID != 0)
-st_ldr(0, ST_TAA_VALID, w=True); b.cbz(0, "usb_eval")
-b.mov_imm64(1, OFF_BONE_CUR);  b.add_reg(1, 19, 1)
-b.mov_imm64(2, OFF_BONE_PREV); b.add_reg(2, 19, 2)
-b.movz(3, 128, w=True) # 128 * 32B = 4096 B (up to 85 active joints in L1d!)
-b.label("usb_cp1")
-b.ldp_q_post(0, 1, 1, 32); b.stp_q_post(0, 1, 2, 32)
-b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "usb_cp1")
-
-b.label("usb_eval")
-# 2) Read active clip metadata (FPS one-shot Fire/Reload overrides locomotive clip cleanly!)
+# 1) Read active clip metadata (FPS one-shot Fire/Reload overrides locomotive clip cleanly!)
 st_ldr(0, ST_SKEL_CLIP, w=True)
 st_ldr(12, ST_ACTION_CLIP, w=True)
 b.cbz(12, "usb_no_act")
@@ -2973,13 +2970,14 @@ b.label("usb_no_act")
 st_ldr(1, ST_SKEL_CLIPS, w=True)
 b.cmp_reg(0, 1, w=True); b.bcc("lo", "usb_c_ok"); b.movz(0, 0, w=True)
 b.label("usb_c_ok")
+b.mov(13, 0, w=True) # w13 = clamped active clip
 b.mov_imm64(10, OFF_SKEL_FILE); b.add_reg(10, 19, 10)
-b.add_imm(2, 10, 32); b.add_reg(2, 2, 0, lsl=4)
+b.add_imm(2, 10, 32); b.add_reg(2, 2, 13, lsl=4)
 b.ldr_u(5, 2, 0, w=True) # w5 = start_frame
 b.ldr_u(6, 2, 4, w=True) # w6 = frame_count
 b.ldr_s(1, 2, 8)         # s1 = fps
 
-# 3) Pick animation clock: ST_SKEL_TIME if >= 0, else ST_ACTION_T (one-shot), else live ST_ELAPSED_F32!
+# 2) Pick animation clock: ST_SKEL_TIME if >= 0, else ST_ACTION_T (one-shot), else live ST_ELAPSED_F32!
 st_ldr_s(0, ST_SKEL_TIME); b.fcmp_zero(0); b.bcc("ge", "usb_t_ok")
 b.cbz(12, "usb_t_live")
 st_ldr_s(0, ST_ACTION_T); b.b("usb_t_ok")
@@ -2987,49 +2985,81 @@ b.label("usb_t_live")
 st_ldr_s(0, ST_ELAPSED_F32)
 b.label("usb_t_ok")
 b.load_f32(2, 0.0, tmp_w=0); b.fmax(0, 0, 2)
-b.fmul(0, 0, 1)                  # s0 = f = time * fps
-b.fcvtms_w_s(2, 0)               # w2 = fi = floor(f)
+b.fmul(0, 0, 1) # s0 = f = time * fps
+
+# 3) Exact Pose-Key Cache & Zero-Copy Ping-Pong Swap!
+b.fmov_w_s(11, 0)                      # x11 = zero-extended f_bits
+b.orr_reg(11, 11, 13, lsl=32)          # x11 = (clip << 32) | f_bits
+st_ldr(0, ST_TAA_VALID, w=True); b.cbz(0, "usb_cold")
+st_ldr(1, ST_SKEL_LAST_KEY)
+b.cmp_reg(11, 1, w=False); b.bcc("ne", "usb_pingpong")
+# Pose is bit-identical to previous frame -> ZERO LERP, ZERO transpose, ZERO prev-bone skinning!
+st_ldr(0, ST_BONE_CUR_OFF); st_str(0, ST_BONE_PREV_OFF)
+b.movz(0, 0, w=True); st_str(0, ST_SKEL_NEED_PREV, w=True)
+b.ret()
+
+b.label("usb_cold")
+st_str(11, ST_SKEL_LAST_KEY)
+b.mov_imm64(7, OFF_BONE_CUR)
+st_str(7, ST_BONE_CUR_OFF); st_str(7, ST_BONE_PREV_OFF)
+b.movz(0, 0, w=True); st_str(0, ST_SKEL_NEED_PREV, w=True)
+b.b("usb_do_lerp")
+
+b.label("usb_pingpong")
+st_str(11, ST_SKEL_LAST_KEY)
+st_ldr(1, ST_BONE_CUR_OFF)
+st_str(1, ST_BONE_PREV_OFF)            # prev = old cur (0 bytes copied!)
+b.mov_imm64(2, OFF_BONE_CUR ^ OFF_BONE_PREV)
+b.eor_reg(7, 1, 2)                     # new cur toggles 0x0DA00000 <-> 0x0DA02000!
+st_str(7, ST_BONE_CUR_OFF)
+# Enable prev-bone skinning ONLY when TAA or Motion Blur is actually active!
+st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True)
+b.cmp_imm(0, 0, w=True); b.movz(1, 1, w=True); b.csel(0, 1, 31, 1, w=True) # 1 if ne else 0
+st_str(0, ST_SKEL_NEED_PREV, w=True)
+
+b.label("usb_do_lerp")
+b.add_reg(7, 19, 7)                    # x7 = dst pointer (x19 + ST_BONE_CUR_OFF)
+b.fcvtms_w_s(2, 0)                     # w2 = fi = floor(f)
 b.scvtf_s_w(3, 2); b.fsub(4, 0, 3); b.dup_4s_s(4, 4) # v4 = (alpha, alpha, alpha, alpha)
 
 # One-shot clips clamp cleanly at frame_count-1; cyclic clips wrap seamlessly!
 b.cbz(12, "usb_cyc")
-b.sub_imm(7, 6, 1, w=True)
-b.cmp_reg(2, 7, w=True); b.csel(3, 7, 2, 2, w=True)
-b.add_imm(4, 3, 1, w=True); b.cmp_reg(4, 7, w=True); b.csel(4, 7, 4, 2, w=True)
+b.sub_imm(8, 6, 1, w=True)
+b.cmp_reg(2, 8, w=True); b.csel(3, 8, 2, 2, w=True)
+b.add_imm(4, 3, 1, w=True); b.cmp_reg(4, 8, w=True); b.csel(4, 8, 4, 2, w=True)
 b.b("usb_f_add")
 b.label("usb_cyc")
-b.udiv(7, 2, 6, w=True); b.mul(8, 7, 6, w=True); b.sub_reg(3, 2, 8, w=True)
+b.udiv(8, 2, 6, w=True); b.mul(9, 8, 6, w=True); b.sub_reg(3, 2, 9, w=True)
 b.add_imm(4, 3, 1, w=True); b.cmp_reg(4, 6, w=True); b.csel(4, 31, 4, 2, w=True)
 b.label("usb_f_add")
 b.add_reg(3, 3, 5, w=True); b.add_reg(4, 4, 5, w=True)
 
-# 4) Compute source pointers p0 (x1), p1 (x2) and dst OFF_BONE_CUR (x7)
-st_ldr(8, ST_SKEL_JOINTS, w=True)
-b.add_reg(9, 8, 8, lsl=1, w=True) # w9 = n_joints * 3 (number of 16B rows!)
-b.lsl_imm(6, 9, 4, w=True)        # w6 = frame_stride = n_joints * 48 bytes
+# 4) Compute source pointers p0 (x1), p1 (x2)
+st_ldr(8, ST_SKEL_JOINTS, w=True)      # w8 = n_joints (1..128)
+b.add_reg(9, 8, 8, lsl=1, w=True)      # w9 = n_joints * 3
+b.lsl_imm(6, 9, 4, w=True)             # w6 = frame_stride = n_joints * 48 bytes
 st_ldr(0, ST_SKEL_MATS, w=True); b.add_reg(10, 10, 0) # x10 = matrix table base
-b.mul(1, 3, 6); b.add_reg(1, 10, 1) # x1 = p0
-b.mul(2, 4, 6); b.add_reg(2, 10, 2) # x2 = p1
-b.mov_imm64(7, OFF_BONE_CUR); b.add_reg(7, 19, 7)
+b.mul(1, 3, 6); b.add_reg(1, 10, 1)    # x1 = p0
+b.mul(2, 4, 6); b.add_reg(2, 10, 2)    # x2 = p1
+b.veor(3, 3, 3)                        # v3 = [0, 0, 0, 0] for 4x4 transpose!
 
-# 5) 4-Wide NEON LERP loop: row = p0 + alpha * (p1 - p0)
+# 5) 4-Wide NEON Per-Joint LERP + 4x4 Column-Major Transpose (48B row-major -> 64B cache-line [col0,col1,col2,colT]!)
 b.label("usb_lerp")
-b.cbz(9, "usb_lerp_done")
-b.ldr_q(0, 1, 0); b.ldr_q(1, 2, 0)
-b.vfsub(1, 1, 0); b.vfmla(0, 1, 4)
-b.str_q(0, 7, 0)
-b.add_imm(1, 1, 16); b.add_imm(2, 2, 16); b.add_imm(7, 7, 16)
-b.sub_imm(9, 9, 1, w=True); b.b("usb_lerp")
-
-b.label("usb_lerp_done")
-# On cold start (ST_TAA_VALID == 0), mirror OFF_BONE_CUR -> OFF_BONE_PREV!
-st_ldr(0, ST_TAA_VALID, w=True); b.cbnz(0, "usb_ret")
-b.mov_imm64(1, OFF_BONE_CUR);  b.add_reg(1, 19, 1)
-b.mov_imm64(2, OFF_BONE_PREV); b.add_reg(2, 19, 2)
-b.movz(3, 128, w=True)
-b.label("usb_cp2")
-b.ldp_q_post(0, 1, 1, 32); b.stp_q_post(0, 1, 2, 32)
-b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "usb_cp2")
+b.cbz(8, "usb_ret")
+b.ldr_q(0, 1, 0); b.ldr_q(1, 1, 16); b.ldr_q(2, 1, 32); b.add_imm(1, 1, 48)
+b.ldr_q(5, 2, 0); b.ldr_q(6, 2, 16); b.ldr_q(7, 2, 32); b.add_imm(2, 2, 48)
+b.vfsub(5, 5, 0); b.vfmla(0, 5, 4)     # v0 = row0 = [m00, m01, m02, tx]
+b.vfsub(6, 6, 1); b.vfmla(1, 6, 4)     # v1 = row1 = [m10, m11, m12, ty]
+b.vfsub(7, 7, 2); b.vfmla(2, 7, 4)     # v2 = row2 = [m20, m21, m22, tz]
+b.vtrn1_4s(5, 0, 1); b.vtrn2_4s(6, 0, 1)
+b.vtrn1_4s(7, 2, 3); b.vtrn2_4s(8, 2, 3)
+b.vtrn1_2d(0, 5, 7)                    # col0 = [m00, m10, m20, 0]
+b.vtrn1_2d(1, 6, 8)                    # col1 = [m01, m11, m21, 0]
+b.vtrn2_2d(2, 5, 7)                    # col2 = [m02, m12, m22, 0]
+b.vtrn2_2d(8, 6, 8)                    # colT = [ tx,  ty,  tz, 0]
+b.stp_q_post(0, 1, 7, 32)
+b.stp_q_post(2, 8, 7, 32)
+b.sub_imm(8, 8, 1, w=True); b.b("usb_lerp")
 b.label("usb_ret")
 b.ret()
 
@@ -3471,61 +3501,125 @@ b.orr_reg(0, 0, 1, lsl=16, w=True); b.orr_reg(0, 0, 2, lsl=8, w=True); b.orr_reg
 b.ldp_post(29, 30, 31, 16); b.ret()
 
 # =========================================================================
-# skin_vec3(x0=bone_base, x1=vid, w2=is_point, s0,s1,s2) -> skinned (s0,s1,s2)
-# Preserves x7..x30, s3..s6, s20..s31! Only touches x0..x6 and s0..s2, s7..s16!
+# skin_vtx_fused(x1=vid, w2=neg_nrm_flag, x10=&OFF_VERTS[v], x11=&OFF_VNORMS[v])
+#   Single-Load 4-Wide NEON Fused Vertex Skinning (replaces 3 scalar skin_vec3 calls!):
+#   - 1-Bone Pure-Rigid Fast Path (cmp w5, #255): 67.0% of Pistol, 12.0% of Soldier!
+#     Transforms BOTH cur_pos + cur_nrm from ONE 64B cache line (2 LDP Q + 6 NEON insns, 0 weight mul!)
+#   - 2..4-Bone Blended-Matrix NEON Path: vector-unpacks all 4 weights (UXTL+UXTL+UCVTF+FMUL),
+#     blends 4xQ columns ONCE with 2-bone (90.8% Pistol / 58.2% Soldier) & 3-bone (100% Pistol / 90.2% Soldier)
+#     early-outs, and transforms BOTH cur_pos & cur_nrm from the SAME blended columns!
+#   - Zero-cost prev_pos copy when ST_SKEL_NEED_PREV == 0 (static pose / frame 0 / Core PBR)!
+#   - Single NEON normal normalization (VFADDP + FADDP + fast_rsqrt + VFMUL_EL + optional VFNEG)!
+#   Outputs: v16 = [cur_x,cur_y,cur_z,0], v19 = [prev_x,prev_y,prev_z,0], v18 = [nrm_x,nrm_y,nrm_z,0]
+#   Preserves: x7, x9..x30, v20..v31! (Touches ONLY x0..x6, x8, v0..v19!)
 # =========================================================================
-b.label("skin_vec3")
+b.label("skin_vtx_fused")
 b.mov_imm64(3, OFF_SKIN_VTX); b.add_reg(3, 19, 3); b.add_reg(3, 3, 1, lsl=3)
-b.ldr_u(3, 3, 0) # x3 = [w3 w2 w1 w0 | j3 j2 j1 j0]
-b.mov(4, 3, w=True)        # w4 = packed joints
-b.lsr_imm(5, 3, 32)        # w5 = packed weights
-b.fmov_s_s(12, 0); b.fmov_s_s(13, 1); b.fmov_s_s(14, 2)
-b.load_f32(9, 0.0, tmp_w=1); b.fmov_s_s(10, 9); b.fmov_s_s(11, 9)
-b.load_f32(15, 1.0 / 255.0, tmp_w=1)
-b.movz(6, 4, w=True)
+b.ldr_u(3, 3, 0)                      # x3 = [w3 w2 w1 w0 | j3 j2 j1 j0]
+b.ldr_q(14, 10, 0)                    # v14 = [px, py, pz, u]
+b.ldr_q(15, 11, 0)                    # v15 = [nx, ny, nz, v]
+st_ldr(0, ST_BONE_CUR_OFF); b.add_reg(0, 19, 0) # x0 = cur_bones (64B/joint!)
+b.lsr_imm(5, 3, 32)                   # w5 = packed weights [w3 w2 w1 w0]
+b.cmp_imm(5, 255, w=True); b.bcc("ne", "skf_multi")
 
-b.label("sk_lp")
-b.movz(1, 255, w=True); b.and_reg(1, 5, 1, w=True)
-b.cbz(1, "sk_next") # skip zero-weight bones!
-b.scvtf_s_w(16, 1); b.fmul(16, 16, 15) # s16 = w_k in (0..1]
-b.movz(1, 255, w=True); b.and_reg(1, 4, 1, w=True) # w1 = joint idx
-b.add_reg(3, 1, 1, lsl=1)              # 3 * j
-b.add_reg(3, 0, 3, lsl=4)              # x3 = bone_base + j * 48
+# --- FAST PATH: Pure 1-Bone Rigid Vertex (w0==255, w1=w2=w3=0 -> 67% of Pistol!) ---
+b.movz(6, 255, w=True); b.and_reg(4, 3, 6, w=True) # w4 = j0
+b.add_reg(6, 0, 4, lsl=6)             # x6 = cur_bones + j0 * 64 (1 cache line!)
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 16, 6, 32) # v0=col0, v1=col1, v2=col2, v16=colT
+b.vfmla_el(16, 0, 14, 0); b.vfmla_el(16, 1, 14, 1); b.vfmla_el(16, 2, 14, 2) # v16 = cur_pos
+b.vfmul_el(18, 0, 15, 0); b.vfmla_el(18, 1, 15, 1); b.vfmla_el(18, 2, 15, 2) # v18 = cur_nrm (0 extra loads!)
+st_ldr(8, ST_SKEL_NEED_PREV, w=True); b.cbz(8, "skf_prev_same")
+st_ldr(8, ST_BONE_PREV_OFF); b.add_reg(8, 19, 8)
+b.add_reg(6, 8, 4, lsl=6)             # x6 = prev_bones + j0 * 64
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 19, 6, 32)
+b.vfmla_el(19, 0, 14, 0); b.vfmla_el(19, 1, 14, 1); b.vfmla_el(19, 2, 14, 2) # v19 = prev_pos
+b.b("skf_norm")
 
-# Row 0 -> acc X (s9)
-b.ldr_s(7, 3, 0);  b.fmul(8, 7, 12)
-b.ldr_s(7, 3, 4);  b.fmadd(8, 7, 13, 8)
-b.ldr_s(7, 3, 8);  b.fmadd(8, 7, 14, 8)
-b.cbz(2, "sk_r0d"); b.ldr_s(7, 3, 12); b.fadd(8, 8, 7)
-b.label("sk_r0d"); b.fmadd(9, 8, 16, 9)
+b.label("skf_prev_same")
+b.vorr(19, 16, 16)                    # v19 = cur_pos (0 extra bone loads!)
+b.b("skf_norm")
 
-# Row 1 -> acc Y (s10)
-b.ldr_s(7, 3, 16); b.fmul(8, 7, 12)
-b.ldr_s(7, 3, 20); b.fmadd(8, 7, 13, 8)
-b.ldr_s(7, 3, 24); b.fmadd(8, 7, 14, 8)
-b.cbz(2, "sk_r1d"); b.ldr_s(7, 3, 28); b.fadd(8, 8, 7)
-b.label("sk_r1d"); b.fmadd(10, 8, 16, 10)
+# --- MULTI-BONE PATH: 2..4 Bones Blended-Matrix NEON + Early Exit ---
+b.label("skf_multi")
+# Unpack ALL 4 u8 weights -> v5.4s = [w0, w1, w2, w3] / 255.0 in 6 NEON instructions!
+b.fmov_s_w(5, 5); b.vuxtl_8h(5, 5); b.vuxtl_4s(5, 5); b.vucvtf_4s(5, 5)
+b.load_f32(4, 1.0 / 255.0, tmp_w=1); b.dup_4s_s(4, 4); b.vfmul(5, 5, 4)
 
-# Row 2 -> acc Z (s11)
-b.ldr_s(7, 3, 32); b.fmul(8, 7, 12)
-b.ldr_s(7, 3, 36); b.fmadd(8, 7, 13, 8)
-b.ldr_s(7, 3, 40); b.fmadd(8, 7, 14, 8)
-b.cbz(2, "sk_r2d"); b.ldr_s(7, 3, 44); b.fadd(8, 8, 7)
-b.label("sk_r2d"); b.fmadd(11, 8, 16, 11)
+# Bone 0 -> initialize blended columns (v8, v9, v10, v11)
+b.movz(1, 255, w=True); b.and_reg(4, 3, 1, w=True)
+b.add_reg(6, 0, 4, lsl=6)
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 3, 6, 32)
+b.vfmul_el(8, 0, 5, 0); b.vfmul_el(9, 1, 5, 0); b.vfmul_el(10, 2, 5, 0); b.vfmul_el(11, 3, 5, 0)
 
-b.label("sk_next")
-b.lsr_imm(4, 4, 8, w=True); b.lsr_imm(5, 5, 8, w=True)
-b.sub_imm(6, 6, 1, w=True); b.cbnz(6, "sk_lp")
+# Bone 1 -> accumulate into (v8, v9, v10, v11)
+b.lsr_imm(4, 3, 8, w=True); b.movz(1, 255, w=True); b.and_reg(4, 4, 1, w=True)
+b.add_reg(6, 0, 4, lsl=6)
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 3, 6, 32)
+b.vfmla_el(8, 0, 5, 1); b.vfmla_el(9, 1, 5, 1); b.vfmla_el(10, 2, 5, 1); b.vfmla_el(11, 3, 5, 1)
 
-b.cbnz(2, "sk_ret")
-# Re-normalize skinned vertex normal via hardware FRSQRTE/FRSQRTS!
-b.fmul(7, 9, 9); b.fmadd(7, 10, 10, 7); b.fmadd(7, 11, 11, 7)
-b.load_f32(8, 1e-8, tmp_w=1); b.fmax(7, 7, 8)
-b.fast_rsqrt(8, 7, 15)
-b.fmul(9, 9, 8); b.fmul(10, 10, 8); b.fmul(11, 11, 8)
+# 2-Bone Early Exit (w2==0 && w3==0 -> exits for 90.8% of Pistol & 58.2% of Soldier!)
+b.lsr_imm(4, 5, 16, w=True); b.cbz(4, "skf_m_cur_done")
 
-b.label("sk_ret")
-b.fmov_s_s(0, 9); b.fmov_s_s(1, 10); b.fmov_s_s(2, 11)
+# Bone 2
+b.lsr_imm(4, 3, 16, w=True); b.movz(1, 255, w=True); b.and_reg(4, 4, 1, w=True)
+b.add_reg(6, 0, 4, lsl=6)
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 3, 6, 32)
+b.vfmla_el(8, 0, 5, 2); b.vfmla_el(9, 1, 5, 2); b.vfmla_el(10, 2, 5, 2); b.vfmla_el(11, 3, 5, 2)
+
+# 3-Bone Early Exit (w3==0 -> exits for 100.0% of Pistol & 90.2% of Soldier!)
+b.lsr_imm(4, 5, 24, w=True); b.cbz(4, "skf_m_cur_done")
+
+# Bone 3
+b.lsr_imm(4, 3, 24, w=True)
+b.add_reg(6, 0, 4, lsl=6)
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 3, 6, 32)
+b.vfmla_el(8, 0, 5, 3); b.vfmla_el(9, 1, 5, 3); b.vfmla_el(10, 2, 5, 3); b.vfmla_el(11, 3, 5, 3)
+
+b.label("skf_m_cur_done")
+# Transform BOTH cur_pos (v16) AND cur_nrm (v18) using the SAME blended columns (v8..v11)!
+b.vorr(16, 11, 11); b.vfmla_el(16, 8, 14, 0); b.vfmla_el(16, 9, 14, 1); b.vfmla_el(16, 10, 14, 2)
+b.vfmul_el(18, 8, 15, 0); b.vfmla_el(18, 9, 15, 1); b.vfmla_el(18, 10, 15, 2)
+
+# Previous-frame position (v19) — skipped completely if ST_SKEL_NEED_PREV == 0!
+st_ldr(8, ST_SKEL_NEED_PREV, w=True); b.cbz(8, "skf_prev_same")
+st_ldr(8, ST_BONE_PREV_OFF); b.add_reg(8, 19, 8)
+# Bone 0 prev (reusing v5=[w0..w3] & x3=[j3..j0] already in registers!)
+b.movz(1, 255, w=True); b.and_reg(4, 3, 1, w=True)
+b.add_reg(6, 8, 4, lsl=6)
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 3, 6, 32)
+b.vfmla_el(3, 0, 14, 0); b.vfmla_el(3, 1, 14, 1); b.vfmla_el(3, 2, 14, 2)
+b.vfmul_el(19, 3, 5, 0)
+# Bone 1 prev
+b.lsr_imm(4, 3, 8, w=True); b.movz(1, 255, w=True); b.and_reg(4, 4, 1, w=True)
+b.add_reg(6, 8, 4, lsl=6)
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 3, 6, 32)
+b.vfmla_el(3, 0, 14, 0); b.vfmla_el(3, 1, 14, 1); b.vfmla_el(3, 2, 14, 2)
+b.vfmla_el(19, 3, 5, 1)
+b.lsr_imm(4, 5, 16, w=True); b.cbz(4, "skf_norm")
+# Bone 2 prev
+b.lsr_imm(4, 3, 16, w=True); b.movz(1, 255, w=True); b.and_reg(4, 4, 1, w=True)
+b.add_reg(6, 8, 4, lsl=6)
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 3, 6, 32)
+b.vfmla_el(3, 0, 14, 0); b.vfmla_el(3, 1, 14, 1); b.vfmla_el(3, 2, 14, 2)
+b.vfmla_el(19, 3, 5, 2)
+b.lsr_imm(4, 5, 24, w=True); b.cbz(4, "skf_norm")
+# Bone 3 prev
+b.lsr_imm(4, 3, 24, w=True)
+b.add_reg(6, 8, 4, lsl=6)
+b.ldp_q_post(0, 1, 6, 32); b.ldp_q_post(2, 3, 6, 32)
+b.vfmla_el(3, 0, 14, 0); b.vfmla_el(3, 1, 14, 1); b.vfmla_el(3, 2, 14, 2)
+b.vfmla_el(19, 3, 5, 3)
+
+# --- SINGLE NEON NORMALIZATION (+ Optional Viewmodel Sign Flip!) ---
+b.label("skf_norm")
+b.vfmul(0, 18, 18)                    # [nx^2, ny^2, nz^2, 0]
+b.vfaddp_4s(0, 0, 0); b.faddp_2s(0, 0) # s0 = nx^2 + ny^2 + nz^2
+b.load_f32(1, 1e-12, tmp_w=1); b.fmax(0, 0, 1)
+b.fast_rsqrt(1, 0, 2)                 # s1 = 1 / ||n|| (22.2-bit FPCR.AH=1!)
+b.vfmul_el(18, 18, 1, 0)              # v18 = unit normal (all 3 lanes in 1 insn!)
+b.cbz(2, "skf_ret")
+b.vfneg(18, 18)                       # Viewmodel M_vm (-0.0005) reflection undo -> 1 insn (kills 2nd fast_rsqrt!)
+b.label("skf_ret")
 b.ret()
 
 b.label("parse_f32")
@@ -4202,7 +4296,8 @@ b.ldr_s(0, 10, 0); b.ldr_s(1, 10, 4); b.ldr_s(2, 10, 8); b.ldr_s(20, 10, 12)
 st_ldr(0, ST_FPS_ON, w=True); b.cbnz(0, "p1_fps_vtx")
 b.cmp_reg(14, 9); b.bcc("hs", "p1_floor")
 st_ldr(0, ST_SKEL_ON, w=True); b.cbz(0, "p1_nskp")
-b.mov_imm64(0, OFF_BONE_CUR); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 1, w=True); b.bl("skin_vec3")
+b.mov(1, 14); b.movz(2, 0, w=True); b.bl("skin_vtx_fused")
+b.fmov_s_s(0, 16); b.dup_s_el(1, 16, 1); b.dup_s_el(2, 16, 2)
 b.label("p1_nskp")
 b.fmul(3, 0, 24); b.fmadd(3, 2, 25, 3)
 b.fmul(4, 2, 24); b.fmsub(4, 0, 25, 4)
@@ -4230,11 +4325,13 @@ b.fmul(2, 16, 29); b.fmsub(2, 2, 23, 31)
 b.fmul(20, 20, 23)
 b.str_s(1, 12, 0); b.str_s(2, 12, 4); b.str_s(23, 12, 8); b.str_s(20, 12, 12)
 
-# Previous-frame UNJITTERED screen position * cur_iz -> OFF_PREV_XY (exact TAA/MBlur motion vectors!)
+# Previous-frame UNJITTERED screen position * cur_iz -> OFF_PREV_XY (skipped if TAA+MBlur OFF!)
+st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p1_skip_prev")
 b.cmp_reg(14, 9); b.bcc("hs", "p1_prev_floor")
-b.ldr_s(0, 10, 0); b.ldr_s(1, 10, 4); b.ldr_s(2, 10, 8)
-st_ldr(0, ST_SKEL_ON, w=True); b.cbz(0, "p1_nskp_p")
-b.mov_imm64(0, OFF_BONE_PREV); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 1, w=True); b.bl("skin_vec3")
+st_ldr(0, ST_SKEL_ON, w=True); b.cbnz(0, "p1_skp_p")
+b.ldr_s(0, 10, 0); b.ldr_s(1, 10, 4); b.ldr_s(2, 10, 8); b.b("p1_nskp_p")
+b.label("p1_skp_p")
+b.fmov_s_s(0, 19); b.dup_s_el(1, 19, 1); b.dup_s_el(2, 19, 2)
 b.label("p1_nskp_p")
 st_ldr_s(7, ST_COSY_PREV); st_ldr_s(8, ST_SINY_PREV)
 b.fmul(9, 0, 7); b.fmadd(9, 2, 8, 9)                         # p_wx
@@ -4257,33 +4354,31 @@ b.fmul(9, 9, 28);   b.fmul(9, 9, 23)
 b.fmul(11, 11, 29); b.fmul(11, 11, 23)
 b.fmul(12, 12, 23)
 b.str_s(9, 18, 0); b.str_s(11, 18, 4); b.str_s(12, 18, 8)
+b.label("p1_skip_prev")
 
-# Light-space (sm_x, sm_y, sm_z) mapped to 1024x1024 high-res shadow map ([-4..+4] -> [0..1024]!)
-b.load_f32(0, -0.6950); b.fmul(1, 3, 0)
-b.load_f32(0, -0.7191); b.fmadd(1, 6, 0, 1)
-b.load_f32(0, 128.0); b.load_f32(2, 512.0); b.fmadd(1, 1, 0, 2)
-b.load_f32(0, -0.5609); b.fmul(2, 3, 0)
-b.load_f32(0,  0.6259); b.fmadd(2, 5, 0, 2)
-b.load_f32(0,  0.5421); b.fmadd(2, 6, 0, 2)
-b.load_f32(0, 128.0); b.load_f32(4, 512.0); b.fmadd(2, 2, 0, 4)
-b.load_f32(0,  0.4500); b.fmul(4, 3, 0)
-b.load_f32(0,  0.7800); b.fmadd(4, 5, 0, 4)
-b.load_f32(0, -0.4349); b.fmadd(4, 6, 0, 4)
-b.str_s(1, 16, 0); b.str_s(2, 16, 4); b.str_s(4, 16, 8)
-b.fmul(1, 1, 23); b.fmul(2, 2, 23); b.fmul(4, 4, 23)
-b.str_s(1, 17, 0); b.str_s(2, 17, 4); b.str_s(4, 17, 8)
+# Light-space (sm_x, sm_y, sm_z) mapped to 1024x1024 shadow map via 8-insn 4-wide NEON column multiply!
+b.adr(0, "p1_sm_std")
+b.ldp_q_post(0, 1, 0, 32); b.ldp_q_post(2, 4, 0, 32)
+b.vfmla_el(4, 0, 3, 0); b.vfmla_el(4, 1, 5, 0); b.vfmla_el(4, 2, 6, 0)
+b.str_q(4, 16, 0)
+b.vfmul_el(4, 4, 23, 0)
+b.str_q(4, 17, 0)
 
-# Normal
-b.ldr_s(0, 11, 0); b.ldr_s(1, 11, 4); b.ldr_s(2, 11, 8); b.ldr_s(20, 11, 12)
-b.cmp_reg(14, 9); b.bcc("hs", "p1_fnrm")
-st_ldr(0, ST_SKEL_ON, w=True); b.cbz(0, "p1_nskn")
-b.mov_imm64(0, OFF_BONE_CUR); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 0, w=True); b.bl("skin_vec3")
+# Normal (reuses already-skinned & normalized v18 when ST_SKEL_ON != 0!)
+b.ldr_s(20, 11, 12)
+b.cmp_reg(14, 9); b.bcc("hs", "p1_fnrm_ld")
+st_ldr(0, ST_SKEL_ON, w=True); b.cbnz(0, "p1_skn_p")
+b.ldr_s(0, 11, 0); b.ldr_s(1, 11, 4); b.ldr_s(2, 11, 8); b.b("p1_nskn")
+b.label("p1_skn_p")
+b.fmov_s_s(0, 18); b.dup_s_el(1, 18, 1); b.dup_s_el(2, 18, 2)
 b.label("p1_nskn")
 b.fmul(3, 0, 24); b.fmadd(3, 2, 25, 3)
 b.fmul(4, 2, 24); b.fmsub(4, 0, 25, 4)
 b.fmul(5, 1, 26); b.fmsub(5, 4, 27, 5)
 b.fmul(6, 4, 26); b.fmadd(6, 1, 27, 6)
 b.b("p1_snrm")
+b.label("p1_fnrm_ld")
+b.ldr_s(0, 11, 0); b.ldr_s(1, 11, 4); b.ldr_s(2, 11, 8)
 b.label("p1_fnrm")
 b.fmov_s_s(3, 0); b.fmov_s_s(5, 1); b.fmov_s_s(6, 2)
 b.label("p1_snrm")
@@ -4297,9 +4392,9 @@ st_ldr(0, ST_VM_VERTS, w=True)
 b.cmp_reg(14, 0); b.bcc("hs", "p1_fps_world")
 
 # --- PATH A: First-Person Viewmodel Pistol + Oakley Gloves (v_id < ST_VM_VERTS) ---
-# 1) Skin current camera-local position -> (s0, s1, s2)
-b.mov_imm64(0, OFF_BONE_CUR); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 1, w=True); b.bl("skin_vec3")
-b.fmov_s_s(15, 0); b.fmov_s_s(16, 1); b.fmov_s_s(17, 2) # (xc, yc, zc)
+# 1) Single-Load 4-Wide NEON Fused Skinning: cur_pos(v16), prev_pos(v19), unit outward cur_nrm(v18)!
+b.mov(1, 14); b.movz(2, 1, w=True); b.bl("skin_vtx_fused")
+b.fmov_s_s(15, 16); b.dup_s_el(17, 16, 2); b.dup_s_el(16, 16, 1) # (xc, yc, zc)
 # Near-plane cull behind eye (zc < 0.08 -> iz = -1.0!)
 b.load_f32(7, 0.08, tmp_w=0); b.fcmp(17, 7); b.bcc("ge", "p1_fvm_ok")
 b.load_f32(23, -1.0, tmp_w=0); b.b("p1_fvm_prj")
@@ -4319,30 +4414,26 @@ b.fadd(5, 16, 8)
 b.fmul(6, 17, 24); b.fmsub(6, 15, 25, 6); b.fadd(6, 6, 9)
 b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0); b.add_reg(0, 0, 14, lsl=4)
 b.str_s(3, 0, 0); b.str_s(5, 0, 4); b.str_s(6, 0, 8)
-# Previous-frame viewmodel homogeneous clip coords * cur_iz -> OFF_PREV_XY (exact blowback slide & sprint MBlur!)
-b.ldr_s(0, 10, 0); b.ldr_s(1, 10, 4); b.ldr_s(2, 10, 8)
-b.mov_imm64(0, OFF_BONE_PREV); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 1, w=True); b.bl("skin_vec3")
+# Previous-frame viewmodel homogeneous clip coords * cur_iz -> OFF_PREV_XY (reuses v19, skipped if TAA+MBlur OFF!)
+st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p1_fvm_noprev")
+b.fmov_s_s(0, 19); b.dup_s_el(1, 19, 1); b.dup_s_el(2, 19, 2)
 b.load_f32(7, 0.08, tmp_w=0); b.fmax(2, 2, 7)
 b.load_f32(10, 1.50, tmp_w=0)
 b.fmul(9, 0, 28);  b.fmul(9, 9, 10);  b.fmul(9, 9, 23)
 b.fmul(11, 1, 29); b.fmul(11, 11, 10); b.fmul(11, 11, 23)
 b.fmul(12, 2, 23)
 b.str_s(9, 18, 0); b.str_s(11, 18, 4); b.str_s(12, 18, 8)
-# Light-space shadow coords (viewmodel uses world pos s3,s5,s6)
-b.load_f32(0, -0.6950, tmp_w=0); b.fmul(1, 3, 0); b.load_f32(0, -0.7191, tmp_w=0); b.fmadd(1, 6, 0, 1)
-b.load_f32(0, 64.0, tmp_w=0); b.load_f32(2, 512.0, tmp_w=0); b.fmadd(1, 1, 0, 2)
-b.load_f32(0, -0.5609, tmp_w=0); b.fmul(2, 3, 0); b.load_f32(0, 0.6259, tmp_w=0); b.fmadd(2, 5, 0, 2); b.load_f32(0, 0.5421, tmp_w=0); b.fmadd(2, 6, 0, 2)
-b.load_f32(0, 64.0, tmp_w=0); b.load_f32(4, 512.0, tmp_w=0); b.fmadd(2, 2, 0, 4)
-b.load_f32(0, 0.4500, tmp_w=0); b.fmul(4, 3, 0); b.load_f32(0, 0.7800, tmp_w=0); b.fmadd(4, 5, 0, 4); b.load_f32(0, -0.4349, tmp_w=0); b.fmadd(4, 6, 0, 4)
-b.str_s(1, 16, 0); b.str_s(2, 16, 4); b.str_s(4, 16, 8)
-b.fmul(1, 1, 23); b.fmul(2, 2, 23); b.fmul(4, 4, 23); b.str_s(1, 17, 0); b.str_s(2, 17, 4); b.str_s(4, 17, 8)
-# Skinned viewmodel normal: undo M_vm (-0.00050) scale/reflection -> true outward unit normal, then rotate to world!
-b.ldr_s(0, 11, 0); b.ldr_s(1, 11, 4); b.ldr_s(2, 11, 8); b.ldr_s(20, 11, 12)
-b.mov_imm64(0, OFF_BONE_CUR); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 0, w=True); b.bl("skin_vec3")
-b.load_f32(7, -2000.0, tmp_w=0)
-b.fmul(0, 0, 7); b.fmul(1, 1, 7); b.fmul(2, 2, 7)
-b.fmul(7, 0, 0); b.fmadd(7, 1, 1, 7); b.fmadd(7, 2, 2, 7); b.load_f32(8, 1e-6, tmp_w=0); b.fadd(7, 7, 8)
-b.fast_rsqrt(8, 7, 9); b.fmul(0, 0, 8); b.fmul(1, 1, 8); b.fmul(2, 2, 8)
+b.label("p1_fvm_noprev")
+# Light-space shadow coords (viewmodel uses world pos s3,s5,s6) via 8-insn 4-wide NEON!
+b.adr(0, "p1_sm_fps")
+b.ldp_q_post(0, 1, 0, 32); b.ldp_q_post(2, 4, 0, 32)
+b.vfmla_el(4, 0, 3, 0); b.vfmla_el(4, 1, 5, 0); b.vfmla_el(4, 2, 6, 0)
+b.str_q(4, 16, 0)
+b.vfmul_el(4, 4, 23, 0)
+b.str_q(4, 17, 0)
+# Skinned viewmodel normal: v18 is ALREADY unit-normalized & outward-flipped (0 extra fast_rsqrt!) -> rotate to world!
+b.ldr_s(20, 11, 12)
+b.fmov_s_s(0, 18); b.dup_s_el(1, 18, 1); b.dup_s_el(2, 18, 2)
 b.fmul(3, 0, 24); b.fmadd(3, 2, 25, 3)
 b.fmov_s_s(5, 1)
 b.fmul(6, 2, 24); b.fmsub(6, 0, 25, 6)
@@ -8736,6 +8827,19 @@ b.label("neon_pbr_consts")
 b.data(struct.pack("<4f", 0.13, 0.15, 0.22, 0.0), "amb_lo RGB")
 b.data(struct.pack("<4f", 0.38, 0.42, 0.56, 0.0), "amb_span RGB")
 b.data(struct.pack("<4f", 5.2,  4.0,  2.7,  0.0), "sun_col RGB")
+
+b.align(16)
+b.label("p1_sm_std")
+b.data(struct.pack("<4f", -0.6950*128.0, -0.5609*128.0,  0.4500, 0.0), "SM std colX")
+b.data(struct.pack("<4f",  0.0,           0.6259*128.0,  0.7800, 0.0), "SM std colY")
+b.data(struct.pack("<4f", -0.7191*128.0,  0.5421*128.0, -0.4349, 0.0), "SM std colZ")
+b.data(struct.pack("<4f",  512.0,         512.0,         0.0,    0.0), "SM std bias")
+
+b.label("p1_sm_fps")
+b.data(struct.pack("<4f", -0.6950*64.0,  -0.5609*64.0,   0.4500, 0.0), "SM fps colX")
+b.data(struct.pack("<4f",  0.0,           0.6259*64.0,   0.7800, 0.0), "SM fps colY")
+b.data(struct.pack("<4f", -0.7191*64.0,   0.5421*64.0,  -0.4349, 0.0), "SM fps colZ")
+b.data(struct.pack("<4f",  512.0,         512.0,         0.0,    0.0), "SM fps bias")
 
 b.label("neon_grade_consts")
 b.data(struct.pack("<4f", 0.2126, 0.2126, 0.2126, 0.2126), "Rec.709 luma R")

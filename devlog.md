@@ -1278,3 +1278,37 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - **Shoothouse Gameplay (`assets/range_game.nlua`, `30.0s` = `1,800` steps):** `6.56 µs` → **`5.92 µs/step`** (`225 PTS`, pure Lua gameplay overhead collapsed to **`~80 ns/frame`**!).
   - **Full Shoothouse AAA Ultra (`1280×720 --fx-ultra`):** **`511 FPS | 1.95 ms`** (`-j 17`), **`439 FPS | 2.27 ms`** (`-j 12`).
   - **Binary & Verification:** [neon3d_m1_obj](file:///home/cam/Desktop/neon-3d/build/neon3d_m1_obj) — **`95,760 B` (`93.5 KiB`, `+4.3 KiB` for the entire AArch64 JIT compiler!)**, `sha256:1014012700a92f77741971f18424922c474e14f9845920d018055f1321fd43f8`, `zero lint-offsets` `ok: true`, real `objdump -D [0x00b0..0x167c0]` (`22,985` lines) **`0` undefined instructions**, **bit-exact determinism across `-j 1, 6, 12, 17` (`CRC32C=0xa19920a1`, `225 PTS x2`)**.
+
+---
+
+## 53. Fused 4-Wide NEON Skeletal Animation, Zero-Copy Ping-Pong Bones & 8-Insn NEON Shadow Transforms (`1.20×–1.64×` Faster Geometry, `527 FPS` 720p / `72 FPS` Native 4K Ultra!)
+
+- **Goal:** Audit and optimize the entire skeletal animation & vertex skinning pipeline (`update_skel_bones`, `skin_vec3`, `p1_fps_vtx`, `p1_nskp`) for both the **P320 FPS Viewmodel (`pistol.skl`: `79` joints, `39,562` skinned verts)** and the **Vanguard Soldier (`soldier.skl`: `49` joints, `7,434` base / `~22k+` tessellated verts)**.
+- **Root Bottlenecks Found:**
+  1. `skin_vec3` was **100% scalar** (`12` scalar `LDR S` + `3` branches/bone + always looped all 4 bones) and was called **3 separate times per vertex** (`cur_pos`, `prev_pos`, `cur_nrm` = `118,686` calls/frame on Pistol!), reloading `OFF_SKIN_VTX`, unpacking `u8 → f32`, and loading `OFF_BONE_CUR` twice!
+  2. `pistol.skl` has **`67.0%` (`26,525 / 39,562`) pure 1-bone rigid vertices (`w0 == 255`)**, `23.8%` 2-bone, `9.1%` 3-bone, and **`0.0%` 4-bone** (`soldier.skl`: `12.0%` 1-bone, `46.2%` 2-bone, `32.1%` 3-bone, `9.8%` 4-bone).
+  3. `p1_fps_vtx` ran **`fast_rsqrt` TWICE** on every viewmodel normal (normalizing inside `skin_vec3`, multiplying by `-2000.0` to undo `M_vm`, then calling `fast_rsqrt` again!).
+  4. `update_skel_bones` copied `4 KiB` (`OFF_BONE_CUR → OFF_BONE_PREV`) every single frame, stored 48-byte row-major bones that split 64-byte Oryon cache lines on 75% of joints, and recomputed identical poses when static.
+  5. Both `p1_lp` and `p1_fps_vtx` executed **27 scalar light-space shadow transform instructions** (`11 × load_f32`) per vertex, and `p1_lp` computed `OFF_PREV_XY` even when TAA & Motion Blur were OFF.
+- **Optimizations Implemented ([emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py)):**
+  - **64-Byte Cache-Line-Aligned Column-Major Bone Layout (`OFF_BONE_CUR = 0x0DA00000`, `OFF_BONE_PREV = 0x0DA02000`, up to 128 joints):** `update_skel_bones` LERPs `p0/p1` in 4-wide NEON and transposes each joint in 8 NEON instructions (`VTRN1/2.4S` + `VTRN1/2.2D`) directly into `[col0, col1, col2, colT]` (64 B = 1 cache line, `add x6, x0, x4, lsl #6` = 1-insn addressing!).
+  - **Zero-Copy Ping-Pong Bone Buffers (`ST_BONE_CUR_OFF` / `ST_BONE_PREV_OFF`) + Exact 64-Bit Pose Cache (`ST_SKEL_LAST_KEY`):** Swaps current/previous bone buffers via 1-instruction `EOR` (`0` bytes copied!), skips LERP + transpose + prev-bone skinning completely when `(clip, f_bits)` is unchanged, and gates `ST_SKEL_NEED_PREV` on `ST_TAA_ON | ST_SHUTTER_DEG`.
+  - **Single-Load 4-Wide NEON `skin_vtx_fused` (replaces ALL 3 `skin_vec3` calls with 1 call!):**
+    - **1-Bone Pure-Rigid Fast Path (`cmp w5, #255`):** Hits **`67.0%` of Pistol** & `12.0%` of Soldier; transforms **BOTH `cur_pos` AND `cur_nrm`** from ONE 64 B cache line (`2 × LDP Q + 6 NEON VFMLA_EL/VFMUL_EL`, zero weight multiply, zero loop!).
+    - **2..4-Bone Blended-Matrix NEON Path:** Vector-unpacks all 4 weights at once (`FMOV + UXTL.8H + UXTL.4S + UCVTF.4S + FMUL`), blends the `4×Q` columns ONCE with 2-bone (`90.8%` Pistol / `58.2%` Soldier) & 3-bone (`100%` Pistol / `90.2%` Soldier) early-outs, transforms BOTH `cur_pos` & `cur_nrm` from the same blended columns, and reuses unpacked `(v5, x3)` for `prev_pos`.
+    - **Single NEON Normal Normalization + `VFNEG`:** `VFMUL + VFADDP.4S + FADDP.2S + fast_rsqrt + VFMUL_EL` + optional 1-insn `VFNEG` for viewmodel (`w2 = 1`), eliminating **`39,562` redundant `fast_rsqrt`s/frame**!
+  - **8-Instruction 4-Wide NEON Light-Space Shadow Matrix (`p1_sm_std`, `p1_sm_fps`) + Core PBR `OFF_PREV_XY` Skip:** Replaced 27 scalar shadow instructions with `ADR + 2×LDP Q + 3×VFMLA_EL + STR Q + VFMUL_EL + STR Q` across both `p1_lp` and `p1_fps_vtx`, and skipped `OFF_PREV_XY` when `TAA == 0 && MBLUR == 0`.
+- **Verified Benchmarks, Accuracy & Determinism (Exact A/B vs `51fd26c`):**
+  - **Isolated Geometry + Animation (`64×64`, `-j 1`):**
+    - Soldier `--tess 1` Core PBR: `1.00 ms` → **`0.60 ms`** (**`1.64×` / `+64.4%` faster!**)
+    - Soldier `--tess 3` Core PBR: `2.58 ms` → **`1.62 ms`** (**`1.59×` / `+59.3%` faster!**)
+    - Soldier `--tess 1` TAA+MBlur: `0.99 ms` → **`0.83 ms`** (**`1.20×` / `+19.7%` faster!**)
+    - Soldier `--tess 3` TAA+MBlur: `2.59 ms` → **`2.17 ms`** (**`1.19×` / `+19.3%` faster!**)
+    - Shoothouse Pistol (`39,562` skinned verts) Core PBR: `1.60 ms` → **`1.15 ms`** (**`1.39×` / `+39.5%` faster!**)
+    - Shoothouse Pistol (`39,562` skinned verts) TAA+MBlur: `1.63 ms` → **`1.21 ms`** (**`1.34×` / `+34.4%` faster!**)
+    - Ferrari 458 (`~240k` verts) Core PBR: `10.56 ms` → **`9.06 ms`** (**`-1.50 ms` / `+16.6%` faster!**)
+  - **Full Resolution Benchmarks (New All-Time Records!):**
+    - **Shoothouse `1280×720` Full AAA Ultra (`-j 17`):** `511 FPS` → **`527 FPS | 1.89 ms`** (`-j 12`: `434 → 448 FPS`)
+    - **Shoothouse Native 4K (`3840×2160`) Full AAA Ultra (`-j 17`):** `66–67 FPS` → **`72 FPS | 13.86 ms` (`597.2 Mpix/s`!)**
+    - **Vanguard Soldier `1280×720` (`-j 12`):** Base `--tess 1` **`2,457 FPS | 0.40 ms`**, Base `--tess 3` **`1,734 FPS | 0.57 ms`**, Full AAA Ultra **`1,026 FPS | 0.97 ms`**.
+  - **Binary, Image Quality & Determinism:** [neon3d_m1_obj](file:///home/cam/Desktop/neon-3d/build/neon3d_m1_obj) — **`95,824 B` (`93.6 KiB`, only `+64 B`!)**, `sha256:b69ff29f360df9c9a86dfd2c3ed622bc193d837bd1289bf4f2138512247dbcc9`, `zero lint-offsets` `ok: true`, real `objdump -D [0x00b0..0x16780]` (`22,971` lines) **`0` undefined instructions**. Visual & PSNR verification vs `51fd26c`: Soldier **`84.24 dB PSNR` (`99.990%` bit-exact)**, Shoothouse **`67.98 dB PSNR` (`99.975%` bit-exact)**; 100% bit-exact multi-thread determinism across `-j 1, 6, 12, 17` (`Soldier CRC32C=0x9f739455`, `Shoothouse CRC32C=0x2cef1f8b`, `Ferrari CRC32C=0xc84dc7d8`).
