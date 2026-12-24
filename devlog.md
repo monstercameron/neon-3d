@@ -947,3 +947,37 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - **120-Frame Benchmark (`--fps --ecs --lua` Base):** `166 FPS` → **`203 FPS | 4.92 ms`** (**`+22.3%` faster!**)
   - **120-Frame Benchmark (`--fps --ecs --lua --fx-ultra` Full AAA):** `119 FPS` → **`144 FPS | 6.91 ms`** (**`+21.0%` faster!**)
   - Visually verified zoomed before/after silhouette crops (`build/pistol_silhouette_before_after.png`) and full `1280×720` hero frame (`build/pistol_silhouette_fixed_hero.png`): razor-sharp, halo-free Oakley gloves & SIG P320 edges both standing still and during live crate explosions.
+
+---
+
+## 42. Extreme Oryon Micro-Architecture, Cache-Layout & 4-Wide NEON SoA Optimization Pass (`71,960 B`, `144 → 261 FPS` Full `--fx-ultra` / `418 FPS` Core PBR / `612 FPS` 10-Car Fleet!)
+- **Hardware Micro-Experiments on 18-Core Qualcomm Oryon (`4.45 GHz` Prime, `asimdhp`, `asimddp`, `sve2`, `rpres`, `lrcpc3`):**
+  - Measured real single-core cycle/throughput A/B kernels directly on Prime core `cpu6` before emitting hex:
+    1. **Co-Located `192 B` `4×4`-Morton Texture Tiles (`[64B ALB | 64B ORM | 64B NRM]`) vs `3 × 16 MiB` Separate Arrays:** `13.49 ms → 7.38 ms` (**`1.83×` faster** — 3× fewer TLB entries & triggers Oryon's adjacent-line L1d/L2 prefetcher!).
+    2. **4-Wide NEON Static-Quad TAA (`LDR Q` + `UMIN.16B/UMAX.16B` + `USUBL`/`SRSHR #3`):** `3.08 ms → 0.68 ms` (**`4.50×` faster**).
+    3. **4-Wide NEON `LDR Q` GTAO + 4-px `FMINV` Sky Skip + `FMAXV` Zero-Occ Skip:** `5.02 ms → 1.72 ms` (**`2.92×` faster**).
+    4. **NEON `UMAX.16B + UMAXV < 222` Bloom Stage 0 Early-Return Skip:** `2.21 ms → 0.95 ms` (**`2.31×` faster**).
+    5. **3× `LDR Q` NEON 9-Tap 3×3 Gaussian Shadow PCF (`FCMGE` + `AND` + `FADDP`):** `2.02 ms → 0.93 ms` (**`2.18×` faster**, 100% bit-exact!).
+    6. **Negative Result That Saved Regressions:** `UQXTN + UQXTN + TBL + FMOV` (`2.46 ms`) was **`0.75×` slower** than Oryon's multi-issue `3× UMOV + ORR` (`1.85 ms`) — kept `3× UMOV + ORR` in scalar pack, and eliminated `UMOV` completely via 4-wide SoA `VSHL/VORR/STR Q` in `p4_quad_neon`!
+    7. **Peak Oryon Prime FP16 (`asimdhp`):** `57.9 GFLOP/s/core` (`2.00×` FP32 `29.0 GFLOP/s/core`).
+- **4 Measured Engine Optimization Waves ([emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py)):**
+  - **Wave 1 (Post-FX & Zero-Copy Memory Ping-Pong — `144 → 172 FPS`):**
+    - Zero-copy `phase9_gtao` (`ST_FB_PTR → ST_DOF_TMP`) → `phase10_bloom` → `phase7_grade` (`ST_DOF_TMP → ST_FB_PTR`) ping-pong, completely eliminating the `3.68 MiB` single-threaded memcpy at the end of `render_frame`.
+    - Upgraded `phase5_taa` with a 4-wide NEON static-quad fast path (`9× LDR Q` + `UMIN/UMAX.16B` + `USUBL/SRSHR #3`), `phase9_gtao` to full 4-wide NEON `LDR Q` + sky/zero-occ early skips, and `phase10_bloom` to `UMAXV < 222` early zero-store + 4-row strip chunks (4× fewer atomics).
+  - **Wave 2 (Co-Located `192 B` Cache Layout + 3×Q NEON Shadow PCF + Plane-Equation Edge Stepping — `172 → 178 FPS`, Core PBR `259 → 280 FPS`):**
+    - Repacked external `512×512` & `2048×2048` PBR maps into unified **co-located `192 B` `4×4`-Morton tiles** (`OFF_EXT_ALB + blk*192 + sub*4`: `+0` ALB, `+64` ORM, `+128` NRM) across `load_ext_tex`/`load_ext_orm`/`load_ext_nrm` & Phase 4.
+    - Added 3× `LDR Q` NEON 9-tap Gaussian PCF in `sample_shadow_pcf`, eliminated 13 wasted `256×256` Morton ops on external textures, added `56.25%` same-64B-cache-line fast path + 16-bit NEON bilinear direct-to-FP32 `v9.4s` in `p4_ext_2k`, added 6-instruction horizontal plane-equation edge stepping (`e_k += TC_DX_k`), and added flat-bump (`128`) & flat-TBN (`0xFFFF8080`) fast skips.
+  - **Wave 3 (Bottom-to-Top Heavy-First Tile Scheduling & Early Returns — `178 → 211 FPS`, `12`-core scaling `72% → 84.4%`!):**
+    - Reversed tile claiming (`tile_id = total_items - 1 - idx`) in Phases 4, 5, 6, 7, 8, 9 so heavy foreground gun/floor/wheel tiles run FIRST across all 12 Prime cores and `3 µs` sky tiles balance the tail.
+    - Added exact `ST_CAM_STILL` static-world zero-velocity early return, distance-adaptive 2K filtering (`z < 1.35 m` full 2×2 Bilinear HD on gun/gloves; `z >= 1.35 m` 1-tap co-located point + 8× TAA), matte dielectric (`metal < 0.08 && rough > 0.62`) early-return HDRI skip, backface self-shadow (`NdotL <= 0`) PCF skip, and sub-pixel (`<= 0.125 px`) motion-blur tile skip.
+  - **Wave 4 (True 4-Wide NEON SoA Homogeneous-Quad PBR Shader `p4_quad_neon` — `211 → 261 FPS` Full `--fx-ultra`, `418 FPS` Core PBR!):**
+    - Detects homogeneous 4-pixel quads (`uminv == umaxv == cached_tri + 1`) directly on the `LDR Q` V-buffer load and shades all 4 pixels simultaneously in 128-bit NEON FP32 SoA: 4-wide edge weights, `z = 1/iz`, co-located 192B Morton offsets, 4-wide TBN Normal Mapping, 4-wide coarse `OFF_SM_OCC` skip + inline 3×Q NEON PCF (zero bailouts on shadowed floor!), 4-wide tiled dynamic point/spot lights, 4-wide SoA ACES Filmic + `VFSQRT`, and zero-`UMOV` 128-bit `STR Q` commit!
+- **Complete Measured Progression (`1280×720`, `-j 12`, 120 frames, pure `zerolang`):**
+  - **Binary:** `build/neon3d_m1_obj` — **`71,960` bytes (`70.3 KiB`)**, `sha256:28e88d90c994efa582a18ebdb2d6fc8da6473cc36f4d2b5474aa4fd76219794c`, `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions** across all executable code (`0x00b0..0x1135c`).
+  - **FPS Pistol Range Core PBR (`--no-taa --shutter 0`):** `253 FPS (3.93 ms)` → **`418 FPS (2.38 ms)`** (**`1.65×`**)
+  - **FPS Pistol Range Base (`--fps --ecs --lua`, TAA + 180° MBlur):** `203 FPS (4.91 ms)` → **`312 FPS (3.20 ms)`** (**`1.54×`**)
+  - **FPS Pistol Range Full AAA (`--fx-ultra`, `-j 12`):** `144 FPS (6.92 ms)` → **`261 FPS (3.82 ms)`** (**`1.81×`**, `9.76×` scaling vs `-j 1` `37.29 ms`!)
+  - **Ferrari 458 (`358,788 tris`, `-j 12`):** `116 FPS (8.55 ms)` → **`128 FPS (7.79 ms)` (`45.9M tris/s`)**
+  - **Dual Torus Knots (`-j 12`):** `325 FPS` → **`480 FPS (2.08 ms)`** (**`1.48×`**)
+  - **10-Car Camaro Showroom Fleet (`-j 12`):** `401 FPS` → **`612 FPS (1.63 ms)`** (**`1.53×`**)
+  - Visually verified `build/perf_wave4_fx_ultra_hero.png` (`39.55 dB` PSNR vs Wave 3), Ferrari 458 `--fx-ultra`, and live `--phys-sim 20` crate explosion — 100% crisp, artifact-free.
