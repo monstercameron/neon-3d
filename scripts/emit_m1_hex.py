@@ -5569,24 +5569,22 @@ b.add_reg(16, 4, 5, lsl=2); b.add_reg(17, 21, 16); b.add_reg(16, 20, 16) # runni
 
 b.cmp_reg(9, 6, w=True); b.bcc("gt", "p4_vny")
 if IS_N1X:
-    # Cortex-X925 8-Pixel (2x4) Paired V-Buffer Raster: saturates 6x 128b NEON + 4x L1d load pipes via LDP/STP Q!
+    # Cortex-X925 8-Pixel (2x4) Paired V-Buffer Raster + linear VFADD depth + running ptrs x16/x17!
+    # Preserves v17=iz_row, v18=diz_dx4, v30=diz_dy, x16=&tile_z, x17=&tile_tri for p4_vx tail fallback!
     b.label("p4_vx8")
     b.add_imm(15, 9, 4, w=True); b.cmp_reg(15, 6, w=True); b.bcc("gt", "p4_vx")
-    b.vfadd(8, 0, 22); b.vfadd(9, 1, 23); b.vfadd(10, 2, 24)        # quad 1 edges
+    b.vfadd(8, 0, 22); b.vfadd(9, 1, 23); b.vfadd(10, 2, 24); b.vfadd(12, 4, 18) # quad 1 edges + linear depth
     b.vorr(3, 0, 1);   b.vorr(11, 8, 9)
     b.vorr(3, 3, 2);   b.vorr(11, 11, 10)
     b.vcmge_z_4s(3, 3); b.vcmge_z_4s(11, 11)
-    b.vfmul(4, 0, 14); b.vfmul(12, 8, 14)
-    b.vfmla(4, 1, 15); b.vfmla(12, 9, 15)
-    b.vfmla(4, 2, 16); b.vfmla(12, 10, 16)
-    b.add_reg(16, 4, 9, lsl=2); b.add_reg(17, 20, 16); b.add_reg(18, 21, 16)
-    b.ldp_q(5, 13, 17, 0); b.ldp_q(7, 17, 18, 0)                    # 32B L1d paired loads!
-    b.vfcmgt(6, 4, 5); b.vfcmgt(18, 12, 13)
-    b.vand(3, 3, 6);   b.vand(11, 11, 18)
+    b.ldp_q(5, 13, 16, 0); b.ldp_q(7, 29, 17, 0)                    # 32B L1d paired loads from running ptrs!
+    b.vfcmgt(6, 4, 5); b.vfcmgt(31, 12, 13)
+    b.vand(3, 3, 6);   b.vand(11, 11, 31)
     b.vbit(5, 4, 3);   b.vbit(13, 12, 11)
-    b.vbit(7, 28, 3);  b.vbit(17, 28, 11)
-    b.stp_q(5, 13, 17, 0); b.stp_q(7, 17, 18, 0)                    # 32B L1d paired stores!
-    b.vfadd(0, 8, 22); b.vfadd(1, 9, 23); b.vfadd(2, 10, 24)
+    b.vbit(7, 28, 3);  b.vbit(29, 28, 11)
+    b.stp_q(5, 13, 16, 0); b.stp_q(7, 29, 17, 0)                    # 32B L1d paired stores to running ptrs!
+    b.add_imm(16, 16, 32); b.add_imm(17, 17, 32)
+    b.vfadd(0, 8, 22); b.vfadd(1, 9, 23); b.vfadd(2, 10, 24); b.vfadd(4, 12, 18)
     b.add_imm(9, 9, 8, w=True); b.cmp_reg(9, 6, w=True); b.bcc("gt", "p4_vny")
     b.b("p4_vx8")
 b.label("p4_vx")
