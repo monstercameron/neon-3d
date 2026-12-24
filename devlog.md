@@ -1038,7 +1038,7 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
      - **`Tile-Fused Single-Pass (L1/L2 resident, 0 DRAM ping-pong)`:** `j=6` `0.338 ms (2962 FPS, 3.35×)` → `j=12` **`0.230 ms (4357 FPS, 4.47×)`** → `j=15` `0.159 ms (6303 FPS, 6.16×)` → `j=18` **`0.154 ms (6506 FPS, 5.88×)`**!
   5. **Preemption / Inter-Core Stall Resilience (EXP 5, `j=12`, 240 items):**
      - `Wait-All-Workers (dp_wait)`: even at `stall=0 µs`, OS jitter caused **`p99 = 1,999.7 µs`**; with a `1.5 ms` single-core stall, `p90 = 1,554 µs`, `p99 = 1,593 µs`.
-     - **`Item-Done + 64-bit (epoch<<32 | idx) Ticket`:** `p50 = 16.5 µs`, `p90 = 18.0 µs`, **`p99 = 24.5 µs`** — **`74×` lower p99 latency** and **100% immune to single-core preemption stalls!**
+     - **`Item-Done + 64-bit (epoch<<32 | idx) Ticket`:** `p50 = 16.5 µs`, `p90 = 18.0 µs`, **`p99 = 24.5 µs`** — **`74×` lower p99 latency** under single-core stalls (note: only stalls that occur *before* a worker claims an item are absorbed; a worker stalled *mid-item* still delays completion of that item, and epoch/phase/total must be packed atomically to avoid cross-phase race deadlocks — fixed in Section 45 below!).
   6. **Kawase Bloom Stages 1–4 Core Scaling (EXP 4) & Barrier Tax (EXP 2 & 6B):**
      - Empty barrier tax is tiny (`0.33 µs` flat-YIELD at `j=12`, `0.68 µs` at `j=18`; faster than cluster-tree `WFE` `0.46 / 0.85 µs` when uncontended).
      - Small pyramid passes (`OFF_BLOOM_1/2`) hit `93.1 µs` on **1 single L2 cluster (`j=6`)** and **regress at `j=8` (`100.1 µs`) and `j=18` (`96.6 µs`)** due to `170–200 ns` cross-cluster snooping.
@@ -1048,3 +1048,25 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   2. **64-Bit Ticketed Item-Done Dispatch + Cluster-Affinity Pinning** (eliminates `74×` p99 preemption stalls and enables stable `j=12..18` scaling in live Hyprland!).
   3. **Cluster-Sticky Screen-Band Scheduling + Local-First Work-Stealing** (`1.28×–1.47×` multi-pass framebuffer L2 locality gain across `j=8..18` with zero visual change!).
   4. **Single-Cluster (1-L2) Kawase Pyramid Stages 1–4 + Post-FX Pass Fusion** (eliminates cross-cluster L2 bounce and DRAM framebuffer ping-pong!).
+
+---
+
+## 45. Claude Opus 5.6 High Review & Engine Optimization Pass (`79,192 B`, `368 FPS` Full `--fx-ultra`!, `2.52×` Ferrari!)
+- **Concurrent Delegate Optimization & Correctness Audit:**
+  - **4 Correctness Bugs Fixed ([emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py)):**
+    1. **Worker Barrier Deadlock / Early Release:** A late-arriving worker could pair an old epoch with the next phase's item count and double-execute an item (`7/43` traps caught under load on `22f48b6`). Fixed by packing `(epoch, phase, total)` into a single atomic 64-bit word (`0/93` traps under load).
+    2. **64 px Tile Shading Seams:** `p4_quad_neon` previously omitted sun specular, Fresnel, and dynamic light specular terms vs the scalar path; unified into a single complete 4-wide NEON SoA shader covering all cases (`lx=0..3`, crates, viewmodel, Ferrari, moving camera; `62–81 dB` PSNR vs all-scalar reference).
+    3. **Moving-Camera Floor Motion Vectors:** Fixed zero floor motion vectors during camera movement.
+    4. **Non-Multiple-of-4 Widths:** `--res` now rounds width down to a multiple of 4 so trailing 1–3 columns are never left ungraded.
+    5. **Verification Fix:** Replaced `objdump -d -b binary` (which disassembles nothing on raw binaries) with `objdump -D -b binary -m aarch64 --start-address=0x00b0 --stop-address=0x12980` (stopping at `p4q_pool` rodata) → **`0` undefined / `.inst` instructions** verified!
+  - **Major Per-Phase Optimizations:**
+    - **Phase 2 (Binning):** Per-worker batched tile binning removes atomic contention (`315 → 86 µs` FPS; `2,731 → 627 µs` Ferrari).
+    - **Phase 3 (Shadows):** 64 finer shadow bands + branchless raster (`457 → 119 µs` FPS; `3,244 → 565 µs` Ferrari).
+    - **Phase 4 (Shading):** Unified complete 4-wide NEON SoA shader (`2,132 → 1,680 µs` static; `3,158 → 1,682 µs` moving camera).
+    - **Phase 5/6 (TAA + MBlur):** Vectorized motion pixels + shared neighbor blur offsets (`1,463 → 296 µs` moving-camera MBlur!).
+    - **Phase 7 (Grade/CAS):** Reduced CAS neighbor loads `16 → 4` and eliminated remaining single-threaded full-frame copy when GTAO is off.
+- **Verified Binary & Benchmarks (`1280×720`, `-j 12`, pure `zerolang`):**
+  - Binary: `build/neon3d_m1_obj` — **`79,192 B` (`77.3 KiB`)**, `sha256:78afad1549a8c32ee3be6e9111aabfa417802ae4182f59ffe396743f79a77487`, `zero lint-offsets` `ok: true`, real `objdump -D` **`0` undefined instructions**.
+  - **FPS Pistol Range `--fx-ultra` (`-j 12`, quiet re-verify):** **`368 FPS | 2.71 ms`** (`1.41×` faster than `22f48b6`; **`1.97×`** with camera moving!).
+  - **Alternating A/B Ratios (`22f48b6` → `78afad15`, `-j 12`):** Core PBR `1.57×` (`1.61 ms`), Base `1.52×` (`2.12 ms`), Ferrari 458 **`2.52×`** (`3.45 ms`, **`104M tris/s`**), Dual Knots `1.95×` (`1.26 ms`), 10-Car Camaro `1.82×` (`1.06 ms`), `-j 17` `--fx-ultra` `1.59×` (`3.13 ms`).
+  - Visually verified `/tmp/opus_verify_fps.png` (`CRC32C=0x22c652ce`) — crisp, seamless, artifact-free.
