@@ -215,11 +215,24 @@ var precedenceRows = []PrecedenceRow{
 		Stage:         "Sub-Texel 4x4 NEON PCF + Indoor Warehouse IBL",
 		Subsystem:     "Visuals",
 		Prerequisites: "N9, N10, N11, N12, N13",
-		Unlocks:       "Production Release",
+		Unlocks:       "N15 (Flamegraph + Dual-Silicon)",
 		BeforeAfter:   "Stair-step shadows -> smooth penumbra @ 462 FPS",
 		Speedup:       "AAA @ 462 FPS",
-		BinaryKB:      "98.0 KiB",
+		BinaryKB:      "95.7 KiB",
 		Summary:       "Endpoint-verified bilinear 4x4 NEON PCF shadows, indoor overhead industrial bay frustum, interior warehouse IBL, and full-screen interior point-light tiles.",
+	},
+	{
+		ID:            "N15",
+		Tier:          "T4 · Triple-A Polish",
+		Order:         16,
+		Stage:         "PMU Flamegraph Pass + Dual-Silicon Meta-Emitter",
+		Subsystem:     "Shading / NEON",
+		Prerequisites: "N14",
+		Unlocks:       "Production Dual-Silicon Release",
+		BeforeAfter:   "Oryon 462->506-515 FPS (68-72 4K) · N1X 239->362 FPS (62 4K)",
+		Speedup:       "3.04x 4K GTAO",
+		BinaryKB:      "96.5 KiB",
+		Summary:       "L2-hot FP16 half-res depth pyramid (3.04x 4K GTAO), always-fused Bloom0, same-texel 4x4 PCF, separable TAA min/max, linear VFADD raster, and parameterized --target oryon|n1x emission.",
 	},
 }
 
@@ -319,8 +332,9 @@ func buildPrecedenceNodes() []widgets.EditorNode {
 		node("N12", "T3 · 4-Wide NEON Skinning", "1.64x P1 · 527 FPS", 4, 5, true, true, byID["N12"]),
 
 		// Tier 4 (Column X = 5)
-		node("N13", "T4 · 3D Near-Plane Clip", "z_near=0.08 · zero skew", 5, 2, true, true, byID["N13"]),
-		node("N14", "T4 · 4x4 PCF + Indoor IBL", "98 KiB AAA @ 462 FPS", 5, 4, true, false, byID["N14"]),
+		node("N13", "T4 · 3D Near-Plane Clip", "z_near=0.08 · zero skew", 5, 1, true, true, byID["N13"]),
+		node("N14", "T4 · 4x4 PCF + Indoor IBL", "95.7 KiB AAA @ 462 FPS", 5, 3, true, true, byID["N14"]),
+		node("N15", "T4 · Flamegraph + Dual-Silicon", "Oryon 506/68 · N1X 362/62", 5, 5, true, false, byID["N15"]),
 	}
 }
 
@@ -349,6 +363,7 @@ var precedenceEdges = []widgets.EditorEdge{
 	{ID: "e1114", FromNode: "N11", FromPort: "out", ToNode: "N14", ToPort: "in"},
 	{ID: "e1214", FromNode: "N12", FromPort: "out", ToNode: "N14", ToPort: "in"},
 	{ID: "e1314", FromNode: "N13", FromPort: "out", ToNode: "N14", ToPort: "in"},
+	{ID: "e1415", FromNode: "N14", FromPort: "out", ToNode: "N15", ToPort: "in"},
 }
 
 // Chart 1: 720p Full --fx-ultra FPS progression across causal precedence stages.
@@ -364,6 +379,7 @@ var stageLabels = []string{
 	"P8 Jolt",
 	"P9 LuaJIT",
 	"P10 AAA",
+	"P11 PMU",
 }
 
 var ultraFPSSeries = []charts.Series{
@@ -383,25 +399,26 @@ var ultraFPSSeries = []charts.Series{
 			{X: 8, Y: 510},
 			{X: 9, Y: 527},
 			{X: 10, Y: 462},
+			{X: 11, Y: 506},
 		},
 	},
 }
 
-// Chart 2: Resolution Scaling from 360p to Native 4K (17 threads, --fx-ultra).
+// Chart 2: Cross-Silicon Resolution Scaling from 360p to Native 4K (verified on commit 8dd4859).
 var resLabels = kit.Lits("360p", "720p", "900p", "1080p", "1440p", "4K UHD")
 
 var resBarValues = []charts.Values{
 	{
-		Key:    "fps",
-		Name:   kit.Lit("Frame Rate (FPS)"),
+		Key:    "oryon",
+		Name:   kit.Lit("Qualcomm Oryon 18-Core (Linux -j 17, 98,768 B)"),
 		Slot:   1,
-		Values: []float64{1057, 527, 342, 242, 140, 72},
+		Values: []float64{1038, 506, 339, 249, 148, 68},
 	},
 	{
-		Key:    "mpix",
-		Name:   kit.Lit("Throughput (Mpix/s)"),
+		Key:    "n1x",
+		Name:   kit.Lit("NVIDIA RTX Spark N1X 20-Core (Win11 -j 20, 98,640 B)"),
 		Slot:   2,
-		Values: []float64{244, 486, 492, 502, 516, 597},
+		Values: []float64{862, 362, 244, 193, 126, 62},
 	},
 }
 

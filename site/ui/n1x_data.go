@@ -278,7 +278,7 @@ var n1xAffinityValues = []charts.Values{
 var n1xResCompareLabels = kit.Lits("360p", "720p", "900p", "1080p", "1440p", "4K UHD")
 
 var n1xResCompareValues = []charts.Values{
-	{Key: "oryon", Name: kit.Lit("Qualcomm Oryon 18-Core (Linux, 17T)"), Slot: 1, Values: []float64{920, 515, 301, 214, 124, 72}},
+	{Key: "oryon", Name: kit.Lit("Qualcomm Oryon 18-Core (Linux -j 17, 8dd4859)"), Slot: 1, Values: []float64{1038, 506, 339, 249, 148, 68}},
 	{Key: "n1x_base", Name: kit.Lit("N1X 20-Core Baseline (Oryon Hex, Win64)"), Slot: 3, Values: []float64{514, 239, 181, 141, 92, 42}},
 	{Key: "n1x_opt", Name: kit.Lit("N1X 20-Core Optimized (8dd4859, Win64)"), Slot: 2, Values: []float64{862, 362, 244, 193, 126, 62}},
 }

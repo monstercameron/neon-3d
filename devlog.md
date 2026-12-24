@@ -1379,3 +1379,28 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
 - **Verified Interleaved A/B Results (`9/9` wins, `sha256:7697452e412f...`, `98,768 B`):**
   - **720p Ultra (`1280×720 --fx-ultra -j 17`):** `472–486 FPS` (`2.11 ms`) → **`496–515 FPS` (`1.93 ms` peak, `+5.0–7.1%`)**.
   - **Native 4K UHD (`3840×2160 --fx-ultra -j 17`):** `62–65 FPS` (`16.11 ms`) → **`67.7–72 FPS` (`13.84 ms` peak, `+6.5–9.1%`)**.
+
+---
+
+## 57. Cross-Silicon Verification Sync (`8dd4859`: Qualcomm Oryon 18-Core + NVIDIA RTX Spark N1X 20-Core)
+
+- **Dual-Silicon Unified Emitter (`scripts/emit_m1_hex.py --target oryon|n1x`, `8dd4859`):**
+  - Merged Oryon's Section 56 optimizations cleanly with the N1X sibling's `--target n1x` meta-emitter and Windows 11 ARM64 bridge (`win32/`), plus the sibling's `p4_vx8` linear `VFADD` depth-stepping fix (`8dd4859`, `0` bytes diff on Oryon).
+  - Verified both targets pass [`zerolang`](https://github.com/vercel-labs/zerolang) `zero lint-offsets` (`ok: true`, `0` problems):
+    - **Qualcomm Oryon (`src/aarch64/neon3d_m1_obj.hex`):** `98,768 B` (`96.5 KiB`), `23,979` verified instructions, `1,448` labels, `0` undefined instructions.
+    - **NVIDIA RTX Spark N1X (`src/aarch64/neon3d_n1x.hex`):** `98,640 B` (`96.3 KiB`), `23,950` verified instructions, `1,469` labels.
+- **Mirrored Cross-Silicon Verification Matrix (`--fx-ultra`, quiet hardware):**
+  - **Shoothouse 360p→4K (`-j 17` Oryon vs `-j 20` N1X):**
+    - `640×360`: Oryon **`1,038 FPS`** med / `1,065` peak (`0.96 ms`) vs N1X **`862 FPS`** (`1.15 ms`, `+67.7%`)
+    - `1280×720`: Oryon **`506 FPS`** med / `515` peak (`1.97 ms`) vs N1X **`362 FPS`** (`2.75 ms`, `+51.5%`)
+    - `1600×900`: Oryon **`339 FPS`** med / `346` peak (`2.94 ms`) vs N1X **`244 FPS`** (`4.09 ms`, `+34.8%`)
+    - `1920×1080`: Oryon **`249 FPS`** med / `251` peak (`4.00 ms`) vs N1X **`193 FPS`** (`5.16 ms`, `+36.9%`)
+    - `2560×1440`: Oryon **`148 FPS`** med / `150` peak (`6.75 ms`) vs N1X **`126 FPS`** (`7.92 ms`, `+37.0%`)
+    - `3840×2160` (Native 4K UHD): Oryon **`68 FPS`** med / `72` peak (`14.62 ms`) vs N1X **`62 FPS`** (`16.06 ms`, `+47.6%`) — **both CPUs sustain >60 FPS Native 4K UHD with zero GPU**.
+  - **Secondary Scenes & Determinism:**
+    - Ferrari 458 (`240K` tris, `--fx-ultra`): Oryon **`244 FPS`** 720p / **`64 FPS`** 4K vs N1X **`205 FPS`** 720p / **`57 FPS`** 4K.
+    - Vanguard Soldier (`--anim --fx-ultra`): Oryon **`846 FPS`** med (`887` peak, `1.18 ms`) vs N1X **`503 FPS`** (`1.98 ms`).
+    - 10-Car Camaro Fleet (`720p -j 12`): Oryon **`701 FPS`** med (`738` peak, `1.43 ms`).
+    - Thread parity (`-j 1`, `-j 12`, `-j 17` on Oryon 720p): identical **`CRC32C=0xe2f08550`**.
+    - Jolt Physics + 24-Reg Lua JIT (`--phys-sim 2.0`): exact **`225 PTS x2`** score on both Linux/Oryon and Windows 11/N1X.
+- **Docs & Toolchain Attribution Sync:** Synced all `8dd4859` cross-silicon figures, binary sizes, and `--bench` CLI flags across `README.md` and the 5-page GitHub Pages site (`site/ui/` → `docs/`), and added direct hyperlinks to [`vercel-labs/zerolang`](https://github.com/vercel-labs/zerolang), [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md), [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks), and [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets).
