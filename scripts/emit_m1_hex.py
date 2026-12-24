@@ -22,6 +22,9 @@ from emit_ecs_jolt import (
     emit_ecs_jolt_subsystem, OFF_ECS_HDR, OFF_ECS_COMP, OFF_VERT_EID,
     ECS_POS, ECS_PREV_POS, ECS_ROT_MAT, ECS_PREV_MAT
 )
+from emit_lua_vm import (
+    emit_lua_vm_subsystem, OFF_LUA_VM, LUA_LIGHT_OV
+)
 
 class A64HexBuilder:
     def __init__(self, base_va=0x00b0):
@@ -501,7 +504,7 @@ ST_SKEL_CLIPS    = 0x330 # u32: animation clip count
 ST_SKEL_CLIP     = 0x334 # u32: active clip index (0=Run, 1=Walk, 2=Idle; live key G cycles!)
 ST_SKEL_TIME     = 0x338 # f32: optional fixed --anim-t <sec> (<0 = live ST_ELAPSED_F32!)
 ST_SKEL_MATS     = 0x33C # u32: byte offset from OFF_SKEL_FILE to keyframe mat3x4 table
-ST_HUD_STR     = 0x340
+# (ST_HUD_STR moved to 0x6A0 for 96B capacity with Lua PTS/combo readout!)
 ST_EXT_NRM_PTR  = 0x360 # u64: optional CLI --normal <path.ppm> 512x512 tangent-space normal map!
 ST_NRM_ON       = 0x368 # u32: 1 = TBN Tangent-Space Normal Mapping active (key N toggles!)
 ST_LIGHTS_ON    = 0x36C # u32: 1 = 8-Light Tiled Deferred Point/Spot Lights active (key L toggles!)
@@ -570,6 +573,16 @@ ST_HIT_SPARK_T   = 0x65C  # f32: HDR bullet-impact spark flash timer
 ST_HIT_X         = 0x660  # f32: impact spark world X
 ST_HIT_Y         = 0x664  # f32: impact spark world Y
 ST_HIT_Z         = 0x668  # f32: impact spark world Z
+# Pure-zerolang AArch64 Lua Register Bytecode VM ("NLUA") State (0x670..0x69F):
+ST_LUA_PTR       = 0x670  # u64: optional CLI --lua <path.nlua> gameplay bytecode file (8B aligned!)
+ST_LUA_ON        = 0x678  # u32: 1 = Lua VM active!
+ST_HUD_SCORE     = 0x67C  # u32: live Lua gameplay score (PTS)
+ST_HUD_COMBO     = 0x680  # u32: live Lua combo multiplier
+ST_HUD_MODE      = 0x684  # u32: HUD accent mode (0=normal cyan, 1=moon-gravity violet!)
+ST_LAST_HIT_ID   = 0x688  # i32: last raycast hit entity_id (-1 on miss)
+ST_LAST_FPS      = 0x690  # u64: cached FPS for instant Lua HUD score refreshes (8B aligned!)
+ST_LAST_MS       = 0x698  # u64: cached ms*100 for instant Lua HUD score refreshes (8B aligned!)
+ST_HUD_STR       = 0x6A0  # 96 B: top-right HUD text ("240 FPS | 4.17 ms | 350 PTS x2")
 ST_PPM_ROW       = 0x700  # 48 KiB
 
 b = A64HexBuilder(base_va=0x00b0)
@@ -622,6 +635,11 @@ st_str(31, ST_EXT_NRM_PTR)
 st_str(31, ST_ANIM_PTR)
 st_str(31, ST_ECS_PTR)
 st_str(31, ST_ECS_ON, w=True)
+st_str(31, ST_LUA_PTR)
+st_str(31, ST_LUA_ON, w=True)
+st_str(31, ST_HUD_SCORE, w=True); st_str(31, ST_HUD_COMBO, w=True); st_str(31, ST_HUD_MODE, w=True)
+st_str(31, ST_LAST_FPS); st_str(31, ST_LAST_MS)
+b.movn(1, 0, w=True); st_str(1, ST_LAST_HIT_ID, w=True)
 b.movz(1, 1, w=True); st_str(1, ST_PLR_GND, w=True)
 b.load_f32(0, -1.0);        st_str_s(0, ST_SKEL_TIME); st_str_s(0, ST_PHYS_SIM_T)
 b.load_f32(0, 1.65);        st_str_s(0, ST_PLR_EYE_OFF)
@@ -673,7 +691,7 @@ b.cmp_imm(2, ord('o'), w=True); b.bcc("eq", "arg_orm")
 b.cmp_imm(2, ord('y'), w=True); b.bcc("eq", "arg_yaw")
 b.cmp_imm(2, ord('d'), w=True); b.bcc("eq", "arg_chk_d")
 b.cmp_imm(2, ord('f'), w=True); b.bcc("eq", "arg_chk_f")
-b.cmp_imm(2, ord('l'), w=True); b.bcc("eq", "arg_lights")
+b.cmp_imm(2, ord('l'), w=True); b.bcc("eq", "arg_chk_l")
 b.cmp_imm(2, ord('a'), w=True); b.bcc("eq", "arg_chk_a")
 b.cmp_imm(2, ord('t'), w=True); b.bcc("ne", "arg_next")
 b.ldrb_u(3, 10, 3)
@@ -790,6 +808,15 @@ b.label("arg_phys_sim")
 b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
 b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
 b.bl("parse_f32"); st_str_s(0, ST_PHYS_SIM_T); b.b("arg_next")
+
+b.label("arg_chk_l")
+b.ldrb_u(3, 10, 3); b.cmp_imm(3, ord('u'), w=True); b.bcc("eq", "arg_lua")
+b.b("arg_lights")
+
+b.label("arg_lua")
+b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
+b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
+st_str(10, ST_LUA_PTR); b.b("arg_next")
 
 b.label("arg_lights");    b.movz(0, 1, w=True); st_str(0, ST_LIGHTS_ON, w=True); b.b("arg_next")
 b.label("arg_no_lights"); st_str(31, ST_LIGHTS_ON, w=True); b.b("arg_next")
@@ -1015,6 +1042,7 @@ b.bl("load_skel")
 b.bl("compute_vertex_normals")
 b.bl("run_tessellation_pass")
 b.bl("load_ecs")
+b.bl("load_lua")
 
 # Spawn persistent N-1 OS worker threads via raw Linux clone() + Prime-first core pinning!
 b.bl("spawn_workers")
@@ -1056,6 +1084,10 @@ b.label("ppm_ps_s2")
 b.cmp_imm(24, 4, w=True); b.bcc("ne", "ppm_ps_step")
 b.bl("ecs_kinetic_push")
 b.label("ppm_ps_step")
+# Step Lua on_update(dt, elapsed) alongside Jolt Physics during --phys-sim!
+b.load_f32(0, 1.0/60.0, tmp_w=0)
+b.scvtf_s_w(1, 24); b.fmul(1, 1, 0)
+b.bl("lua_call_update")
 b.load_f32(0, 1.0/60.0, tmp_w=0); b.bl("ecs_physics_step")
 b.add_imm(24, 24, 1, w=True); b.b("ppm_ps_lp")
 b.label("ppm_ps_done")
@@ -1281,11 +1313,13 @@ b.load_f32(2, -9.5, tmp_w=6); b.fmax(8, 8, 2); b.load_f32(2, 23.0, tmp_w=6); b.f
 b.fmov_s_s(0, 9) # restore dt in s0!
 
 b.label("fk_dof_keys")
-# Step Jolt Physics v5.7.0 + Capsule-vs-ECS-AABB Player Collision when --ecs is active!
+# Step Lua gameplay on_update(dt, elapsed) + Jolt Physics v5.7.0 + Capsule-vs-ECS-AABB Player Collision!
 st_ldr(6, ST_ECS_ON, w=True); b.cbz(6, "fk_no_ecs")
 b.stp_pre(5, 14, 31, -16)
 b.fmov_s_s(9, 0) # save dt
 b.bl("ecs_player_collide")
+b.fmov_s_s(0, 9); st_ldr_s(1, ST_ELAPSED_F32)
+b.bl("lua_call_update")
 b.fmov_s_s(0, 9)
 b.bl("ecs_physics_step")
 b.fmov_s_s(0, 9) # restore dt
@@ -2527,8 +2561,24 @@ emit_ecs_jolt_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, {
     "ST_SINY": ST_SINY, "ST_COSY": ST_COSY,
     "ST_HIT_SPARK_T": ST_HIT_SPARK_T, "ST_HIT_X": ST_HIT_X, "ST_HIT_Y": ST_HIT_Y, "ST_HIT_Z": ST_HIT_Z,
     "ST_MUZZLE_T": ST_MUZZLE_T, "ST_ACTION_CLIP": ST_ACTION_CLIP, "ST_ACTION_T": ST_ACTION_T,
-    "ST_NOODLE_VERTS": ST_NOODLE_VERTS,
+    "ST_NOODLE_VERTS": ST_NOODLE_VERTS, "ST_LAST_HIT_ID": ST_LAST_HIT_ID, "ST_LUA_ON": ST_LUA_ON,
 }, OFF_VERTS)
+
+# =========================================================================
+# Pure-zerolang AArch64 Register-Based Lua Bytecode VM ("NLUA") + 29 Native APIs!
+# =========================================================================
+emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, {
+    "ST_LUA_PTR": ST_LUA_PTR, "ST_LUA_ON": ST_LUA_ON,
+    "ST_HUD_SCORE": ST_HUD_SCORE, "ST_HUD_COMBO": ST_HUD_COMBO, "ST_HUD_MODE": ST_HUD_MODE,
+    "ST_LAST_FPS": ST_LAST_FPS, "ST_LAST_MS": ST_LAST_MS, "ST_LAST_HIT_ID": ST_LAST_HIT_ID,
+    "ST_ECS_ON": ST_ECS_ON,
+    "ST_PLR_X": ST_PLR_X, "ST_PLR_Y": ST_PLR_Y, "ST_PLR_Z": ST_PLR_Z,
+    "ST_PLR_VY": ST_PLR_VY, "ST_PLR_GND": ST_PLR_GND,
+    "ST_CAM_YAW": ST_CAM_YAW, "ST_CAM_PITCH": ST_CAM_PITCH,
+    "ST_MUZZLE_T": ST_MUZZLE_T, "ST_ACTION_CLIP": ST_ACTION_CLIP, "ST_ACTION_T": ST_ACTION_T,
+    "ST_KEY_MASK": ST_KEY_MASK,
+    "ST_HIT_SPARK_T": ST_HIT_SPARK_T, "ST_HIT_X": ST_HIT_X, "ST_HIT_Y": ST_HIT_Y, "ST_HIT_Z": ST_HIT_Z,
+})
 
 # =========================================================================
 # update_tiled_lights: Update 6 dynamic Point/Spot Lights in OFF_LIGHTS (6 x 64B)
@@ -2683,6 +2733,26 @@ b.load_f32(0, 1.0, tmp_w=0);  b.str_s(0, 10, 256 + 16); b.load_f32(0, 2.0, tmp_w
 b.load_f32(0, 3.8, tmp_w=0);  b.str_s(0, 10, 320 + 4); b.load_f32(0, 12.0, tmp_w=0); b.str_s(0, 10, 320 + 8)
 b.load_f32(0, 2.8, tmp_w=0);  b.str_s(0, 10, 320 + 16); b.load_f32(0, 2.8, tmp_w=0); b.str_s(0, 10, 320 + 20); b.load_f32(0, 3.0, tmp_w=0); b.str_s(0, 10, 320 + 24)
 b.label("utl_proj_start")
+# Apply live Lua dynamic light overrides (light.set_pos / light.set_color) when ST_LUA_ON != 0!
+st_ldr(0, ST_LUA_ON, w=True); b.cbz(0, "utl_no_lua_ov")
+b.mov_imm64(1, OFF_LUA_VM + LUA_LIGHT_OV); b.add_reg(1, 19, 1)
+b.movz(2, 0, w=True) # k = 0..5
+b.label("utl_lov_lp")
+b.cmp_imm(2, 6, w=True); b.bcc("hs", "utl_no_lua_ov")
+b.add_reg(3, 10, 2, lsl=6) # &OFF_LIGHTS[k]
+b.ldr_u(4, 1, 0, w=True); b.cbz(4, "utl_lov_col")
+b.ldr_s(0, 1, 4);  b.str_s(0, 3, 0)
+b.ldr_s(0, 1, 8);  b.str_s(0, 3, 4)
+b.ldr_s(0, 1, 12); b.str_s(0, 3, 8)
+b.ldr_s(0, 1, 16); b.str_s(0, 3, 48); b.fmul(0, 0, 0); b.load_f32(1, 1.0, tmp_w=4); b.fdiv(0, 1, 0); b.str_s(0, 3, 12)
+b.label("utl_lov_col")
+b.ldr_u(4, 1, 20, w=True); b.cbz(4, "utl_lov_n")
+b.ldr_s(0, 1, 24); b.str_s(0, 3, 16)
+b.ldr_s(0, 1, 28); b.str_s(0, 3, 20)
+b.ldr_s(0, 1, 32); b.str_s(0, 3, 24)
+b.label("utl_lov_n")
+b.add_imm(1, 1, 48); b.add_imm(2, 2, 1, w=True); b.b("utl_lov_lp")
+b.label("utl_no_lua_ov")
 st_ldr(12, ST_TILES_X, w=True)
 st_ldr(13, ST_TILES_Y, w=True)
 st_ldr(14, ST_NUM_LIGHTS, w=True)
@@ -5961,6 +6031,7 @@ b.ldp_post(29, 30, 31, 16); b.ret()
 # =========================================================================
 b.label("format_hud_str")
 b.stp_pre(29, 30, 31, -16)
+st_str(0, ST_LAST_FPS); st_str(1, ST_LAST_MS)
 b.mov(14, 0); b.mov(15, 1)
 b.add_imm(1, 27, ST_HUD_STR)
 b.mov(0, 14); b.bl("append_uint")
@@ -5978,6 +6049,22 @@ b.adr(2, "str_hud_sfx")
 b.label("fh_s")
 b.ldrb_u(3, 2, 0); b.cbz(3, "fh_sd"); b.strb_u(3, 1, 0); b.add_imm(1, 1, 1); b.add_imm(2, 2, 1); b.b("fh_s")
 b.label("fh_sd")
+# When Lua VM is active, append live " | <SCORE> PTS" (+ " x<COMBO>" when combo > 1)!
+st_ldr(3, ST_LUA_ON, w=True); b.cbz(3, "fh_end")
+b.adr(2, "str_title_mid")
+b.label("fh_lm")
+b.ldrb_u(3, 2, 0); b.cbz(3, "fh_lsc"); b.strb_u(3, 1, 0); b.add_imm(1, 1, 1); b.add_imm(2, 2, 1); b.b("fh_lm")
+b.label("fh_lsc")
+st_ldr(0, ST_HUD_SCORE, w=True); b.bl("append_uint")
+b.adr(2, "str_hud_pts")
+b.label("fh_lp")
+b.ldrb_u(3, 2, 0); b.cbz(3, "fh_lcb"); b.strb_u(3, 1, 0); b.add_imm(1, 1, 1); b.add_imm(2, 2, 1); b.b("fh_lp")
+b.label("fh_lcb")
+st_ldr(0, ST_HUD_COMBO, w=True); b.cmp_imm(0, 2, w=True); b.bcc("lo", "fh_end")
+b.movz(3, ord(' '), w=True); b.strb_u(3, 1, 0); b.add_imm(1, 1, 1)
+b.movz(3, ord('x'), w=True); b.strb_u(3, 1, 0); b.add_imm(1, 1, 1)
+b.bl("append_uint")
+b.label("fh_end")
 b.add_imm(2, 27, ST_HUD_STR); b.sub_reg(3, 1, 2); st_str(3, ST_HUD_LEN, w=True)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
@@ -6012,7 +6099,10 @@ b.sub_imm(1, 5, 1, w=True); b.cmp_reg(9, 1, w=True); b.bcc("eq", "hb_bdr")
 b.ldr_reg(1, 18, 17, w=True)
 b.mov_imm32(2, 0x00FCFCFC); b.and_reg(1, 1, 2, w=True); b.lsr_imm(1, 1, 2, w=True)
 b.mov_imm32(2, 0xFF0A101C); b.add_reg(1, 1, 2, w=True); b.b("hb_st")
-b.label("hb_bdr"); b.mov_imm32(1, 0xFF38BDF8)
+b.label("hb_bdr")
+b.mov_imm32(1, 0xFF38BDF8); b.mov_imm32(2, 0xFFA78BFA)
+st_ldr(17, ST_HUD_MODE, w=True); b.cmp_imm(17, 0, w=True); b.csel(1, 2, 1, 1, w=True) # violet HUD rim in Moon Gravity (preserve w0=pad & recompute x17!)
+b.add_reg(17, 8, 9, lsl=2)
 b.label("hb_st"); b.str_reg(1, 18, 17, w=True)
 b.add_imm(9, 9, 1, w=True); b.b("hb_x")
 b.label("hb_ny"); b.add_imm(7, 7, 1, w=True); b.b("hb_y")
@@ -6026,7 +6116,7 @@ b.cmp_reg(5, 10, w=True); b.bcc("hs", "hud_done")
 b.ldrb_reg(0, 16, 5); b.movz(1, 15, w=True)
 b.sub_imm(2, 0, ord('0'), w=True); b.cmp_imm(2, 9, w=True); b.bcc("hi", "hg_notd"); b.mov(1, 2, w=True); b.b("hg_fnd")
 b.label("hg_notd")
-for ch, gi in (('F',10),('P',11),('S',12),('m',13),('s',14),('.',16),('|',17)):
+for ch, gi in (('F',10),('P',11),('S',12),('m',13),('s',14),('.',16),('|',17),('T',18),('x',19)):
     b.cmp_imm(0, ord(ch), w=True); b.bcc("ne", f"hg_n{gi}"); b.movz(1, gi, w=True); b.b("hg_fnd")
     b.label(f"hg_n{gi}")
 b.label("hg_fnd")
@@ -6464,14 +6554,22 @@ b.load_f32(0, 0.0, tmp_w=2);   st_str_s(0, ST_ACTION_T)
 b.load_f32(0, 0.065, tmp_w=2); st_str_s(0, ST_MUZZLE_T)
 st_ldr_s(0, ST_CAM_PITCH); b.load_f32(1, 0.028, tmp_w=2); b.fsub(0, 0, 1); st_str_s(0, ST_CAM_PITCH)
 b.b("wl_next")
-# X (45) / Backspace (14) -> Reset ECS Jolt Physics Scene! | T (20) -> Kinetic Force Push!
+# X (45) / Backspace (14) -> Reset ECS Jolt Physics Scene + Lua on_key! | F5 (63) -> Hot-Reload Lua! | T (20) -> Kinetic Push!
 b.label("wl_k_x")
+b.cmp_imm(0, 63, w=True); b.bcc("ne", "wl_k_x0") # F5 -> live hot-reload .nlua from disk!
+st_ldr(2, ST_LUA_ON, w=True); b.cbz(2, "wl_next")
+b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
+b.bl("load_lua")
+b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16); b.b("wl_next")
+b.label("wl_k_x0")
 b.cmp_imm(0, 45, w=True); b.bcc("eq", "wl_k_x_do")
 b.cmp_imm(0, 14, w=True); b.bcc("ne", "wl_k_t")
 b.label("wl_k_x_do")
 st_ldr(2, ST_ECS_ON, w=True); b.cbz(2, "wl_next")
 b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
+b.mov(14, 0) # save keycode
 b.movz(0, 0, w=True); b.bl("ecs_load_from_raw")
+b.mov(0, 14); b.bl("lua_call_key")
 b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16); b.b("wl_next")
 b.label("wl_k_t")
 b.cmp_imm(0, 20, w=True); b.bcc("ne", "wl_k_f")
@@ -6491,9 +6589,10 @@ st_ldr(2, ST_DOF_ON, w=True); b.movz(3, 1, w=True); b.eor_reg(2, 2, 3, w=True); 
 b.cbz(2, "wl_next")
 st_ldr_s(0, ST_DOF_APERTURE); b.load_f32(1, 0.05, tmp_w=2); b.fcmp(0, 1); b.bcc("gt", "wl_next")
 b.load_f32(0, 0.65, tmp_w=2); st_str_s(0, ST_DOF_APERTURE); b.b("wl_next")
-# G (34) -> cycle skeletal animation clip (Run -> Walk -> Idle -> Run)!
+# G (34) -> in Lua mode forward to Lua on_key (concussion grenade!), else cycle skeletal animation clip!
 b.label("wl_k_g")
 b.cmp_imm(0, 34, w=True); b.bcc("ne", "wl_k_b")
+st_ldr(2, ST_LUA_ON, w=True); b.cbnz(2, "wl_k_lua_fwd")
 st_ldr(2, ST_SKEL_ON, w=True); b.cbz(2, "wl_next")
 st_ldr(2, ST_SKEL_CLIP, w=True); b.add_imm(2, 2, 1, w=True)
 st_ldr(3, ST_SKEL_CLIPS, w=True); b.cmp_reg(2, 3, w=True); b.csel(2, 31, 2, 2, w=True)
@@ -6544,12 +6643,19 @@ b.load_f32(0, 0.65, tmp_w=2); st_str_s(0, ST_CAM_SPIN); st_str_s(0, ST_DOF_APERT
 b.b("wl_next")
 # 1..6 (evdev 2..7) -> live switch Layer 2 color-grade preset (0=off .. 5=emerald)!
 b.label("wl_k_num")
-b.cmp_imm(0, 2, w=True); b.bcc("lo", "wl_next")
-b.cmp_imm(0, 7, w=True); b.bcc("hi", "wl_next")
+b.cmp_imm(0, 2, w=True); b.bcc("lo", "wl_k_lua_fwd")
+b.cmp_imm(0, 7, w=True); b.bcc("hi", "wl_k_lua_fwd")
 b.sub_imm(2, 0, 2, w=True); st_str(2, ST_GRADE_PRESET, w=True)
 st_str(31, ST_GRADE_OV_MASK, w=True)
 b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
 b.bl("init_grade_params")
+b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16)
+b.b("wl_next")
+# Any other key press (e.g. V=47 Moon Gravity, G=34 Concussion Grenade, custom Lua mods!) -> Lua on_key(keycode)!
+b.label("wl_k_lua_fwd")
+st_ldr(2, ST_LUA_ON, w=True); b.cbz(2, "wl_next")
+b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
+b.bl("lua_call_key")
 b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16)
 b.b("wl_next")
 
@@ -6700,6 +6806,7 @@ rostr("str_title_mid",   " | ")
 rostr("str_title_sfx",   " FPS")
 rostr("str_hud_mid",     " FPS | ")
 rostr("str_hud_sfx",     " ms")
+rostr("str_hud_pts",     " PTS")
 rostr("str_crc_pfx",     "CRC32C=0x")
 
 b.align(4)
@@ -6723,6 +6830,8 @@ GLYPHS = [
     [0x00,0x00,0x00,0x00,0x00,0x00,0x00], # ' ' (15)
     [0x00,0x00,0x00,0x00,0x00,0x0C,0x0C], # '.' (16)
     [0x04,0x04,0x04,0x04,0x04,0x04,0x04], # '|' (17)
+    [0x1F,0x04,0x04,0x04,0x04,0x04,0x04], # T (18)
+    [0x00,0x00,0x11,0x0A,0x04,0x0A,0x11], # x (19)
 ]
 b.data(bytes(byte for g in GLYPHS for byte in g), "5x7 HUD glyph table")
 b.align(8)

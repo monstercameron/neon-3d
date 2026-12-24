@@ -857,3 +857,25 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
 ### 8. Shell & CLI Gotchas Worth Remembering
 - **`pkill -f neon3d_m1_obj` suicide:** Running `pkill -f <name>` inside a chained bash command whose own command string contains `<name>` kills the shell itself; always use `pkill -x <name>`.
 - **Single-byte CLI prefix dispatch:** Hand-rolled `--flag` dispatchers checking 1–2 characters can collide (`--obj` matched `o` → `--orm`; `--crc` matched `cr` → `--crouch`; `--bench 40` treated `40` as a positional `.obj` path). Always verify CLI flags against the exact parser table before trusting a surprising benchmark!
+
+---
+
+## 37. Pure-`zerolang` AArch64 Lua Register Bytecode VM (`NLUA`, `+4.7 KiB`) & Live FPS/ECS Gameplay APIs
+- **Architecture:** Native 18-core AArch64 machine-code engine (`build/neon3d_m1_obj`, `65,032 B`) paired with an embedded **32-bit register-based Lua bytecode VM (`scripts/emit_lua_vm.py`)** + offline **Lua-to-`.nlua` compiler (`scripts/luac_nlua.py`)**. Gameplay lives outside the engine in clean, readable Lua (`scripts/range_game.lua` → `assets/range_game.nlua`, `1,924 B`, `423` bytecode ops) with **zero GC pauses**, a `65,536`-op per-callback safety gas limit, and **live `F5` Hot-Reload** directly from disk while playing.
+- **VM & Memory Layout (`OFF_LUA_RAW = 0x55380000`, `OFF_LUA_VM = 0x553C0000`):**
+  - 25 register opcodes (`LOADK`, `MOV`, `GETG/SETG`, `GETARR/SETARR`, `ADD/SUB/MUL/DIV/MOD/NEG/NOT`, `EQ/NE/LT/LE`, `JMP/JZ/JNZ`, `CALL/RET`, `MATH`, `SYS`), `64`-level call stack, `1024`-float sliding register window, `256` globals, and `16 × 64`-float zero-GC flat Lua arrays.
+  - **29 Native `SYS` Engine APIs wired straight to AArch64 subsystems:**
+    - **`ecs.*` (0..11):** `count`, `get_mask`, `get_flags`, `get_pos`, `set_pos`, `get_vel`, `set_vel`, `get_angvel`, `set_angvel`, `set_rot_y`, `reset_entity`, `reset_all`.
+    - **`phys.*` (12..15):** `apply_impulse(eid, jx,jy,jz, rx,ry,rz)`, `explode(cx,cy,cz, radius, strength)` (3D radial Jolt shockwave!), `set_gravity(gy)`, `raycast(impulse) -> hit_eid`.
+    - **`fps.*` (16..23):** `get_pos`, `set_pos`, `get_look`, `set_look`, `set_recoil`, `trigger_muzzle`, `jump`, `is_key_down`.
+    - **`light.*` (24..26):** `set_pos(idx, x,y,z, r)`, `set_color(idx, r,g,b)` (applied via `LUA_LIGHT_OV` in `update_tiled_lights`), `spark(x,y,z, dur)`.
+    - **`hud.*` (27..28):** `set_score(score, combo)` (immediately refreshes top-right bitmap HUD with `| <SCORE> PTS [x<COMBO>]`), `set_mode(mode)` (tints HUD border violet in Moon Gravity!).
+- **Live Playable Lua Range (`scripts/range_game.lua`, `--lua assets/range_game.nlua`):**
+  - `on_init`, `on_update(dt, elapsed)`, `on_hit(eid, hx, hy, hz, is_target)`, `on_key(evdev_keycode)`.
+  - Moving swaying bullseye targets, `+100 × combo` target scoring with `3.5s` auto-respawn via `ecs.reset_entity(eid)`, `+25` explosive ammo crates (`phys.explode` chain reactions), emerald/gold dynamic range light flashes, **`V`** Moon Gravity toggle (`-2.8 m/s²`), **`G`** downrange concussion grenade, **`X`/`Backspace`** range + score reset, and **`F5`** live Lua bytecode hot-reload.
+- **Verification & Benchmarks (`1280×720`, `-j 12`, pure `zerolang`):**
+  - Binary: `build/neon3d_m1_obj` — **`65,032` bytes (`63.5 KiB`)**, `sha256:6873f2bc3cc6bacbf3df16c0dfac96d28c4cef0a217b28e56392548c54091ed5`, `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions**.
+  - **120-Frame Benchmark (`--fps --ecs --lua` Base):** **`164 FPS | 6.06 ms`**
+  - **120-Frame Benchmark (`--fps --ecs --lua --fx-ultra` Full AAA):** **`121 FPS | 8.21 ms`** (`< 0.05 ms/frame` Lua VM overhead!)
+  - **512×512 Ferrari Bit-Exact Regression Check:** `CRC32C=0x9c584b12` (100% bit-exact, caught and fixed a `w0` padding clobber in `hb_bdr` during visual review!).
+  - Visually verified live `25 PTS` HUD readout, radial Lua `phys.explode` crate blast, and swaying targets in `build/lua_fps_gameplay_hero.png` & `build/lua_fps_gameplay_sheet.png`.

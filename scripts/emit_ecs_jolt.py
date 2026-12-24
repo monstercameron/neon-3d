@@ -91,6 +91,8 @@ def emit_ecs_jolt_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST, OFF_VERTS
     ST_ACTION_CLIP = ST["ST_ACTION_CLIP"]
     ST_ACTION_T    = ST["ST_ACTION_T"]
     ST_NOODLE_VERTS= ST["ST_NOODLE_VERTS"]
+    ST_LAST_HIT_ID = ST["ST_LAST_HIT_ID"]
+    ST_LUA_ON      = ST["ST_LUA_ON"]
 
     def add_comp_ptr(xd, comp_off, x_eid, sh=4):
         """xd = arena + OFF_ECS_COMP + comp_off + (x_eid << sh). Clobbers x16."""
@@ -934,6 +936,7 @@ def emit_ecs_jolt_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST, OFF_VERTS
     b.add_imm(11, 11, 1); b.b("efr_lp")
 
     b.label("efr_hit_chk")
+    st_str(21, ST_LAST_HIT_ID, w=True) # expose hit_eid (-1 on miss) to Lua phys.raycast()!
     b.movn(0, 0, w=True); b.cmp_reg(21, 0, w=True); b.bcc("eq", "efr_ret")
     # Hit point P_hit = O + best_t * D -> s26, s27, s28
     b.fmadd(26, 19, 25, 16); b.fmadd(27, 20, 25, 17); b.fmadd(28, 21, 25, 18)
@@ -949,6 +952,11 @@ def emit_ecs_jolt_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST, OFF_VERTS
     b.fmul(1, 20, 29); b.load_f32(6, 2.6, tmp_w=0); b.fadd(1, 1, 6)
     b.fmul(2, 21, 29)
     b.mov(0, 21); b.bl("ecs_apply_impulse")
+    # Fire Lua on_hit(eid, hx, hy, hz, is_target) callback when a DYNAMIC entity is hit!
+    st_ldr(0, ST_LUA_ON, w=True); b.cbz(0, "efr_ret")
+    add_comp_ptr(1, ECS_VEL, 21, sh=4); b.ldr_s(0, 1, 12); b.fcmp_zero(0); b.bcc("le", "efr_ret")
+    b.mov(0, 21); b.fmov_s_s(0, 26); b.fmov_s_s(1, 27); b.fmov_s_s(2, 28)
+    b.bl("lua_call_hit")
 
     b.label("efr_ret")
     b.ldp_post(20, 21, 31, 16)
