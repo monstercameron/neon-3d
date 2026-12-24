@@ -1358,3 +1358,24 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
 - **Repository Hygiene & Public Polish:**
   - Wrote flagship public [README.md](file:///home/cam/Desktop/neon-3d/README.md) with the thesis synthesis, visual showcase table, causal precedence summary, full 360p→4K & subsystem benchmark tables, repo map, and exact reproduction commands.
   - Cleaned `~224 MB` of temporary uncompressed `.ppm` frame dumps and debug intermediates out of `build/` (`267 MB → 43 MB`), removed 11 unreferenced intermediate PNGs from git while preserving all `devlog.md`-referenced progression captures, and tightened [.gitignore](file:///home/cam/Desktop/neon-3d/.gitignore) for `site/dist*`, `build/*.ppm`, `build/dbg_*`, `*.tmp`, and `__pycache__/`.
+
+
+---
+
+## 56. 18-Core Hardware PMU Flamegraph & Flamegraph-Driven Silicon Optimization Pass (515 FPS 720p · 72 FPS Native 4K)
+
+- **18-Core Real Hardware PMU Sampling (`perf_event_open(PERF_COUNT_HW_CPU_CYCLES)`):**
+  - Built a per-CPU 18-ring-buffer hardware PMU sampler (`inherit=1, exclude_kernel=1, enable_on_exec=1`, `0` lost samples) capturing **425,305** baseline cycle samples (`108,704` steady-state @ 720p, `275,333` steady-state @ Native 4K UHD) symbolized directly against all `1,448` labels in [neon3d_m1_obj.hex](file:///home/cam/Desktop/neon-3d/src/aarch64/neon3d_m1_obj.hex).
+  - Built an interactive bottom-up **18-Core Oryon Silicon Flamegraph** + reactive **Frame Telemetry Inspector** + **All-18-Cores (`cpu0–cpu17`) Stacked Compute Breakdown** in [flamegraph.go](file:///home/cam/Desktop/neon-3d/site/ui/flamegraph.go) and deployed to `/#/uarch` on GitHub Pages.
+  - Filed upstream widget bug [GoWebFrameWidgets#328](https://github.com/monstercameron/GoWebFrameWidgets/issues/328) after verifying `Card`, `HoverCard`, and `Breadcrumbs` bypass `router.Link` in hash-mode subpath deployments.
+- **7 Flamegraph-Driven Optimizations (`+736 B` total → `98,768 B` ELF64, `0` undefined instructions, `zero lint-offsets` `ok: true`):**
+  1. **L2-Resident Half-Res FP16 Depth Pyramid (`OFF_DEPTH_HALF = 0x59200000`, `4.1 MiB` @ 4K):** Downsampled L1d-hot at `p4_tile_done` (`0.20%` cycle cost!) so `p9_tap` collapses `4× LDR Q (64B of 33.2 MiB DRAM) + 2× VUZP1 + 2× VFCVTN` into **1 single `LDR Q` (16B L2-hot FP16)** with `FCVTAS` rounded tap offsets → **P9 GTAO slashed 3.04× at 4K (`8.79% → 2.89%`, 29.5× ROI!)** and **1.58× at 720p (`2.93% → 1.86%`)**.
+  2. **Always-Fused L1d-Hot Bloom Stage 0 (`p5_bloom0_one_tile` + `p6_mv_bloom` + `STNP Q`):** Enabled `ST_FUSED_BLOOM0` even when `ST_ANY_VEL != 0` or `ST_MUZZLE_T > 0`, re-extracting only the ~5% of blurred tiles at the end of `phase6_mblur` and running `splat_hdr_muzzle_bloom` right before Kawase Stage 1 → **completely eliminated the `Phase 10 Stage 0` barrier and 33.2 MiB 4K DRAM read (`Bloom 5.77% → 3.07%`, 1.88× faster!)**.
+  3. **Single-Load 4-Wide Shadow Block Fast-Path + Inlined Zero-BL Penumbra (`p4q_sh_same`):** When all 4 quad lanes map to the same integer shadow texel, loads the shared 4×4 shadow depth block ONCE (`4× LDR Q` into `v4..v7`), performs exact block min/max early-exit (instant `1.0` or `0.0`), and evaluates penumbra directly in registers via `FMLS V1.4S, V1.4S, V11.S[lane]` (`0` loads, `0` `BL`/`RET`) → **`sample_shadow_pcf` cut 1.72× at 4K (`4.86% → 2.83%`)**.
+  4. **Linear `VFADD` Depth Stepping + Post-Increment Running Pointers (`p4_vx`):** Replaced the 9-cycle `vfmul+vfmla+vfmla` chain and reg-indexed memory ops with `vfadd(4, 4, 18)` + running pointers `x16/x17` → **P4 Raster cut 1.20× at 720p (`6.45% → 5.39%`) and 1.17× at 4K (`7.73% → 6.63%`)**.
+  5. **Zero-SP-Shift `STP Q` / `LDP Q` + Hoisted Row Pointers & TBL Masks (`phase7_grade`):** Pre-allocated CAS scratch once in prologue (eliminating `sub/add sp` pipeline flushes per 8px), hoisted `KB_SUM_RB`/`KB_SUM_G`, hoisted `OFF_GTAO_HALF` and `OFF_BLOOM_0` row pointers once per scanline, and fused Bloom0 loads into `LDP Q, Q`.
+  6. **Separable 2D 3×3 Min/Max + 4K `LDNP Q` History Streaming (`p5s_x`):** Replaced 9 unaligned loads + 48 NEON ops per 8px with vertical-then-horizontal 3-tap min/max (`3× LDP Q, Q + 3× LDR D`, 42% fewer NEON ops, 100% bit-exact) + non-temporal `LDNP Q` / `STNP Q` on 4K history buffers.
+  7. **3-Channel Interleaved FP16 ACES (`p4q8_aces`) + Hoisted Light Constants (`p4q_lights`):** Interleaved R/G/B FP16 ACES+Gamma across all 4 Oryon FP16 pipes with `STP Q` pair store, and hoisted 5 loop-invariant constants out of `p4q_dl_grp` (`0 / 921,600` differing pixels).
+- **Verified Interleaved A/B Results (`9/9` wins, `sha256:7697452e412f...`, `98,768 B`):**
+  - **720p Ultra (`1280×720 --fx-ultra -j 17`):** `472–486 FPS` (`2.11 ms`) → **`496–515 FPS` (`1.93 ms` peak, `+5.0–7.1%`)**.
+  - **Native 4K UHD (`3840×2160 --fx-ultra -j 17`):** `62–65 FPS` (`16.11 ms`) → **`67.7–72 FPS` (`13.84 ms` peak, `+6.5–9.1%`)**.
