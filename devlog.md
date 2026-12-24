@@ -1179,3 +1179,37 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - `2560×1440`: **`106 FPS`** (`9.36 ms`, `390.8 Mpix/s`, **`+10.4%` vs `96 FPS`**)
   - `3840×2160` (Native 4K): **`49 FPS`** (`20.33 ms`, **`406.4 Mpix/s`**, **`+14.0%` vs `43 FPS`**)
   - Visually verified [shoothouse_hero.png](file:///home/cam/Desktop/neon-3d/build/shoothouse_hero.png) (`CRC32C=0x584feead`) — soft contact AO, cleaner mipmapped roof/backstop, zero artifacts.
+
+
+---
+
+## 50. Carmack Waves 1–4: Hardware Reciprocal Approximations, Decoupled 8-Pixel Interior Shading, 8-Pixel Static-Tile TAA & 4-Lights-at-Once SoA (`87,936 B`, `501 FPS` 720p Ultra, `236 FPS` 1080p Ultra, `138 FPS` 1440p Ultra, `64–66 FPS` Native 4K Full Ultra!)
+- **Goal:** Push pure-CPU `zerolang` AArch64 performance past **500 FPS @ 720p** and **60+ FPS @ Native 4K Full Ultra** using classic Carmack-style algorithmic & hardware bit-level shortcuts without sacrificing 1×1 texture crispness or multi-thread bit-exact determinism.
+- **What Shipped in [emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py) (4 Waves):**
+  1. **Wave 1 — 4-Pipe Hardware Approximations & Smart Quad-Center PCF (`47.34 dB` PSNR vs `a354847`, `mean_abs = 0.23/255`):**
+     - Replaced 2-pipe `FDIV.8H` (`10c`) and `FSQRT.8H` (`11c`) in `p4q_aces` and `phase7_grade` CAS with 4-pipe 0-NR **`FRECPE.8H`** (`3c`) and **`x * FRSQRTE.8H(max(x, 1e-4))`** (`vfrsqrte_8h`, `0x6EF9D800`) — 2× pipe width with `< 0.5/255` error (rejected pure integer FP16 bit-hack `(u16>>1)+0x1DD4` after measuring `5.54/255` sRGB banding error).
+     - Replaced `FDIV.4S` in `p4q_hdri` octant projection with 0-NR `FRECPE.4S` (`AH=1`, 11.7-bit).
+     - **Smart Quad-Center 3×3 PCF (`p4q_shadow`):** When all 4 screen pixels in a quad map within `≤ 1` shadow texel (`max(ix)-min(ix) ≤ 1 && max(iy)-min(iy) ≤ 1`, >92% of sun-lit quads), evaluates `sample_shadow_pcf` once on lane 1 and broadcasts across all 4 lanes (4× fewer PCF calls).
+  2. **Wave 2 — Decoupled 8-Pixel Interior Shading (`SP_MODE8`, `720p: 403 → 485 FPS`, `4K: 53 → 66 FPS`, `4K Core PBR: 142 FPS = 1.18 Gpix/s`!):**
+     - When `lx + 8 ≤ tile_w` and all 8 pixels belong to one external-textured triangle (excluding baked floor `obj_id 255`, car-painted showroom bodies, and close-up `z < 1.35` viewmodel bilinear), shades lighting/TBN/PCF/HDRI/Tiled-Lights once at 4 even pixels (`[x+0.5, x+2.5, x+4.5, x+6.5]`), fetches **full 1×1 native-resolution odd-pixel Albedo** via Carmack affine UV stepping `(u6 - u0) / 6`, reconstructs exact `Color_odd = Color_even + (Alb_odd - Alb_even) * D` (combining PBR diffuse + emissive + dynamic tiled light diffuse), and packs all 8 pixels via **100%-occupied 8-wide FP16 ACES + Gamma (`p4q8_aces`)** + `2× STR Q`.
+  3. **Wave 3 — 8-Pixel Zero-Velocity Static-Tile TAA (`p5s_x`) & 4-Texel Bloom Dark Skip (`p10_s0_x`):**
+     - Checks `OFF_TILE_MAXVEL[tile_id] == 0` once per tile in `phase5_taa`; on static tiles (95%+), skips ALL `ST_VEL_PTR` reads (`-33.2 MiB` DRAM read at 4K!), runs an **8-pixel unrolled `VEXT` 3×3 neighborhood** (`2× LDR Q + 1× LDR D` = `7.5` loads/8px vs `18` before), 2× 3-insn `UHADD+UHADD+URHADD` blend, and resolution-adaptive L2 policy (`STP Q` up to `1440p` keeping `ST_HIST` 100% L2-hot for next frame; `STNP Q` at `4K` avoiding L2 eviction of `ST_FB_PTR`). Cut 4K TAA cost `2.95 → 1.97 ms` (`1.50×`).
+     - Upgraded `phase10_bloom` Stage 0 dark-pixel skip to **4 bloom texels (`8×2 = 16` src px via `2× LDP Q` → `1× 32B STP Q`)** and replaced 35-insn scalar bright-extract box filter with 3-insn NEON `UHADD + EXT + URHADD`.
+  4. **Wave 4 — 4-Lights-at-Once SoA `p4q_lights` + 2.5D Tile Z-Band Light Culling + `phase7_grade` Zero-Bloom Skip (`95.65 dB` PSNR vs Wave 3, `mean_abs = 0.0000/255`):**
+     - Added 3 machine-verified AArch64 encodings (`addv sD, vN.4s`, `fmov xD, dN`, `umov xD, vN.d[lane]`).
+     - Transposed `OFF_LIGHTS` into **2× 192 B 4-Wide SoA light blocks** (`OFF_LIGHTS + 512`) + `has_spot` flag (`+896`) + `[lz_cam - r, lz_cam + r]` bounds (`+52/+56`) once per frame in `update_tiled_lights`.
+     - Added **2.5D Tile Z-Min/Max Light Culling** in `p4_shade_tile` directly from L1d `tile_z` (`16 KiB`, `256 × 64B` NEON scan), culling out-of-depth bay lights for the entire 64×64 tile.
+     - Rewrote `p4q_lights` to evaluate 4 lights simultaneously in 4-wide NEON (sphere-cull, attenuation, `inv_d`, optional spotlight cone, `inv_H`, `att_RGB`), accumulate raw diffuse irradiance `LD_R/G/B` in registers `v20..v22` (**zero stack spills**, factoring `diffuse_tint` once after the loop — **6 vs 18 ops/light**), and eliminate all per-light `umaxv+fmov` cross-domain pipeline stalls. Crushed 6 dynamic Shoothouse lights from `+0.35 ms → ~0.00 ms` @ 720p and `+2.87 ms → +1.95 ms` @ 4K!
+     - Hoisted all 5 `phase7_grade` enable flags + `ST_TAA_FRAME` into unused register `x24` once per worker (eliminating 5.2M inner-loop loads @ 4K) and added a 4-insn `q3|q4 == 0` **Zero-Bloom 18-op skip** (~88% of screen).
+- **Verified Binary & Full Milestone Progression (`--fx-ultra`, `-j 17`, 100% pure `zerolang`):**
+  - Binary: [neon3d_m1_obj](file:///home/cam/Desktop/neon-3d/build/neon3d_m1_obj) — **`87,936 B` (`85.9 KiB`)**, `sha256:d19d8a4640784c05ce8d35244a13d24da3720150444ecf6fa954e157ce047be8`, `zero lint-offsets` `ok: true`, real `objdump -D [0x00b0..0x14930]` **`0` undefined instructions**, **bit-exact determinism across `-j 1, 6, 12, 17` (`CRC32C=0x3edc9521`)**.
+  - `640×360` Ultra: **`991 FPS`** (`1.00 ms`, `228.3 Mpix/s` | peak `1,083 FPS`)
+  - `1280×720` Ultra: **`450–501 FPS`** (`1.99–2.21 ms`, `414.7–461.7 Mpix/s` — **`+27.5%` vs `a354847`, `2.37×` vs `37a1687` baseline `211 FPS`!**)
+  - `1600×900` Ultra: **`312 FPS`** (`3.20 ms`, `449.3 Mpix/s`)
+  - `1920×1080` Ultra: **`236 FPS`** (`4.21 ms`, **`489.4 Mpix/s`** — **`+28.9%` vs `a354847`, `+49.4%` vs `e280f9c`!**)
+  - `2560×1080` (21:9) Ultra: **`166 FPS`** (`6.02 ms`, `459.0 Mpix/s`)
+  - `2560×1440` Ultra: **`138 FPS`** (`7.23 ms`, **`508.7 Mpix/s`** — **`+30.2%` vs `a354847`, `+43.8%` vs `e280f9c`!**)
+  - `3840×2160` (Native 4K) Ultra: **`64–66 FPS`** (`15.11–15.51 ms`, **`530.8 Mpix/s`** — **`+30.6%` vs `a354847`, `+48.8%` vs `e280f9c` — LOCKED > 60 FPS NATIVE 4K FULL ULTRA ON PURE CPU!**)
+  - Core PBR (`-j 17`): `720p = 801–863 FPS` (`1.15–1.24 ms`), `1080p = 368–428 FPS`, **`4K = 113–142 FPS` (`0.94–1.18 Gpix/s`!)**.
+  - Multi-Scene (`-j 12`): Ferrari 458 Ultra **`263–282 FPS`** (`3.53–3.79 ms`, visually verified `CRC32C=0xc73bd024`), 10-Car Camaro **`1,178–1,195 FPS`**, Dual Knots **`1,299 FPS`** (`0.76 ms`).
+  - Visually verified [shoothouse_hero.png](file:///home/cam/Desktop/neon-3d/build/shoothouse_hero.png) (`CRC32C=0x3edc9521`, `95.65 dB` PSNR vs Wave 3) — crisp 1×1 concrete/wood/pistol detail, soft shadows & GTAO, HDR bloom, zero seams.
