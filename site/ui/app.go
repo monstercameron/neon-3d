@@ -173,14 +173,14 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 				Title:   kit.Lit("Qualcomm Oryon 18-Core CPU uArch ->"),
 				Tone:    widgets.ToneInfo,
 				Href:    "#/uarch",
-				Text:    kit.Lit("Interactive 18-core hardware PMU flamegraph (720p & Native 4K, 425k cycle samples) & per-core stacked compute breakdown, Prime vs Perf 2x pipe asymmetry, 256 KiB vs 64 KiB L1d cliffs, SME 6x contention, FDIV.4S vs 1-NR bombshell, and 24-instruction PMU matrix."),
+				Text:    kit.Lit("Interactive 18-core silicon die/cluster/cache topology graph (inspect cores, measure hops, overlay NEON-3D phases), 18-core hardware PMU flamegraph (425k samples), Prime vs Perf 2x asymmetry, 256 KiB vs 64 KiB L1d cliffs, SME contention, FDIV.4S vs 1-NR, and 24-instruction PMU matrix."),
 			},
 			{
 				Eyebrow: kit.Lit("DEDICATED PAGE · CROSS-SILICON PROBE"),
 				Title:   kit.Lit("NVIDIA RTX Spark N1X 20-Core CPU uArch ->"),
 				Tone:    widgets.ToneWarning,
 				Href:    "#/n1x",
-				Text:    kit.Lit("Interactive 20-core PC-sampled flamegraph (288.5k samples, 4-mode DSU scheduler), 10x X925 + 10x A725 3x SIMD asymmetry, asymmetric 8/16 MiB L3 cliffs, 20x20 inter-cluster 220 ns bounce heatmap, 102-instruction ISA matrix, Tasks B–H, and Waves 1–9 (862 FPS 360p / 362 FPS 720p / 62 FPS 4K, +47.6%)."),
+				Text:    kit.Lit("Interactive 20-core silicon die/cluster/cache topology graph (clickable 20x20 hop arcs + 4-mode DSU phase overlay), 20-core PC-sampled flamegraph (288.5k samples), asymmetric 8/16 MiB L3 cliffs, 220 ns bounce heatmap, 102-instruction ISA matrix, Tasks B–H, and Waves 1–9 (862/362/62 FPS)."),
 			},
 			{
 				Eyebrow: kit.Lit("DEDICATED PAGE · OS DISPLAY & INPUT HOOKS"),

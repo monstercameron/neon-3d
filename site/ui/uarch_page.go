@@ -178,6 +178,7 @@ func uarchPage(ctx context.Context, rc *router.Context) h.Node {
 				Items: []func(context.Context) h.Node{
 					uarchHeaderSection,
 					uarchStatStrip,
+					oryonTopologySection,
 					uarchFlamegraphSection,
 					uarchAsymmetryAndCacheSection,
 					uarchBandwidthAndSMESection,

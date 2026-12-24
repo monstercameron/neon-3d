@@ -68,6 +68,7 @@ func n1xUarchPage(ctx context.Context, rc *router.Context) h.Node {
 				Items: []func(context.Context) h.Node{
 					n1xHeaderSection,
 					n1xStatStrip,
+					n1xTopologySection,
 					n1xFlamegraphSection,
 					n1xAsymmetryAndCacheSection,
 					n1xBandwidthAndInterconnectSection,
