@@ -1109,3 +1109,50 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   8. **`STNP Q` Non-Temporal Stores (`1.25×` FB + hot texture re-read, `1.81×` raw DRAM store BW)** & **1-Reg `TBL` XRGB8888 Unpack/Pack (`1.21×` / `1.17×`)**.
   9. **Empirically Proven Traps to SKIP:** `LD4/ST4.16B` (`0.86–0.90×` slower than `LDR/STR Q`), 3/4-reg `TBL` (`3×` slower than 1/2-reg `TBL`), Streaming SVE (`0.64×` slower than 4-pipe NEON + `64.7c` `SMSTART/SMSTOP`), SVE2 `LD1W` gather (`3.04 c/op`), and `EOR3` grain hash (`0.92×`).
 - **58 Machine-Verified (`as` + `objdump -d`) AArch64 32-Bit Encodings** documented in Section 4 of [oryon_isa_matrix.md](file:///home/cam/Desktop/neon-3d/docs/oryon_isa_matrix.md), ready to drop straight into `A64HexBuilder`.
+
+
+---
+
+## 48. Max-Performance Oryon ISA & 18-Core L2 Cluster-Sticky Optimization Campaign (`79,800 B`, `322 FPS` Full Shoothouse `--fx-ultra`!, `513 FPS` Core PBR!, `1,270 FPS` 10-Car Camaro!)
+- **Executed Waves 1 → 4B** applying our PMU-calibrated [Oryon ISA Matrix](file:///home/cam/Desktop/neon-3d/docs/oryon_isa_matrix.md) and [18-Core Inter-Core Scaling Research](file:///home/cam/Desktop/neon-3d/devlog.md#L1035-L1052) across the entire pure-`zerolang` AArch64 emitter ([emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py)):
+  - **Wave 1 — ISA Matrix Quick Wins (`220 → 224 FPS` `-j 12`):**
+    - Added 30+ machine-verified AArch64 encodings to `A64HexBuilder` (`DC ZVA`, `STNP Q`, `LDNP Q`, `UHADD.16B`, `URHADD.16B`, `FDIV.4S`, full FP16 `.8H` arithmetic/compare/sqrt/div/cvt, `UQXTN/2`, `AESE`/`AESMC`, `LDR D`).
+    - Set `FPCR |= 0x01080002` (`AH=1` RPRES + `FZ=1` + `FZ16=1`, zero subnormal stalls) on every thread.
+    - Upgraded `p4_clr_l1` (32 KiB L1d tile clear) to 4× unrolled hardware `DC ZVA` (`64 B/line`).
+    - Upgraded `v_rcp` to 1-instruction `FDIV.4S` (`8c` vs `11c`, 0 ULP exact) + 1-insn `FDIV.4S` in GGX and HDRI octant.
+    - Upgraded `p4q_aces` to **8-wide FP16 (`.8H`) ACES Filmic + `FDIV.8H` + `FSQRT.8H` + `UQXTN` + 1-reg `TBL` pack** (2× `FSQRT.8H` instead of 3× `FSQRT.4S`).
+    - Upgraded `phase5_taa` to the exhaustively proved **0/255 bit-exact 3-instruction `UHADD + UHADD + URHADD`** 1/8 temporal blend.
+  - **Wave 2 — Full 8-Wide FP16 Post-FX & `RGBA16F` Bloom Pyramid (`224 → 243 FPS` `-j 12`):**
+    - Converted `phase9_gtao` to full **8-wide FP16 `.8H`** (8 px/iter, 1-reg `TBL` unpack/pack, 8-px sky & zero-occlusion early skips — cut GTAO cost in half).
+    - Converted `OFF_BLOOM_0/1/2` (`phase10_bloom` + `splat_hdr_muzzle_bloom` + `phase7_grade` Bloom fuse) from `RGBA32F` to **`RGBA16F` (`8 B/texel`, half RAM bandwidth `3.68 → 1.84 MiB`)**, 2-texel-per-iter 8-wide FP16 Kawase downsample/upsample, and zero-`FCVTL` direct `.8H` `TBL` fusion in Phase 7.
+    - Converted `phase7_grade` to full **8-wide FP16 `.8H`** (8 px/iter across Unpack, CA, CAS with `VEXT` horizontal neighbor reuse cutting 8→6 loads + single `FSQRT.8H`, Bloom, Exposure, Rec.709 Luma, Saturation, Split-Toning, Contrast, Vignette, hardware **2-round `AESE+AESMC` ×2** 128-bit avalanche film grain, and 2× 1-reg `TBL` pack).
+  - **Wave 3 — Phase 4 Shading Core & Quad-PCF (`243 → 253 FPS` `-j 12`, `261 FPS` `-j 14`):**
+    - **100% bit-exact shadowed-quad Sun-GGX skip** (`fmaxv_4s(NdotL*vis) <= 0` skips `H = V+L`, `v_norm3`, `NdotH`, `GGX`, `FDIV.4S` on ~90% of enclosed shoothouse quads).
+    - **Zero-RMW homogeneous-quad commits** (`TCQ_FULL` computed once per quad in `p4q_tri`, skipping `ldr_q_reg + vbsl` for depth, velocity, and color — saves `11.04 MiB/frame` of RFO reads).
+    - Early-skip procedural micro-bump (`bump == 128`) and flat TBN (`0xFFFF8080`) BEFORE running 24 TBN + `rsqrt` instructions; 0-NR `v_norm3_fast` (`FRSQRTE`, `AH=1`, 3c lat).
+    - **Fast 6-load `EXT`-shifted 4-pixel Quad-PCF** in `p4q_shadow` (0 `bl/ret`, 100% bit-exact on contiguous in-bounds quads).
+  - **Wave 4A + 4B — Prime-First 3-Cluster Affinity, Single-Word Atomic Cluster-Sticky Work-Stealing, Algebraic Omni Lights & Streaming Stores (`253 → 322 FPS` `-j 17`!!):**
+    - **Prime-First 3-Cluster Affinity Pinning (`pin_thread_core`):** Pins `tid 0..5 → 0x00FC0` (Cluster 1 Prime, L2 #1), `tid 6..11 → 0x3F000` (Cluster 2 Prime, L2 #2), `tid 12..17 → 0x0003F` (Cluster 0 Perf, L2 #0) — eliminates EEVDF placing `-j 12` workers on `0.63×` Perf cores.
+    - **Cluster-Sticky Speed-Weighted Band Scheduling + Local-First Work-Stealing (`OFF_CL_QUEUES = 0x11301000`, 3 × 64B isolated queues):** Partitions work items across clusters weighted by Oryon real throughput (`Prime=10, Perf=6`), keeping each screen band hot in the exact same L2 cluster across Phases 4 → 5 → 6 → 9 → 7. Packs `(epoch[23:0]<<40 | end_c[19:0]<<20 | next_idx[19:0])` into **one single atomic 64-bit `CASAL`/`STLR` word** (zero torn-read race; verified **20/20** rapid `-j 17`/`-j 18` stress test passes!).
+    - **Algebraic Omni-Light Blinn-Phong Identity (`p4q_lights`):** Since `|L|=1` and `V=(0,0,-1)`, `|L + V|² = 2 - 2·L.z` and `dot(L + V, N) = NdotL - N.z` — eliminates 14 instructions & 20c latency per light × 5 indoor bay lights (**70 insns/quad**) plus 0-NR `FRSQRTE` (`AH=1`) and zero redundant `spot_cos` load, mathematically identical on every lit lane.
+    - **Shared 4×4-Morton Block Coords** in `p4q_tx_bil` (`-55%` Morton ops on close-up pistol/gloves), **6-load `VEXT` 3×3 neighborhood** in `phase5_taa` (`-33%` loads, cutting TAA `0.43 → 0.29 ms`), **hoisted FP16 uniforms + `STNP Q` non-temporal streaming stores** in `phase7_grade` (zero L2 pollution), empty shadow-band skip in `phase3_shadow`, and **507 lines of unreachable dead scalar Phase 4 purged** (`-4.7 KiB` L1i shrink!).
+- **Hard-Won Bug Catches During Verification:**
+  - Caught `pin_thread_core` clobbering `x0` (`tid`) with `MRS FPCR`, initially pinning all 18 threads to Perf Cluster 0 (`53 FPS`) → fixed using scratch `x4/x5`.
+  - Caught torn `end_c` vs `ticket` race on rapid `-j 17` Core PBR transitions (`2,000+ epochs/sec`) → fused `(epoch, end_c, idx)` into a single 64-bit atomic word (**20/20 stress pass**).
+  - Caught faint vertical striping from 1-round `AESE+AESMC` film grain via high-res visual inspection of Ferrari sky → upgraded to full 2-round `AESE+AESMC` ×2 (**100% silky isotropic grain**, zero stripes).
+- **Verified Final Binary & Multi-Scene Benchmarks (`1280×720`, 100% pure `zerolang`):**
+  - Binary: [neon3d_m1_obj](file:///home/cam/Desktop/neon-3d/build/neon3d_m1_obj) — **`79,800 B` (`77.9 KiB`, `-3,360 B` smaller than `37a1687`!)**, `sha256:14d33cadd7c80f63ee95e9d45041b8ed8dcfca2982bd54de7abad0d4934b0116`, `zero lint-offsets` `ok: true`, real `objdump -D` **`0` undefined AArch64 instructions**, **bit-exact determinism across `-j 1, 12, 17` (`CRC32C=0x46a6721a`)**.
+  - **Shoothouse Full `--fx-ultra` Scaling (`1280×720`, 103 ECS entities, 100% covered pixels):**
+    - `-j 1`: `24 FPS | 41.63 ms`
+    - `-j 6`: `145 FPS | 6.87 ms` (`6.04×`)
+    - `-j 12`: **`279 FPS | 3.57 ms`** (`+26.8%` vs `220 FPS` baseline)
+    - `-j 14`: **`282 FPS | 3.54 ms`** (`+33.6%` vs `211 FPS` baseline)
+    - **`-j 17`: `322 FPS | 3.10 ms` (`13.4×` multi-core scaling, `+52.6%` / `1.53×` vs `211 FPS` baseline!!)**
+    - `-j 18`: `291 FPS | 3.42 ms`
+  - **Multi-Scene Suite (`1280×720`):**
+    - **Shoothouse Core PBR (`-j 17`):** **`513 FPS | 1.94 ms`** (`-j 12`: `459 FPS | 2.17 ms`)
+    - **Shoothouse `+TAA` (`-j 17`):** **`422 FPS | 2.36 ms`** (`-j 12`: `386 FPS | 2.59 ms`)
+    - **Ferrari 458 (`360k` tris) `--fx-ultra` (`-j 12`):** **`277 FPS | 3.60 ms`** (**`99.7M tris/sec`** with full post-FX!)
+    - **10-Car Camaro Fleet (`-j 12`):** **`1,270 FPS | 0.78 ms`**
+    - **Dual Torus Knots (`-j 12`):** **`1,162 FPS | 0.86 ms`**
+  - Visually verified [shoothouse_hero.png](file:///home/cam/Desktop/neon-3d/build/shoothouse_hero.png) (`CRC32C=0x46a6721a`) and Ferrari 458 `--fx-ultra` (`CRC32C=0x14c7bd37`) — crisp, seamless, zero striping, zero artifacts.

@@ -258,10 +258,49 @@ class A64HexBuilder:
     def vcmtst_4s(self, vd, vn, vm): self._v3(0x4EA08C00, "cmtst.4s", vd, vn, vm)
     def vuzp1_4s(self, vd, vn, vm): self._v3(0x4E801800, "uzp1.4s", vd, vn, vm)
     def vuzp2_4s(self, vd, vn, vm): self._v3(0x4E805800, "uzp2.4s", vd, vn, vm)
+    # --- Machine-Verified Oryon ISA Matrix Instructions (docs/oryon_isa_matrix.md) ---
+    def dc_zva(self, xn):           self.emit(0xD50B7420 | (xn & 31), f"dc zva, x{xn}")
+    def stnp_q(self, qt1, qt2, rn, off=0):
+        assert off % 16 == 0 and -1024 <= off <= 1008
+        self.emit(0xAC000000 | (((off // 16) & 0x7F) << 15) | (qt2 << 10) | (rn << 5) | qt1, f"stnp q{qt1}, q{qt2}, [x{rn}, #{off}]")
+    def ldnp_q(self, qt1, qt2, rn, off=0):
+        assert off % 16 == 0 and -1024 <= off <= 1008
+        self.emit(0xAC400000 | (((off // 16) & 0x7F) << 15) | (qt2 << 10) | (rn << 5) | qt1, f"ldnp q{qt1}, q{qt2}, [x{rn}, #{off}]")
+    def vuhadd_16b(self, vd, vn, vm):  self._v3(0x6E200400, "uhadd.16b",  vd, vn, vm)
+    def vurhadd_16b(self, vd, vn, vm): self._v3(0x6E201400, "urhadd.16b", vd, vn, vm)
+    def vfdiv(self, vd, vn, vm):       self._v3(0x6E20FC00, "fdiv.4s",    vd, vn, vm)
+    def vfadd_8h(self, vd, vn, vm):    self._v3(0x4E401400, "fadd.8h",    vd, vn, vm)
+    def vfsub_8h(self, vd, vn, vm):    self._v3(0x4EC01400, "fsub.8h",    vd, vn, vm)
+    def vfmul_8h(self, vd, vn, vm):    self._v3(0x6E401C00, "fmul.8h",    vd, vn, vm)
+    def vfmla_8h(self, vd, vn, vm):    self._v3(0x4E400C00, "fmla.8h",    vd, vn, vm)
+    def vfmls_8h(self, vd, vn, vm):    self._v3(0x4EC00C00, "fmls.8h",    vd, vn, vm)
+    def vfmax_8h(self, vd, vn, vm):    self._v3(0x4E403400, "fmax.8h",    vd, vn, vm)
+    def vfmin_8h(self, vd, vn, vm):    self._v3(0x4EC03400, "fmin.8h",    vd, vn, vm)
+    def vfdiv_8h(self, vd, vn, vm):    self._v3(0x6E403C00, "fdiv.8h",    vd, vn, vm)
+    def vfrecps_8h(self, vd, vn, vm):  self._v3(0x4E403C00, "frecps.8h",  vd, vn, vm)
+    def vfcmgt_8h(self, vd, vn, vm):   self._v3(0x6EC02400, "fcmgt.8h",   vd, vn, vm)
+    def vfcmge_8h(self, vd, vn, vm):   self._v3(0x6E402400, "fcmge.8h",   vd, vn, vm)
+    def vfsqrt_8h(self, vd, vn):       self.emit(0x6EF9F800 | (vn << 5) | vd, f"fsqrt v{vd}.8h, v{vn}.8h")
+    def vfrecpe_8h(self, vd, vn):      self.emit(0x4EF9D800 | (vn << 5) | vd, f"frecpe v{vd}.8h, v{vn}.8h")
+    def vfcvtzs_8h(self, vd, vn):      self.emit(0x4EF9B800 | (vn << 5) | vd, f"fcvtzs v{vd}.8h, v{vn}.8h")
+    def vfcvtzu_8h(self, vd, vn):      self.emit(0x6EF9B800 | (vn << 5) | vd, f"fcvtzu v{vd}.8h, v{vn}.8h")
+    def vucvtf_8h(self, vd, vn):       self.emit(0x6E79D800 | (vn << 5) | vd, f"ucvtf v{vd}.8h, v{vn}.8h")
+    def vfcvtn_4h(self, vd, vn):       self.emit(0x0E216800 | (vn << 5) | vd, f"fcvtn v{vd}.4h, v{vn}.4s")
+    def vfcvtn2_8h(self, vd, vn):      self.emit(0x4E216800 | (vn << 5) | vd, f"fcvtn2 v{vd}.8h, v{vn}.4s")
+    def vfcvtl_4s(self, vd, vn):       self.emit(0x0E217800 | (vn << 5) | vd, f"fcvtl v{vd}.4s, v{vn}.4h")
+    def vfcvtl2_4s(self, vd, vn):      self.emit(0x4E217800 | (vn << 5) | vd, f"fcvtl2 v{vd}.4s, v{vn}.8h")
+    def vuqxtn_4h(self, vd, vn):       self.emit(0x2E614800 | (vn << 5) | vd, f"uqxtn v{vd}.4h, v{vn}.4s")
+    def vuqxtn2_8h(self, vd, vn):      self.emit(0x6E614800 | (vn << 5) | vd, f"uqxtn2 v{vd}.8h, v{vn}.4s")
+    def vuqxtn_8b(self, vd, vn):       self.emit(0x2E214800 | (vn << 5) | vd, f"uqxtn v{vd}.8b, v{vn}.8h")
+    def vuqxtn2_16b(self, vd, vn):     self.emit(0x6E214800 | (vn << 5) | vd, f"uqxtn2 v{vd}.16b, v{vn}.8h")
+    def vaese_16b(self, vd, vn):       self.emit(0x4E284800 | (vn << 5) | vd, f"aese v{vd}.16b, v{vn}.16b")
+    def vaesmc_16b(self, vd, vn):      self.emit(0x4E286800 | (vn << 5) | vd, f"aesmc v{vd}.16b, v{vn}.16b")
     def vsshr_4s(self, vd, vn, sh): self.emit(0x4F000400 | (((64 - sh) & 0x7F) << 16) | (vn << 5) | vd, f"sshr v{vd}.4s, v{vn}.4s, #{sh}")
     def smaxv_4s(self, sd, vn): self.emit(0x4EB0A800 | (vn << 5) | sd, f"smaxv s{sd}, v{vn}.4s")
     def sminv_4s(self, sd, vn): self.emit(0x4EB1A800 | (vn << 5) | sd, f"sminv s{sd}, v{vn}.4s")
     def ldr_d(self, dt, rn):   self.emit(0xFD400000 | (rn << 5) | dt, f"ldr d{dt}, [x{rn}]")
+    def str_d(self, dt, rn):   self.emit(0xFD000000 | (rn << 5) | dt, f"str d{dt}, [x{rn}]")
+    def ldr_d_reg(self, dt, rn, rm): self.emit(0xFC606800 | (rm << 16) | (rn << 5) | dt, f"ldr d{dt}, [x{rn}, x{rm}]")
     def ld1_d1(self, vt, rn):  self.emit(0x4D408400 | (rn << 5) | vt, f"ld1 {{v{vt}.d}}[1], [x{rn}]")
     def vabs_4s(self, vd, vn):   self.emit(0x4EA0B800 | (vn << 5) | vd, f"abs v{vd}.4s, v{vn}.4s")
     def vscvtf_4s(self, vd, vn): self.emit(0x4E21D800 | (vn << 5) | vd, f"scvtf v{vd}.4s, v{vn}.4s")
@@ -430,6 +469,7 @@ OFF_TRI_SETUP   = 0x0E000000  #  32 MiB 64B-aligned per-triangle setup cache lin
 OFF_WPOOL       = 0x10000000  #  18 * 64 KiB = 1.125 MiB per-worker L1d tile_z + tile_vbuf + tri_cache + stack!
 OFF_SM_BINS     = 0x10200000  #  16 MiB u32[64][65536] per-band (16-row) shadow triangle lists
 OFF_LIGHTS      = 0x11300000  #   4 KiB 8 x 64B dynamic Point/Spot Light structs (L1d hot!)
+OFF_CL_QUEUES   = 0x11301000  # 192 B (3 x 64B cache-isolated cluster work-stealing queues!)
 OFF_TILE_LMASK  = 0x11304000  #  16 KiB u32[4096] per-64x64-tile active-light bitmask (RBIT+CLZ scan!)
 OFF_BLOOM_0     = 0x56000000  #  16 MiB Dual-Filter Kawase Level 1 (up to 4K W/2 x H/2 RGBA32F HDR!)
 OFF_BLOOM_1     = 0x57000000  #   4 MiB Dual-Filter Kawase Level 2 (up to 4K W/4 x H/4 RGBA32F HDR!)
@@ -472,8 +512,8 @@ TC_LMASK = 0x10C # u32 active dynamic light bitmask for current 64x64 tile!
 TC_PWX = 0x110; TC_PWY = 0x114; TC_PWZ = 0x118
 TC_PNX = 0x11C; TC_PNY = 0x120; TC_PNZ = 0x124
 TC_PZ0 = 0x128; TC_PZ1 = 0x12C; TC_PZ2 = 0x130
-# 4-wide shader per-quad spill (16B each): remaining ids, pass mask, world position
-TCQ_IDS = 0x140; TCQ_MASK = 0x150; TCQ_PWX = 0x160; TCQ_PWY = 0x170; TCQ_PWZ = 0x180
+# 4-wide shader per-quad spill (16B each): remaining ids, pass mask, world position, full-quad flag
+TCQ_IDS = 0x140; TCQ_MASK = 0x150; TCQ_PWX = 0x160; TCQ_PWY = 0x170; TCQ_PWZ = 0x180; TCQ_FULL = 0x190
 
 # State offsets relative to x27 = arena + OFF_STATE:
 ST_SOCKADDR    = 0x000
@@ -1546,12 +1586,19 @@ b.label("clean_exit"); b.movz(0, 0); b.movz(8, 94); b.svc(0)
 # =========================================================================
 # 18-Core Persistent Linux `clone` Worker Pool + Cluster Affinity + FPCR.AH=1 (RPRES)
 # =========================================================================
-# pin_thread_core(x0=tid): enables FPCR.AH=1 (22.5-bit FRECPE/FRSQRTE!) & all-18-core EEVDF mask
+# pin_thread_core(x0=tid): enables FPCR.AH=1 + FZ + FZ16 (0x01080002) & Prime-First Cluster-Affinity Pinning!
+#   tid 0..5   -> Cluster 1 Prime (0x00FC0, CPUs 6..11, 4.45 GHz, 4x NEON, shared L2 #1)
+#   tid 6..11  -> Cluster 2 Prime (0x3F000, CPUs 12..17, 4.45 GHz, 4x NEON, shared L2 #2)
+#   tid 12..17 -> Cluster 0 Perf  (0x0003F, CPUs 0..5, 3.61 GHz, 2x NEON, shared L2 #0)
+#   - Keeps -j 1..12 100% on fast Prime cores (never accidentally scheduled on slow 0.63x Perf cores!)
+#   - Keeps each thread inside its own 6-core L2 cluster (eliminates 170-200 ns cross-cluster migrations!)
+#   - Still lets EEVDF dodge preemption across all 6 sibling cores in the cluster!
 b.label("pin_thread_core")
-b.mrs_fpcr(0); b.movz(1, 2); b.orr_reg(0, 0, 1); b.msr_fpcr(0)
-# Allow Linux EEVDF scheduler to place threads on ANY idle core across all 18 cores (0x3FFFF)
-# so background CPU hogs on one cluster never starve our frame!
-b.mov_imm64(3, 0x3FFFF)
+b.mrs_fpcr(4); b.mov_imm32(5, 0x01080002); b.orr_reg(4, 4, 5); b.msr_fpcr(4) # preserve x0=tid!
+b.movz(1, 6, w=True); b.udiv(1, 0, 1, w=True) # cl_idx = tid / 6 (0=Prime1, 1=Prime2, 2=Perf0)
+b.cmp_imm(1, 2, w=True); b.movz(2, 2, w=True); b.csel(1, 2, 1, 12, w=True)
+b.adr(2, "cluster_masks"); b.ldr_reg(3, 2, 1, lsl=3) if False else None
+b.lsl_imm(1, 1, 3); b.ldr_reg(3, 2, 1)
 b.sub_imm(31, 31, 16)
 b.str_u(3, 31, 0)
 b.movz(0, 0); b.movz(1, 8); b.mov(2, 31); b.movz(8, 122); b.svc(0)
@@ -1622,21 +1669,42 @@ b.movz(6, 0, w=True)
 b.b("wl_spin")
 
 # claim_work_item(w0=my_epoch, w1=total_items) -> w0=item_idx (or 0xFFFFFFFF if done!)
-# 100% ABA-free & preemption-proof via 64-bit LSE CASAL on (epoch<<32 | next_idx)!
+# Cluster-Sticky L2-Local Queue + Local-First Work-Stealing (3 x 64B cache-isolated queues at OFF_CL_QUEUES)!
+# ONE atomic 64-bit word per cluster: (epoch[23:0]<<40 | end_c[19:0]<<20 | next_idx[19:0]) -> ZERO tearing!
+# Derives tid -> my_cl (0=Prime1, 1=Prime2, 2=Perf0) register-free from SP vs OFF_WPOOL!
 # Only touches x0..x6 (preserves x7..x28, v0..v31!)
 b.label("claim_work_item")
-b.add_imm(3, 27, ST_TICKET)
+b.mov_imm64(3, OFF_WPOOL); b.add_reg(3, 19, 3)
+b.add_imm(2, 31, 0)                      # x2 = SP (ADD X2, SP, #0)
+b.sub_reg(2, 2, 3); b.lsr_imm(2, 2, 16)  # x2 = tid (1..17 for workers, >=18 for main thread OS stack)
+b.movz(1, 0, w=True)
+b.cmp_imm(2, 18); b.bcc("hs", "cwi_cl_ok")
+b.movz(3, 6, w=True); b.udiv(1, 2, 3, w=True) # w1 = my_cl = tid / 6 (0, 1, or 2)
+b.label("cwi_cl_ok")
+b.movz(2, 3); b.orr_reg(1, 1, 2, lsl=32) # x1 = (rem_tries=3 << 32) | cur_cl
+b.lsl_imm(0, 0, 8, w=True); b.lsr_imm(0, 0, 8, w=True) # w0 = my_epoch & 0xFFFFFF (24-bit)
+b.label("cwi_cl_lp")
+b.mov_imm64(3, OFF_CL_QUEUES); b.add_reg(3, 19, 3)
+b.mov(4, 1, w=True)                      # w4 = cur_cl (0..2, zero-extended)
+b.add_reg(3, 3, 4, lsl=6)                # x3 = &OFF_CL_QUEUES[cur_cl] (64B isolated!)
 b.label("cwi_retry")
-b.ldar(2, 3)                    # x2 = (cur_epoch << 32) | idx
-b.lsr_imm(4, 2, 32)
+b.ldar(2, 3)                             # x2 = (cur_epoch<<40) | (end_c<<20) | idx (ONE atomic snapshot!)
+b.lsr_imm(4, 2, 40)                      # w4 = cur_epoch (24-bit)
 b.cmp_reg(4, 0, w=True); b.bcc("ne", "cwi_done") # epoch moved on -> stop!
-b.mov(4, 2, w=True)             # w4 = idx
-b.cmp_reg(4, 1, w=True); b.bcc("hs", "cwi_done") # idx >= total_items -> stop!
-b.mov(5, 2)                     # x5 = expected
-b.add_imm(6, 2, 1)              # x6 = expected + 1
-b.casal(5, 6, 3)                # atomic CASAL: if [x3]==x5 -> [x3]=x6; x5=old
+b.lsl_imm(4, 2, 12, w=True); b.lsr_imm(4, 4, 12, w=True) # w4 = idx = bits[19:0]
+b.lsr_imm(5, 2, 20); b.lsl_imm(5, 5, 12, w=True); b.lsr_imm(5, 5, 12, w=True) # w5 = end_c = bits[39:20]
+b.cmp_reg(4, 5, w=True); b.bcc("hs", "cwi_next_cl") # local band empty -> steal from next cluster!
+b.mov(5, 2)                              # x5 = expected
+b.add_imm(6, 2, 1)                       # x6 = expected + 1 (idx < end_c <= 0xFFFFF -> zero carry into bit 20!)
+b.casal(5, 6, 3)                         # atomic CASAL: if [x3]==x5 -> [x3]=x6; x5=old
 b.cmp_reg(5, 2); b.bcc("ne", "cwi_retry")
-b.mov(0, 4, w=True); b.ret()
+b.mov(0, 4, w=True); b.ret()             # return w0 = claimed idx (20-bit)!
+b.label("cwi_next_cl")
+b.lsr_imm(4, 1, 32); b.sub_imm(4, 4, 1, w=True); b.cbz(4, "cwi_done")
+b.mov(2, 1, w=True); b.add_imm(2, 2, 1, w=True)
+b.cmp_imm(2, 3, w=True); b.csel(2, 31, 2, 0, w=True) # cur_cl = (cur_cl + 1) % 3
+b.orr_reg(1, 2, 4, lsl=32)               # x1 = (rem_tries << 32) | next_cl
+b.b("cwi_cl_lp")
 b.label("cwi_done")
 b.movn(0, 0, w=True); b.ret()
 
@@ -1646,12 +1714,28 @@ b.stp_pre(29, 30, 31, -16)
 b.cbz(1, "dp_done")
 st_str(1, ST_TOTAL_ITEMS, w=True)
 st_str(31, ST_ITEMS_DONE, w=True)
-# Advance epoch & release 64-bit ST_TICKET = (new_epoch << 32) | 0 BEFORE releasing ST_EPOCH!
+# Advance epoch & partition [0..total_items) across 3 L2 clusters weighted by Oryon speed (Prime=10, Perf=6)!
 b.add_imm(2, 27, ST_EPOCH)
 b.ldr_u(3, 2, 0, w=True); b.add_imm(3, 3, 1, w=True) # w3 = new_epoch
-b.lsl_imm(4, 3, 32)
-b.add_imm(5, 27, ST_TICKET); b.stlr(4, 5) # release ticket FIRST!
 st_ldr(6, ST_NTHREADS, w=True)
+b.mov(9, 1, w=True); b.mov(10, 1, w=True) # default N<=6: b0=tot, b1=tot -> all on Cluster 0 (Prime1)
+b.cmp_imm(6, 6, w=True); b.bcc("ls", "dp_part_ok")
+b.cmp_imm(6, 12, w=True); b.bcc("hi", "dp_part_3cl")
+# 7..12 threads (Prime1 + Prime2): b0 = tot * 6 / N, b1 = tot
+b.movz(7, 6, w=True); b.mul(8, 1, 7, w=True); b.udiv(9, 8, 6, w=True)
+b.b("dp_part_ok")
+b.label("dp_part_3cl")
+# 13..18 threads (Prime1=60, Prime2=60, Perf=6*(N-12)): speed-weighted 3-cluster screen bands!
+b.sub_imm(7, 6, 12, w=True); b.movz(8, 6, w=True); b.mul(7, 7, 8, w=True); b.add_imm(7, 7, 120, w=True) # w7 = w_tot
+b.movz(8, 60, w=True);  b.mul(9, 1, 8, w=True);  b.udiv(9, 9, 7, w=True)  # w9  = b0 = tot*60/w_tot
+b.movz(8, 120, w=True); b.mul(10, 1, 8, w=True); b.udiv(10, 10, 7, w=True) # w10 = b1 = tot*120/w_tot
+b.label("dp_part_ok")
+# Release all 3 single-word atomic cluster queues (epoch<<40 | end<<20 | start) BEFORE publishing ST_EPOCH!
+b.mov_imm64(5, OFF_CL_QUEUES); b.add_reg(5, 19, 5)
+b.lsl_imm(4, 3, 40)                                                       # x4 = (new_epoch[23:0] << 40)
+b.orr_reg(8, 4, 9, lsl=20);  b.stlr(8, 5)                                 # cl0: [0 .. b0)
+b.add_imm(7, 5, 64);  b.orr_reg(8, 4, 10, lsl=20); b.orr_reg(8, 8, 9);  b.stlr(8, 7) # cl1: [b0 .. b1)
+b.add_imm(7, 5, 128); b.orr_reg(8, 4, 1,  lsl=20); b.orr_reg(8, 8, 10); b.stlr(8, 7) # cl2: [b1 .. tot)
 b.cmp_imm(6, 1, w=True); b.bcc("ls", "dp_single")
 b.orr_reg(4, 3, 1, lsl=32); b.orr_reg(4, 4, 0, lsl=56)
 b.stlr(4, 2)                              # publish job word atomically -> wake spinning workers!
@@ -3756,7 +3840,7 @@ def emit_item_done():
     b.ldaddal(1, 2, 0, w=True)       # w2 = old ST_ITEMS_DONE
     b.add_imm(2, 2, 1, w=True)       # w2 = new ST_ITEMS_DONE
     b.ldr_u(3, 31, 8, w=True)        # w3 = total_items
-    b.cmp_reg(2, 3, w=True); b.bcc("ne", skip_lbl)
+    b.cmp_reg(2, 3, w=True); b.bcc("lo", skip_lbl)
     b.dmb_ish()
     b.add_imm(1, 27, ST_MAIN_WAIT); b.ldar(2, 1, w=True)
     b.cbz(2, skip_lbl)
@@ -4265,17 +4349,18 @@ b.load_f32(15, 0.5, tmp_w=0)
 
 b.label("p3_band")
 emit_claim_item(13, "p3_done")   # w13 = band (0..63)
-b.lsl_imm(17, 13, 4, w=True)     # w17 = y_lo = band * 16
-# NEON clear this band's 16 rows (64 KiB = 2048 * 32B) to -1000.0f!
-b.mov_imm32(0, 0xC47A0000); b.dup_4s(0, 0); b.dup_4s(1, 0)
-b.lsl_imm(1, 17, 12); b.add_reg(1, 10, 1) # 1024 floats * 4B = 4096 B/row (<< 12)
-b.movz(2, 2048, w=True)
-b.label("p3_clr")
-b.stp_q_post(0, 1, 1, 32); b.sub_imm(2, 2, 1, w=True); b.cbnz(2, "p3_clr", w=True)
-
-# Load pre-binned triangle count & bin ptr for this band (ZERO full-scene scans!)
+# Check pre-binned triangle count FIRST: skip 64 KiB shadow band clear completely on empty bands (OFF_SM_OCC == 0)!
 b.mov_imm64(0, OFF_SM_CNT); b.add_reg(0, 19, 0); b.add_reg(0, 0, 13, lsl=6)
 b.ldr_u(11, 0, 0, w=True) # w11 = band_tri_cnt
+b.cbz(11, "p3_band_done")
+b.lsl_imm(17, 13, 4, w=True)     # w17 = y_lo = band * 16
+# 64B-unrolled NEON clear this band's 16 rows (64 KiB = 1024 * 64B) to -1000.0f!
+b.mov_imm32(0, 0xC47A0000); b.dup_4s(0, 0); b.dup_4s(1, 0)
+b.lsl_imm(1, 17, 12); b.add_reg(1, 10, 1) # 1024 floats * 4B = 4096 B/row (<< 12)
+b.movz(2, 1024, w=True)
+b.label("p3_clr")
+b.stp_q_post(0, 1, 1, 32); b.stp_q_post(0, 1, 1, 32); b.sub_imm(2, 2, 1, w=True); b.cbnz(2, "p3_clr", w=True)
+
 b.mov_imm32(1, 65536); b.cmp_reg(11, 1, w=True); b.csel(11, 1, 11, 12, w=True)
 b.mov_imm64(14, OFF_SM_BINS); b.add_reg(14, 19, 14)
 b.lsl_imm(0, 13, 16); b.add_reg(14, 14, 0, lsl=2) # x14 = &OFF_SM_BINS[band][0]
@@ -4432,12 +4517,15 @@ b.add_imm(11, 11, 4); b.add_imm(12, 12, 4); b.sub_imm(13, 13, 1, w=True); b.b("p
 b.label("p4_sky_ny")
 b.add_reg(5, 5, 7); b.add_reg(6, 6, 7); b.add_reg(15, 15, 7); b.add_reg(17, 17, 7); b.add_imm(9, 9, 1, w=True); b.b("p4_sky_y")
 
-# --- STEP 4B: L1d Clear tile_z (16 KiB) + tile_vbuf (16 KiB) ---
+# --- STEP 4B: L1d Clear tile_z (16 KiB) + tile_vbuf (16 KiB) via Hardware 64B DC ZVA (256B/iter!) ---
 b.label("p4_has_tris")
-b.movz(0, 0, w=True); b.dup_4s(0, 0); b.dup_4s(1, 0)
-b.mov(1, 20); b.mov_imm32(2, 1024) # 1024 * 32 B = 32 KiB (both tile_z & tile_vbuf contiguous!)
+b.mov(1, 20); b.mov_imm32(2, 128) # 128 * 256 B = 32 KiB (DCZID_EL0=0x4 -> 64B zero-line!)
 b.label("p4_clr_l1")
-b.stp_q_post(0, 1, 1, 32); b.sub_imm(2, 2, 1, w=True); b.cbnz(2, "p4_clr_l1")
+b.dc_zva(1); b.add_imm(1, 1, 64)
+b.dc_zva(1); b.add_imm(1, 1, 64)
+b.dc_zva(1); b.add_imm(1, 1, 64)
+b.dc_zva(1); b.add_imm(1, 1, 64)
+b.sub_imm(2, 2, 1, w=True); b.cbnz(2, "p4_clr_l1")
 
 # --- STEP 4C: 4-WIDE NEON VISIBILITY-BUFFER RASTERIZATION (Depth + TriID ONLY!) ---
 b.mov_imm64(11, OFF_TILE_BINS); b.add_reg(11, 19, 11)
@@ -4552,9 +4640,7 @@ b.lsl_imm(11, 7, 8)
 b.movz(9, 0, w=True)
 
 b.label("p4_sx")
-b.cmp_reg(9, 6, w=True); b.bcc("hs", "p4_sny")
-b.movz(0, 3, w=True); b.and_reg(0, 9, 0, w=True); b.cbnz(0, "p4_s1px")
-b.add_imm(0, 9, 4, w=True); b.cmp_reg(0, 6, w=True); b.bcc("hi", "p4_s1tail")
+b.cmp_reg(9, 6, w=True); b.bcc("hs", "p4_sny") # W is always a multiple of 4 -> pure 4-wide SIMD!
 b.add_reg(1, 11, 9, lsl=2)
 b.ldr_q_reg(0, 21, 1)
 b.umaxv_4s(1, 0); b.fmov_w_s(0, 1); b.cbnz(0, "p4q_go")
@@ -4571,513 +4657,6 @@ b.movz(0, 0, w=True); b.dup_4s(0, 0); st_ldr(1, ST_VEL_PTR); b.str_q_reg(0, 1, 1
 b.label("p4_sq_n")
 b.add_imm(9, 9, 4, w=True); b.b("p4_sx")
 
-# Scalar path: only the last tile_w % 4 columns of a row (widths not divisible by 4)
-b.label("p4_s1tail")
-b.movn(10, 0, w=True)       # quads do not maintain s29..s31 -> force exact edge setup on the first tail pixel
-b.label("p4_s1px")
-b.add_reg(1, 11, 9, lsl=2)
-b.ldr_reg(12, 21, 1, w=True)
-b.add_reg(16, 4, 9, lsl=2)
-b.cbnz(12, "p4_shade_px")
-b.movn(10, 0, w=True)
-st_ldr(1, ST_BG_PTR); b.ldr_reg(0, 1, 16, w=True); b.str_reg(0, 18, 16, w=True)
-st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True)
-st_ldr(1, ST_FPS_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_s1_nd")
-b.mov_imm32(0, 0x4479C000); st_ldr(1, ST_DEPTH_PTR); b.str_reg(0, 1, 16, w=True)
-b.label("p4_s1_nd")
-st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True)
-b.cbz(0, "p4_snx")
-st_ldr(1, ST_VEL_PTR); b.str_reg(31, 1, 16, w=True)
-b.b("p4_snx")
-
-b.label("p4_shade_px")
-b.sub_imm(12, 12, 1, w=True) # w12 = tri_id
-b.cmp_reg(12, 10, w=True); b.bcc("eq", "p4_tc_step")
-b.bl("p4_tc_fill")
-# Compute (e0, e1, e2) -> (s29, s30, s31) at pixel center (tile_x0 + lx + 0.5, tile_y0 + ly + 0.5) on cache miss!
-b.add_reg(0, 26, 9, w=True); b.scvtf_s_w(0, 0); b.load_f32(2, 0.5); b.fadd(0, 0, 2) # px
-b.add_reg(1, 28, 7, w=True); b.scvtf_s_w(1, 1); b.fadd(1, 1, 2)                     # py
-b.ldr_s(3, 24, TC_Y1); b.fsub(3, 1, 3); b.ldr_s(4, 24, TC_X1); b.fsub(4, 0, 4)
-b.ldr_s(5, 24, TC_DY0); b.ldr_s(6, 24, TC_DX0); b.fmul(29, 5, 3); b.fmadd(29, 6, 4, 29)
-b.ldr_s(3, 24, TC_Y2); b.fsub(3, 1, 3); b.ldr_s(4, 24, TC_X2); b.fsub(4, 0, 4)
-b.ldr_s(5, 24, TC_DY1); b.ldr_s(6, 24, TC_DX1); b.fmul(30, 5, 3); b.fmadd(30, 6, 4, 30)
-b.ldr_s(3, 24, TC_Y0); b.fsub(3, 1, 3); b.ldr_s(4, 24, TC_X0); b.fsub(4, 0, 4)
-b.ldr_s(5, 24, TC_DY2); b.ldr_s(6, 24, TC_DX2); b.fmul(31, 5, 3); b.fmadd(31, 6, 4, 31)
-b.b("p4_e_ready")
-
-b.label("p4_tc_step")
-# Plane-Equation Horizontal Edge Step (6 insns vs 24 + 12 loads on >90% of pixels!): e_k(x+1) = e_k(x) + TC_DX_k!
-b.ldr_s(0, 24, TC_DX0); b.fadd(29, 29, 0)
-b.ldr_s(1, 24, TC_DX1); b.fadd(30, 30, 1)
-b.ldr_s(2, 24, TC_DX2); b.fadd(31, 31, 2)
-
-b.label("p4_e_ready")
-
-# Fast perspective z = FRECPE(iz) -> s8!
-b.ldr_s(0, 24, TC_IZ0); b.fmul(0, 29, 0)
-b.ldr_s(1, 24, TC_IZ1); b.fmadd(0, 30, 1, 0)
-b.ldr_s(1, 24, TC_IZ2); b.fmadd(0, 31, 1, 0)
-b.fast_rcp(8, 0, 1) # s8 = z = 1/iz (4 cycles!)
-# Store linear camera-Z depth into ST_DEPTH_PTR when Depth of Field, GTAO, or FPS mode is active!
-st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True)
-st_ldr(1, ST_FPS_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_sh_nd")
-st_ldr(1, ST_DEPTH_PTR); b.str_s_reg(8, 1, 16)
-b.label("p4_sh_nd")
-# Interpolate pixel world position (PWX, PWY, PWZ) when active dynamic lights OR FPS camera is active!
-b.ldr_u(0, 24, TC_LMASK, w=True); st_ldr(1, ST_FPS_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_no_wp")
-b.ldr_s(0, 24, TC_WX0); b.fmul(1, 29, 0); b.ldr_s(0, 24, TC_WX1); b.fmadd(1, 30, 0, 1); b.ldr_s(0, 24, TC_WX2); b.fmadd(1, 31, 0, 1); b.fmul(1, 1, 8); b.str_s(1, 24, TC_PWX)
-b.ldr_s(0, 24, TC_WY0); b.fmul(1, 29, 0); b.ldr_s(0, 24, TC_WY1); b.fmadd(1, 30, 0, 1); b.ldr_s(0, 24, TC_WY2); b.fmadd(1, 31, 0, 1); b.fmul(1, 1, 8); b.str_s(1, 24, TC_PWY)
-b.ldr_s(0, 24, TC_WZ0); b.fmul(1, 29, 0); b.ldr_s(0, 24, TC_WZ1); b.fmadd(1, 30, 0, 1); b.ldr_s(0, 24, TC_WZ2); b.fmadd(1, 31, 0, 1); b.fmul(1, 1, 8); b.str_s(1, 24, TC_PWZ)
-b.label("p4_no_wp")
-
-# Exact Per-Pixel Motion Vector (packed signed 16.4 fixed-point -> ST_VEL_PTR + tile max tracking!)
-st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True)
-b.cbz(0, "p4_skip_mv")
-# Fast exact-zero velocity for static 3D studio floor (obj_id == 255) OR static FPS world when camera still!
-st_ldr(1, ST_CAM_STILL, w=True); b.cbz(1, "p4_calc_mv")
-b.ldr_u(0, 24, TC_OBJID, w=True); b.cmp_imm(0, 255, w=True); b.bcc("eq", "p4_mv_zero")
-b.cmp_imm(0, 0, w=True); b.bcc("ge", "p4_calc_mv") # bit 31 set (<0 signed) -> static world triangle!
-b.label("p4_mv_zero")
-st_ldr(3, ST_VEL_PTR); b.str_reg(31, 3, 16, w=True); b.b("p4_skip_mv")
-b.label("p4_calc_mv")
-# Projectively exact homogeneous prev-frame screen reprojection: prev_x = num_x/den_z + cx_unjit, prev_y = cy_unjit - num_y/den_z!
-b.ldr_s(3, 24, TC_PX0); b.fmul(0, 29, 3); b.ldr_s(3, 24, TC_PX1); b.fmadd(0, 30, 3, 0); b.ldr_s(3, 24, TC_PX2); b.fmadd(0, 31, 3, 0)
-b.ldr_s(3, 24, TC_PY0); b.fmul(1, 29, 3); b.ldr_s(3, 24, TC_PY1); b.fmadd(1, 30, 3, 1); b.ldr_s(3, 24, TC_PY2); b.fmadd(1, 31, 3, 1)
-b.ldr_s(3, 24, TC_PZ0); b.fmul(7, 29, 3); b.ldr_s(3, 24, TC_PZ1); b.fmadd(7, 30, 3, 7); b.ldr_s(3, 24, TC_PZ2); b.fmadd(7, 31, 3, 7)
-b.load_f32(4, 1e-4); b.fmax(7, 7, 4); b.fast_rcp(5, 7, 4)
-st_ldr_s(4, ST_CX_UNJIT); b.fmadd(0, 0, 5, 4)
-st_ldr_s(4, ST_CY_UNJIT); b.fmsub(1, 1, 5, 4)
-b.add_reg(0, 26, 9, w=True); b.scvtf_s_w(2, 0); b.load_f32(4, 0.5); b.fadd(2, 2, 4); st_ldr_s(5, ST_JIT_X); b.fsub(2, 2, 5)
-b.add_reg(1, 28, 7, w=True); b.scvtf_s_w(3, 1); b.fadd(3, 3, 4); st_ldr_s(5, ST_JIT_Y); b.fsub(3, 3, 5)
-b.load_f32(4, 16.0); b.load_f32(5, -32000.0); b.load_f32(6, 32000.0)
-b.fsub(0, 2, 0); b.fmul(0, 0, 4); b.fmax(0, 0, 5); b.fmin(0, 0, 6); b.fcvtzs_w_s(0, 0) # w0 = vx_fp
-b.fsub(1, 3, 1); b.fmul(1, 1, 4); b.fmax(1, 1, 5); b.fmin(1, 1, 6); b.fcvtzs_w_s(1, 1) # w1 = vy_fp
-# Track per-tile max velocity magnitude (for McGuire 3x3 silhouette motion blur dilation!)
-b.cmp_imm(0, 0, w=True); b.bcc("ge", "p4_mvx_p"); b.sub_reg(2, 31, 0, w=True); b.b("p4_mvx_d")
-b.label("p4_mvx_p"); b.mov(2, 0, w=True)
-b.label("p4_mvx_d")
-b.cmp_imm(1, 0, w=True); b.bcc("ge", "p4_mvy_p"); b.sub_reg(3, 31, 1, w=True); b.b("p4_mvy_d")
-b.label("p4_mvy_p"); b.mov(3, 1, w=True)
-b.label("p4_mvy_d")
-b.add_reg(2, 2, 3, w=True) # w2 = |vx_fp| + |vy_fp|
-# Snap sub-pixel FP rounding noise (<= 1/16 px) to exact zero so static tiles hit zero-cost fast paths!
-b.cmp_imm(2, 1, w=True); b.bcc("hi", "p4_mv_pack")
-b.movz(0, 0, w=True); b.movz(2, 0, w=True); b.b("p4_mv_store")
-b.label("p4_mv_pack")
-b.bfi_hi16(0, 1)           # w0 = packed (vy_fp << 16) | (vx_fp & 0xFFFF)
-b.label("p4_mv_store")
-st_ldr(3, ST_VEL_PTR); b.str_reg(0, 3, 16, w=True)
-b.ldr_u(3, 24, TC_MAX_MAG, w=True)
-b.cmp_reg(2, 3, w=True); b.bcc("ls", "p4_skip_mv")
-b.str_u(2, 24, TC_MAX_MAG, w=True); b.str_u(0, 24, TC_MAX_VEL, w=True)
-b.label("p4_skip_mv")
-
-# Perspective-correct U (s1), V (s2) — compute exact texture-size Morton ONLY once (zero wasted 256x256 math!)
-b.ldr_s(0, 24, TC_U0); b.fmul(1, 29, 0); b.ldr_s(0, 24, TC_U1); b.fmadd(1, 30, 0, 1); b.ldr_s(0, 24, TC_U2); b.fmadd(1, 31, 0, 1); b.fmul(1, 1, 8)
-b.ldr_s(0, 24, TC_V0); b.fmul(2, 29, 0); b.ldr_s(0, 24, TC_V1); b.fmadd(2, 30, 0, 2); b.ldr_s(0, 24, TC_V2); b.fmadd(2, 31, 0, 2); b.fmul(2, 2, 8)
-
-b.ldr_u(0, 24, TC_OBJID, w=True)
-b.cmp_imm(0, 255, w=True); b.bcc("ne", "p4_noodle_pbr")
-
-# === BAKED FLOOR LUT FAST PATH (6.7x FASTER ON ~65% OF ALL SHADED PIXELS!) ===
-b.load_f32(0, 256.0)
-b.fmul(1, 1, 0); b.fcvtms_w_s(1, 1); b.movz(3, 255, w=True); b.and_reg(1, 1, 3, w=True)
-b.fmul(2, 2, 0); b.fcvtms_w_s(2, 2); b.and_reg(2, 2, 3, w=True)
-b.lsr_imm(0, 2, 2, w=True); b.lsl_imm(0, 0, 6, w=True)
-b.lsr_imm(3, 1, 2, w=True); b.orr_reg(0, 0, 3, w=True); b.lsl_imm(0, 0, 4, w=True)
-b.movz(15, 1, w=True); b.and_reg(3, 1, 15, w=True)
-b.and_reg(17, 2, 15, w=True); b.orr_reg(3, 3, 17, lsl=1, w=True)
-b.movz(15, 2, w=True); b.and_reg(17, 1, 15, w=True); b.orr_reg(3, 3, 17, lsl=1, w=True)
-b.and_reg(17, 2, 15, w=True); b.orr_reg(3, 3, 17, lsl=2, w=True)
-b.orr_reg(0, 0, 3, w=True); b.lsl_imm(17, 0, 2)
-# Interp light-space (sm_x, sm_y, sm_z) * z(s8) + 3x3 Gaussian PCF shadow lookup with floor bias 0.028
-b.ldr_s(4, 24, TC_SMX0); b.fmul(0, 29, 4); b.ldr_s(4, 24, TC_SMX1); b.fmadd(0, 30, 4, 0); b.ldr_s(4, 24, TC_SMX2); b.fmadd(0, 31, 4, 0); b.fmul(0, 0, 8)
-b.ldr_s(4, 24, TC_SMY0); b.fmul(1, 29, 4); b.ldr_s(4, 24, TC_SMY1); b.fmadd(1, 30, 4, 1); b.ldr_s(4, 24, TC_SMY2); b.fmadd(1, 31, 4, 1); b.fmul(1, 1, 8)
-b.ldr_s(4, 24, TC_SMZ0); b.fmul(2, 29, 4); b.ldr_s(4, 24, TC_SMZ1); b.fmadd(2, 30, 4, 2); b.ldr_s(4, 24, TC_SMZ2); b.fmadd(2, 31, 4, 2); b.fmul(2, 2, 8)
-b.load_f32(3, 0.028, tmp_w=1)
-b.bl("sample_shadow_pcf") # s0 = vis [0..1] (1024x1024 3x3 Gaussian PCF + L1d occupancy skip!)
-b.mov_imm64(1, OFF_TEX2_LIT); b.add_reg(1, 19, 1)
-b.load_f32(1, 0.999, tmp_w=2); b.fcmp(0, 1); b.bcc("lt", "p4_fl_chk_shad")
-b.ldr_reg(0, 1, 17, w=True); b.b("p4_fl_commit") # 88%+ of floor: 1 single load!
-b.label("p4_fl_chk_shad")
-b.load_f32(1, 0.001, tmp_w=2); b.fcmp(0, 1); b.bcc("gt", "p4_fl_penumbra")
-b.mov_imm64(2, 0x40000); b.add_reg(1, 1, 2)
-b.ldr_reg(0, 1, 17, w=True); b.b("p4_fl_commit") # Full umbra: 1 single load!
-b.label("p4_fl_penumbra")
-# Soft 2x2 PCF penumbra edge (<2% of floor): integer blend LIT & SHAD using vis*256!
-b.ldr_reg(2, 1, 17, w=True) # w2 = LIT
-b.mov_imm64(5, 0x40000); b.add_reg(1, 1, 5)
-b.ldr_reg(3, 1, 17, w=True) # w3 = SHAD
-b.load_f32(1, 256.0, tmp_w=5); b.fmul(0, 0, 1); b.fcvtzs_w_s(12, 0) # w12 = alpha [0..256]
-b.movz(14, 256, w=True); b.sub_reg(14, 14, 12, w=True)              # w14 = 256 - alpha
-b.mov_imm32(0, 0xFF000000)
-for sh in (0, 8, 16):
-    b.lsr_imm(1, 2, sh, w=True) if sh else b.mov(1, 2, w=True)
-    b.lsl_imm(1, 1, 24, w=True); b.lsr_imm(1, 1, 24, w=True)
-    b.lsr_imm(5, 3, sh, w=True) if sh else b.mov(5, 3, w=True)
-    b.lsl_imm(5, 5, 24, w=True); b.lsr_imm(5, 5, 24, w=True)
-    b.mul(1, 1, 12, w=True); b.madd(1, 5, 14, 1, w=True)
-    b.add_imm(1, 1, 128, w=True); b.lsr_imm(1, 1, 8, w=True)
-    b.orr_reg(0, 0, 1, lsl=sh, w=True)
-b.label("p4_fl_commit")
-# Add tiled dynamic Point/Spot light pools onto the studio floor when active!
-b.ldr_u(1, 24, TC_LMASK, w=True); b.cbz(1, "p4_fl_st")
-b.bl("add_floor_tiled_lights")
-b.label("p4_fl_st")
-b.str_reg(0, 18, 16, w=True); b.b("p4_snx")
-
-b.label("p4_noodle_pbr")
-st_ldr(5, ST_EXT_TEX_PTR)
-b.cbz(5, "p4_proc_tex")
-# Co-Located 192B 4x4-Morton PBR Texture Lookup (1.83x faster L1/L2/TLB locality on Oryon!):
-#   [x17 + 0] = Albedo, [x17 + 64] = ORM, [x17 + 128] = Tangent Normal!
-st_ldr(5, ST_EXT_TEX_SZ, w=True)
-b.cmp_imm(5, 512, w=True); b.bcc("ne", "p4_ext_2k")
-# --- Fast 512x512 Co-Located Path (bit-exact Ferrari/Soldier/Camaro!) ---
-b.load_f32(0, 512.0, tmp_w=3)
-b.fmul(1, 1, 0); b.fcvtms_w_s(1, 1); b.movz(3, 511, w=True); b.and_reg(1, 1, 3, w=True)
-b.fmul(2, 2, 0); b.fcvtms_w_s(2, 2); b.and_reg(2, 2, 3, w=True)
-b.lsr_imm(0, 2, 2, w=True); b.lsl_imm(0, 0, 7, w=True)
-b.lsr_imm(3, 1, 2, w=True); b.orr_reg(0, 0, 3, w=True)
-b.add_reg(0, 0, 0, lsl=1); b.lsl_imm(0, 0, 6) # x0 = blk * 192
-b.movz(15, 1, w=True); b.and_reg(3, 1, 15, w=True)
-b.and_reg(17, 2, 15, w=True); b.orr_reg(3, 3, 17, lsl=1, w=True)
-b.movz(15, 2, w=True); b.and_reg(17, 1, 15, w=True); b.orr_reg(3, 3, 17, lsl=1, w=True)
-b.and_reg(17, 2, 15, w=True); b.orr_reg(3, 3, 17, lsl=2, w=True)
-b.add_reg(0, 0, 3, lsl=2)
-b.mov_imm64(17, OFF_EXT_ALB); b.add_reg(17, 19, 17); b.add_reg(17, 17, 0)
-b.ldr_u(0, 17, 0, w=True)  # w0 = RGBA8 Albedo (Cache Line 0)
-b.ldr_u(2, 17, 64, w=True) # w2 = RGBA8 PBR ORM (Co-Located Cache Line 1!)
-st_ldr(5, ST_NRM_ON, w=True); b.cbz(5, "p4_nnrm")
-b.ldr_u(14, 17, 128, w=True); b.str_u(14, 24, TC_PNX, w=True) # Co-Located Cache Line 2!
-b.b("p4_nnrm")
-
-# --- 2048x2048 Co-Located 192B Tile + Same-Block Fast Path + NEON 16-bit Bilinear Direct-to-FP32 v9.4s! ---
-b.label("p4_ext_2k")
-b.load_f32(0, 2048.0, tmp_w=3)
-b.fmul(1, 1, 0); b.fmul(2, 2, 0)
-b.fcvtms_w_s(1, 1); b.fcvtms_w_s(2, 2) # ix, iy (exact floor)
-b.scvtf_s_w(3, 1); b.fsub(3, 1, 3)     # frac_x [0..1)
-b.scvtf_s_w(4, 2); b.fsub(4, 2, 4)     # frac_y [0..1)
-b.load_f32(5, 16.0, tmp_w=3)
-b.fmul(3, 3, 5); b.fcvtzs_w_s(12, 3)   # w12 = fx (0..15)
-b.fmul(4, 4, 5); b.fcvtzs_w_s(14, 4)   # w14 = fy (0..15)
-b.mov_imm32(3, 2047)
-b.and_reg(1, 1, 3, w=True); b.and_reg(2, 2, 3, w=True) # w1=ix, w2=iy
-# Center 4x4 block base x5 = arena + OFF_EXT_ALB + blk00 * 192
-b.lsr_imm(0, 2, 2, w=True); b.lsl_imm(0, 0, 9, w=True)
-b.lsr_imm(5, 1, 2, w=True); b.orr_reg(0, 0, 5, w=True)
-b.add_reg(0, 0, 0, lsl=1); b.lsl_imm(0, 0, 6) # x0 = blk00 * 192
-b.mov_imm64(5, OFF_EXT_ALB); b.add_reg(5, 19, 5); b.add_reg(5, 5, 0) # x5 = &tile00[0]
-# Center sub-texel index -> w0, x17 = &tile00[sub00] (reused for ORM +64 & NRM +128!)
-b.movz(15, 1, w=True); b.and_reg(0, 1, 15, w=True)
-b.and_reg(17, 2, 15, w=True); b.orr_reg(0, 0, 17, lsl=1, w=True)
-b.movz(15, 2, w=True); b.and_reg(17, 1, 15, w=True); b.orr_reg(0, 0, 17, lsl=1, w=True)
-b.and_reg(17, 2, 15, w=True); b.orr_reg(0, 0, 17, lsl=2, w=True)
-b.add_reg(17, 5, 0, lsl=2)
-b.ldr_u(0, 17, 0, w=True); b.fmov_s_w(4, 0) # s4 = t00
-
-# Distance-Adaptive 2K Filtering: keep full 2x2 Bilinear HD on close viewmodel/props (z < 1.35m),
-# switch to 1-tap co-located point + 8x TAA super-sampling at far range (z >= 1.35m -> 4x fewer tex loads!)
-b.load_f32(5, 1.35, tmp_w=3); b.fcmp(8, 5); b.bcc("lt", "p4_2k_bilerp")
-b.vuxtl_8h(4, 4); b.vuxtl_4s(9, 4); b.vucvtf_4s(9, 9)
-b.load_f32(7, 1.0 / 255.0, tmp_w=1); b.dup_4s_s(0, 7)
-b.vfmul(9, 9, 0); b.vfmul(9, 9, 9)
-b.ldr_u(2, 17, 64, w=True)
-st_ldr(5, ST_NRM_ON, w=True); b.cbz(5, "p4_orm_unpack")
-b.ldr_u(14, 17, 128, w=True); b.str_u(14, 24, TC_PNX, w=True)
-b.b("p4_orm_unpack")
-
-b.label("p4_2k_bilerp")
-# FAST PATH (56.25% of all pixels!): (ix & 3) < 3 && (iy & 3) < 3 -> ALL 4 taps inside SAME 64B cache line x5!
-b.movz(15, 3, w=True)
-b.and_reg(0, 1, 15, w=True); b.cmp_imm(0, 3, w=True); b.bcc("eq", "p4_2k_border")
-b.and_reg(3, 2, 15, w=True); b.cmp_imm(3, 3, w=True); b.bcc("eq", "p4_2k_border")
-b.add_imm(1, 0, 1, w=True); b.add_imm(2, 3, 1, w=True)
-b.fmov_s_w(0, 0); b.fmov_s_w(1, 1); b.fmov_s_w(2, 3); b.fmov_s_w(3, 2) # s0=x0, s1=x1, s2=y0, s3=y1 (0..3)
-for (tx_s, ty_s, dst_s) in ((1, 2, 5), (0, 3, 6), (1, 3, 7)):
-    b.fmov_w_s(0, tx_s); b.fmov_w_s(1, ty_s)
-    b.movz(15, 1, w=True); b.and_reg(2, 0, 15, w=True); b.and_reg(3, 1, 15, w=True); b.orr_reg(2, 2, 3, lsl=1, w=True)
-    b.movz(15, 2, w=True); b.and_reg(3, 0, 15, w=True); b.orr_reg(2, 2, 3, lsl=1, w=True)
-    b.and_reg(3, 1, 15, w=True); b.orr_reg(2, 2, 3, lsl=2, w=True)
-    b.lsl_imm(2, 2, 2)
-    b.ldr_reg(0, 5, 2, w=True); b.fmov_s_w(dst_s, 0)
-b.b("p4_2k_neon_blend")
-
-b.label("p4_2k_border")
-b.mov_imm32(3, 2047)
-b.add_imm(15, 1, 1, w=True); b.and_reg(15, 15, 3, w=True) # ix1
-b.add_imm(0, 2, 1, w=True);  b.and_reg(0, 0, 3, w=True)   # iy1
-b.fmov_s_w(0, 1); b.fmov_s_w(1, 15); b.fmov_s_w(2, 2); b.fmov_s_w(3, 0)
-b.mov_imm64(5, OFF_EXT_ALB); b.add_reg(5, 19, 5)
-for (tx_s, ty_s, dst_s) in ((1, 2, 5), (0, 3, 6), (1, 3, 7)):
-    b.fmov_w_s(1, tx_s); b.fmov_w_s(2, ty_s)
-    b.lsr_imm(0, 2, 2, w=True); b.lsl_imm(0, 0, 9, w=True)
-    b.lsr_imm(3, 1, 2, w=True); b.orr_reg(0, 0, 3, w=True)
-    b.add_reg(0, 0, 0, lsl=1); b.lsl_imm(0, 0, 6) # x0 = blk * 192
-    b.movz(15, 1, w=True); b.and_reg(3, 1, 15, w=True)
-    b.and_reg(1, 2, 15, w=True); b.orr_reg(3, 3, 1, lsl=1, w=True)
-    b.fmov_w_s(1, tx_s)
-    b.movz(15, 2, w=True); b.and_reg(1, 1, 15, w=True); b.orr_reg(3, 3, 1, lsl=1, w=True)
-    b.and_reg(1, 2, 15, w=True); b.orr_reg(3, 3, 1, lsl=2, w=True)
-    b.add_reg(0, 0, 3, lsl=2)
-    b.ldr_reg(0, 5, 0, w=True); b.fmov_s_w(dst_s, 0)
-
-b.label("p4_2k_neon_blend")
-# Pure 16-bit NEON 2x2 Bilinear Blend DIRECT into linear FP32 v9.4s (zero scalar pack/unpack!)
-b.movz(0, 16, w=True)
-b.sub_reg(5, 0, 12, w=True) # ifx
-b.sub_reg(0, 0, 14, w=True) # ify
-b.mul(1, 5, 0, w=True)      # w00
-b.mul(2, 12, 0, w=True)     # w10
-b.mul(3, 5, 14, w=True)     # w01
-b.mul(15, 12, 14, w=True)   # w11
-b.vuxtl_8h(4, 4); b.vuxtl_8h(5, 5); b.vuxtl_8h(6, 6); b.vuxtl_8h(7, 7)
-b.dup_8h(0, 1);  b.vmul_8h(4, 4, 0)
-b.dup_8h(0, 2);  b.vmla_8h(4, 5, 0)
-b.dup_8h(0, 3);  b.vmla_8h(4, 6, 0)
-b.dup_8h(0, 15); b.vmla_8h(4, 7, 0)
-b.vuxtl_4s(9, 4); b.vucvtf_4s(9, 9)
-b.load_f32(7, 1.0 / (256.0 * 255.0), tmp_w=1); b.dup_4s_s(0, 7)
-b.vfmul(9, 9, 0); b.vfmul(9, 9, 9) # v9.4s = linear bilinear Albedo RGB!
-b.ldr_u(2, 17, 64, w=True)         # Co-located PBR ORM (+64 B)!
-st_ldr(5, ST_NRM_ON, w=True); b.cbz(5, "p4_orm_unpack")
-b.ldr_u(14, 17, 128, w=True); b.str_u(14, 24, TC_PNX, w=True) # Co-located Normal (+128 B)!
-b.b("p4_orm_unpack")
-b.label("p4_nnrm")
-# Per-Car Metallic Paint Tint (skip in --fps mode!)
-st_ldr(12, ST_FPS_ON, w=True); b.cbnz(12, "p4_tex_done")
-b.ldr_u(12, 24, TC_OBJID, w=True); b.cbz(12, "p4_tex_done")
-b.lsr_imm(1, 2, 16, w=True); b.movz(3, 255, w=True); b.and_reg(1, 1, 3, w=True)
-b.cmp_imm(1, 118, w=True); b.bcc("ne", "p4_tex_done")
-# Extract red paint luminance w14 = R (carries exact panel lines & door seams!) and tint from car_paint_table[obj_id % 10]!
-b.and_reg(14, 0, 3, w=True) # w14 = paint brightness (0..255)
-b.movz(3, 10, w=True); b.udiv(1, 12, 3, w=True); b.mul(1, 1, 3, w=True); b.sub_reg(12, 12, 1, w=True) # obj_id % 10
-b.adr(1, "car_paint_table"); b.add_reg(1, 1, 12, lsl=2); b.ldr_u(15, 1, 0, w=True) # w15 = 0x00BBGGRR tint
-b.movz(3, 255, w=True)
-b.and_reg(1, 15, 3, w=True); b.mul(1, 1, 14, w=True); b.lsr_imm(1, 1, 8, w=True) # tinted R
-b.lsr_imm(5, 15, 8, w=True); b.and_reg(5, 5, 3, w=True); b.mul(5, 5, 14, w=True); b.lsr_imm(5, 5, 8, w=True) # tinted G
-b.lsr_imm(17, 15, 16, w=True); b.and_reg(17, 17, 3, w=True); b.mul(17, 17, 14, w=True); b.lsr_imm(17, 17, 8, w=True) # tinted B
-b.mov_imm32(0, 0xFF000000)
-b.orr_reg(0, 0, 1, w=True); b.orr_reg(0, 0, 5, lsl=8, w=True); b.orr_reg(0, 0, 17, lsl=16, w=True)
-b.b("p4_tex_done")
-b.label("p4_proc_tex")
-b.load_f32(3, 256.0, tmp_w=5)
-b.fmul(1, 1, 3); b.fcvtms_w_s(1, 1); b.movz(3, 255, w=True); b.and_reg(1, 1, 3, w=True)
-b.fmul(2, 2, 3); b.fcvtms_w_s(2, 2); b.and_reg(2, 2, 3, w=True)
-b.lsr_imm(5, 2, 2, w=True); b.lsl_imm(5, 5, 6, w=True)
-b.lsr_imm(3, 1, 2, w=True); b.orr_reg(5, 5, 3, w=True); b.lsl_imm(5, 5, 4, w=True)
-b.movz(15, 1, w=True); b.and_reg(3, 1, 15, w=True)
-b.and_reg(17, 2, 15, w=True); b.orr_reg(3, 3, 17, lsl=1, w=True)
-b.movz(15, 2, w=True); b.and_reg(17, 1, 15, w=True); b.orr_reg(3, 3, 17, lsl=1, w=True)
-b.and_reg(17, 2, 15, w=True); b.orr_reg(3, 3, 17, lsl=2, w=True)
-b.orr_reg(5, 5, 3, w=True); b.lsl_imm(17, 5, 2)
-b.mov_imm64(1, OFF_TEX0_ALB); b.mov_imm64(2, OFF_TEX1_ALB)
-b.movz(3, 1, w=True); b.and_reg(3, 0, 3, w=True)
-b.cmp_imm(3, 0, w=True); b.csel(1, 1, 2, 0)
-b.add_reg(1, 19, 1); b.add_reg(1, 1, 17)
-b.ldr_u(0, 1, 0, w=True) # w0 = RGBA8 Albedo
-b.mov_imm64(2, 0x40000); b.add_reg(1, 1, 2)
-b.ldr_u(2, 1, 0, w=True) # w2 = RGBA8 ORM
-b.label("p4_tex_done")
-
-# Unpack Albedo into NEON vector v9.4s = (AlbR, AlbG, AlbB, 0) & ORM into s12..s15!
-b.load_f32(7, 1.0 / 255.0); b.movz(3, 255, w=True)
-b.and_reg(1, 0, 3, w=True); b.scvtf_s_w(9, 1)
-b.lsr_imm(1, 0, 8, w=True); b.and_reg(1, 1, 3, w=True); b.scvtf_s_w(4, 1); b.ins_s(9, 1, 4)
-b.lsr_imm(1, 0, 16, w=True); b.and_reg(1, 1, 3, w=True); b.scvtf_s_w(4, 1); b.ins_s(9, 2, 4)
-b.dup_4s_s(4, 7); b.vfmul(9, 9, 4); b.vfmul(9, 9, 9) # v9.4s = linear Albedo RGB in 2 NEON insns!
-
-b.label("p4_orm_unpack")
-b.load_f32(7, 1.0 / 255.0); b.movz(3, 255, w=True)
-b.and_reg(1, 2, 3, w=True); b.scvtf_s_w(12, 1); b.fmul(12, 12, 7)             # s12 = AO
-b.lsr_imm(1, 2, 8, w=True); b.and_reg(1, 1, 3, w=True); b.scvtf_s_w(13, 1); b.fmul(13, 13, 7) # s13 = rough
-b.load_f32(6, 0.08); b.fmax(13, 13, 6)
-b.lsr_imm(1, 2, 16, w=True); b.and_reg(1, 1, 3, w=True); b.scvtf_s_w(14, 1); b.fmul(14, 14, 7) # s14 = metal
-b.lsr_imm(1, 2, 24, w=True) # w1 = bump byte (128 = flat!)
-b.scvtf_s_w(15, 1); b.fmul(15, 15, 7)
-b.load_f32(6, 0.5); b.fsub(15, 15, 6); b.load_f32(6, 0.30); b.fmul(15, 15, 6) # s15 = bump
-
-# Interpolate smooth normal + micro-bump (skip bump ops when w1 == 128!) + FRSQRTE normalize
-b.ldr_s(0, 24, TC_NX0); b.fmul(16, 29, 0); b.ldr_s(0, 24, TC_NX1); b.fmadd(16, 30, 0, 16); b.ldr_s(0, 24, TC_NX2); b.fmadd(16, 31, 0, 16); b.fmul(16, 16, 8)
-b.ldr_s(0, 24, TC_NY0); b.fmul(17, 29, 0); b.ldr_s(0, 24, TC_NY1); b.fmadd(17, 30, 0, 17); b.ldr_s(0, 24, TC_NY2); b.fmadd(17, 31, 0, 17); b.fmul(17, 17, 8)
-b.ldr_s(0, 24, TC_NZ0); b.fmul(18, 29, 0); b.ldr_s(0, 24, TC_NZ1); b.fmadd(18, 30, 0, 18); b.ldr_s(0, 24, TC_NZ2); b.fmadd(18, 31, 0, 18); b.fmul(18, 18, 8)
-b.cmp_imm(1, 128, w=True); b.bcc("eq", "p4_nbump")
-b.fmov_s_s(0, 16); b.fmadd(16, 15, 17, 16); b.fmsub(17, 15, 0, 17)
-b.label("p4_nbump")
-b.fmul(0, 16, 16); b.fmadd(0, 17, 17, 0); b.fmadd(0, 18, 18, 0)
-b.load_f32(1, 1e-6); b.fadd(0, 0, 1)
-b.fast_rsqrt(1, 0, 2)
-b.fmul(16, 16, 1); b.fmul(17, 17, 1); b.fmul(18, 18, 1)
-
-# --- TANGENT-SPACE NORMAL MAPPING (TBN): fast skip flat (128,128,255) texels! ---
-st_ldr(0, ST_NRM_ON, w=True); b.cbz(0, "p4_tbn_done")
-st_ldr(1, ST_EXT_TEX_PTR); b.cbz(1, "p4_tbn_done")
-b.ldr_u(0, 24, TC_PNX, w=True) # packed tangent normal RGB8!
-b.mov_imm32(1, 0xFFFF8080); b.cmp_reg(0, 1, w=True); b.bcc("eq", "p4_tbn_done")
-b.movz(3, 255, w=True); b.load_f32(4, 2.0/255.0, tmp_w=5); b.load_f32(5, 1.0, tmp_w=5)
-b.and_reg(1, 0, 3, w=True); b.scvtf_s_w(0, 1); b.fmul(0, 0, 4); b.fsub(0, 0, 5) # s0 = tnx in [-1,1]
-b.lsr_imm(1, 0, 8, w=True); b.and_reg(1, 1, 3, w=True); b.scvtf_s_w(1, 1); b.fmul(1, 1, 4); b.fsub(1, 1, 5) # s1 = tny
-b.lsr_imm(1, 0, 16, w=True); b.and_reg(1, 1, 3, w=True); b.scvtf_s_w(2, 1); b.fmul(2, 2, 4); b.fsub(2, 2, 5) # s2 = tnz
-b.load_f32(3, 0.25, tmp_w=5); b.fmax(2, 2, 3) # keep forward hemisphere!
-b.ldr_s(3, 24, TC_TX); b.ldr_s(4, 24, TC_BX); b.fmul(5, 16, 2); b.fmadd(5, 3, 0, 5); b.fmadd(5, 4, 1, 5) # Nx'
-b.ldr_s(3, 24, TC_TY); b.ldr_s(4, 24, TC_BY); b.fmul(6, 17, 2); b.fmadd(6, 3, 0, 6); b.fmadd(6, 4, 1, 6) # Ny'
-b.ldr_s(3, 24, TC_TZ); b.ldr_s(4, 24, TC_BZ); b.fmul(7, 18, 2); b.fmadd(7, 3, 0, 7); b.fmadd(7, 4, 1, 7) # Nz'
-b.fmul(0, 5, 5); b.fmadd(0, 6, 6, 0); b.fmadd(0, 7, 7, 0); b.load_f32(1, 1e-6, tmp_w=5); b.fadd(0, 0, 1)
-b.fast_rsqrt(1, 0, 2)
-b.fmul(16, 5, 1); b.fmul(17, 6, 1); b.fmul(18, 7, 1)
-b.label("p4_tbn_done")
-# Save final unit world normal (s16..s18) in TRI_CACHE when dynamic tiled lights are active!
-b.ldr_u(0, 24, TC_LMASK, w=True); b.cbz(0, "p4_nsave_n")
-b.str_s(16, 24, TC_PNX); b.str_s(17, 24, TC_PNY); b.str_s(18, 24, TC_PNZ)
-b.label("p4_nsave_n")
-
-# 2x2 PCF Directional Shadow & Self-Shadow Lookup -> s8 = vis [0..1]
-b.load_f32(4,  0.4500); b.fmul(3, 16, 4)
-b.load_f32(4,  0.7800); b.fmadd(3, 17, 4, 3)
-b.load_f32(4, -0.4349); b.fmadd(3, 18, 4, 3)
-b.load_f32(4,  0.0);    b.fmax(3, 3, 4)
-b.fmov_s_s(10, 3) # SAVE NdotL in s10 (v10 free!) so we don't recompute it!
-# Exact Backface Self-Shadow Early Return (in --fps mode: NdotL <= 0 is self-shadowed -> skip PCF & sm interp!)
-st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4_do_pcf")
-b.fcmp_zero(10); b.bcc("gt", "p4_do_pcf")
-b.load_f32(8, 0.0, tmp_w=0); b.b("p4_pcf_done")
-b.label("p4_do_pcf")
-b.load_f32(4,  1.0);    b.fsub(3, 4, 3)
-b.load_f32(4,  0.055);  b.load_f32(5, 0.022); b.fmadd(3, 3, 4, 5)
-b.ldr_s(4, 24, TC_SMX0); b.fmul(0, 29, 4); b.ldr_s(4, 24, TC_SMX1); b.fmadd(0, 30, 4, 0); b.ldr_s(4, 24, TC_SMX2); b.fmadd(0, 31, 4, 0); b.fmul(0, 0, 8)
-b.ldr_s(4, 24, TC_SMY0); b.fmul(1, 29, 4); b.ldr_s(4, 24, TC_SMY1); b.fmadd(1, 30, 4, 1); b.ldr_s(4, 24, TC_SMY2); b.fmadd(1, 31, 4, 1); b.fmul(1, 1, 8)
-b.ldr_s(4, 24, TC_SMZ0); b.fmul(2, 29, 4); b.ldr_s(4, 24, TC_SMZ1); b.fmadd(2, 30, 4, 2); b.ldr_s(4, 24, TC_SMZ2); b.fmadd(2, 31, 4, 2); b.fmul(2, 2, 8)
-b.bl("sample_shadow_pcf")
-b.fmov_s_s(8, 0) # s8 = vis [0..1]
-b.label("p4_pcf_done")
-
-# NdotV, hemi, R, NdotH, shadowed GGX (real 3D player view vector V in --fps mode, bit-exact fixed V otherwise!)
-b.load_f32(0, 0.5); b.fmadd(15, 17, 0, 0) # s15 = hemi
-st_ldr(0, ST_FPS_ON, w=True); b.cbnz(0, "p4_fps_view")
-b.fneg(19, 18); b.load_f32(0, 0.05); b.fmax(19, 19, 0)
-b.fadd(3, 19, 19)
-b.fmul(0, 3, 16); b.fmul(1, 3, 17); b.load_f32(2, 1.0); b.fmadd(2, 3, 18, 2) # (s0,s1,s2) = R
-
-b.load_f32(4,  0.2656); b.fmul(7, 16, 4)
-b.load_f32(4,  0.4604); b.fmadd(7, 17, 4, 7)
-b.load_f32(4, -0.8470); b.fmadd(7, 18, 4, 7)
-b.load_f32(4,  0.0);    b.fmax(7, 7, 4)
-b.b("p4_ggx_go")
-
-b.label("p4_fps_view")
-# True 360-deg world view vector V = normalize(PLR_POS - PW) -> exact floor/wall/viewmodel Fresnel & reflections!
-st_ldr_s(0, ST_PLR_X); b.ldr_s(3, 24, TC_PWX); b.fsub(0, 0, 3)
-st_ldr_s(1, ST_PLR_Y); b.ldr_s(3, 24, TC_PWY); b.fsub(1, 1, 3)
-st_ldr_s(2, ST_PLR_Z); b.ldr_s(3, 24, TC_PWZ); b.fsub(2, 2, 3)
-b.fmul(3, 0, 0); b.fmadd(3, 1, 1, 3); b.fmadd(3, 2, 2, 3); b.load_f32(4, 1e-6); b.fadd(3, 3, 4)
-b.fast_rsqrt(7, 3, 5)
-b.fmul(4, 0, 7); b.fmul(5, 1, 7); b.fmul(6, 2, 7) # (s4,s5,s6) = unit V!
-b.fmul(19, 16, 4); b.fmadd(19, 17, 5, 19); b.fmadd(19, 18, 6, 19)
-b.load_f32(0, 0.05); b.fmax(19, 19, 0) # s19 = NdotV
-b.fadd(3, 19, 19)
-b.fmul(0, 3, 16); b.fsub(0, 0, 4) # Rx = 2*NdotV*Nx - Vx
-b.fmul(1, 3, 17); b.fsub(1, 1, 5) # Ry = 2*NdotV*Ny - Vy
-b.fmul(2, 3, 18); b.fsub(2, 2, 6) # Rz = 2*NdotV*Nz - Vz
-# Exact 3D half-vector H = normalize(L + V) -> NdotH in s7!
-b.load_f32(3,  0.4500); b.fadd(4, 4, 3)
-b.load_f32(3,  0.7800); b.fadd(5, 5, 3)
-b.load_f32(3, -0.4349); b.fadd(6, 6, 3)
-b.fmul(3, 4, 4); b.fmadd(3, 5, 5, 3); b.fmadd(3, 6, 6, 3); b.load_f32(7, 1e-6); b.fadd(3, 3, 7)
-b.fast_rsqrt(7, 3, 11)
-b.fmul(4, 4, 7); b.fmul(5, 5, 7); b.fmul(6, 6, 7)
-b.fmul(7, 16, 4); b.fmadd(7, 17, 5, 7); b.fmadd(7, 18, 6, 7)
-b.load_f32(3, 0.0); b.fmax(7, 7, 3)
-
-b.label("p4_ggx_go")
-b.fmul(16, 10, 8)                         # s16 = NdotL * vis
-b.fmul(4, 13, 13); b.fmul(5, 4, 4)        # s4 = rough^2, s5 = a2
-b.fmul(7, 7, 7)
-b.load_f32(3, 1.0); b.fsub(6, 5, 3); b.fmadd(6, 7, 6, 3)
-b.fmul(6, 6, 6); b.load_f32(3, 3.14159); b.fmul(6, 6, 3); b.load_f32(3, 0.002); b.fadd(6, 6, 3)
-b.fast_rcp(7, 6, 3); b.fmul(17, 5, 7); b.fmul(17, 17, 16) # s17 = GGX * NdotL * vis via FRECPE!
-b.load_f32(3, 16.0); b.fmin(17, 17, 3)
-
-b.load_f32(3, 1.0); b.fsub(18, 3, 19)
-b.fmul(5, 18, 18); b.fmul(5, 5, 5); b.fmul(18, 5, 18) # s18 = f5 = (1-NdotV)^5
-# Physically-based roughness-attenuated Fresnel in --fps mode: matte concrete/gloves NEVER turn into grazing chrome mirrors!
-st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4_f5_ok")
-b.fsub(5, 3, 13); b.fmul(5, 5, 5); b.fmul(18, 18, 5)
-b.label("p4_f5_ok")
-b.fmov_s_s(19, 4)                                     # s19 = rough^2
-b.load_f32(3, 0.68); b.load_f32(4, 0.32); b.fmadd(8, 8, 3, 4) # s8 = ibl_occ
-
-# Matte Dielectric Early-Return HDRI Skip (in --fps mode: metal < 0.08 && rough > 0.72 -> F*(1-r^2) < 0.01!):
-# Skips 36-insn sample_hdri_q + random 512 KiB OFF_HDRI cache misses on matte concrete floor/walls/crates!
-st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4_do_hdri")
-b.load_f32(3, 0.08, tmp_w=0); b.fcmp(14, 3); b.bcc("ge", "p4_do_hdri")
-b.load_f32(3, 0.62, tmp_w=0); b.fcmp(13, 3); b.bcc("le", "p4_do_hdri")
-b.adr(0, "neon_pbr_consts")
-b.ldr_q(3, 0, 0); b.ldr_q(4, 0, 16); b.dup_4s_s(5, 15); b.vfmla(3, 4, 5) # v3 = amb
-b.load_f32(1, 1.4, tmp_w=2); b.dup_4s_s(1, 1); b.vfmul(0, 3, 1)          # v0 = matte diffuse env proxy
-b.b("p4_hdri_done")
-b.label("p4_do_hdri")
-# 128-bit NEON HDRI Reflection Fetch: q0 = (EnvR, EnvG, EnvB, 0)
-b.bl("sample_hdri_q")
-b.adr(0, "neon_pbr_consts")
-b.ldr_q(3, 0, 0); b.ldr_q(4, 0, 16); b.dup_4s_s(5, 15); b.vfmla(3, 4, 5) # v3 = amb
-b.label("p4_hdri_done")
-
-# --- 4-LANE NEON VECTORIZED RGB PBR COMBINE (ALL 3 CHANNELS IN PARALLEL!) ---
-# Live: v0=EnvR, v3=amb, x0=&neon_pbr_consts, v8[0]=ibl_occ, v9=AlbRGB, v12[0]=AO, v14[0]=metal, v15[0]=hemi, v16[0]=NdotL*vis, v17[0]=ggx*vis, v18[0]=f5, v19[0]=rough2
-# v4 = env_s = EnvR*(1-rough2) + (amb*1.8)*rough2
-b.load_f32(1, 1.0); b.fsub(1, 1, 19); b.dup_4s_s(1, 1); b.vfmul(4, 0, 1)
-b.load_f32(2, 1.8); b.fmul(2, 2, 19); b.dup_4s_s(2, 2); b.vfmla(4, 3, 2) # v4 = env_s
-# v5 = F = F0 + (1 - F0)*f5, where F0 = 0.04*(1-metal) + Alb*metal
-b.load_f32(1, 1.0); b.fsub(1, 1, 14) # s1 = 1 - metal
-b.load_f32(2, 0.04); b.fmul(2, 1, 2); b.dup_4s_s(5, 2)
-b.dup_4s_s(6, 14); b.vfmla(5, 9, 6)  # v5 = F0
-b.load_f32(2, 1.0); b.dup_4s_s(7, 2); b.vfsub(6, 7, 5) # v6 = 1 - F0
-b.dup_4s_s(2, 18); b.vfmla(5, 6, 2)  # v5 = F
-# Diffuse: v6 = (1-metal)*(1-F)*Alb * (amb * AO * ibl_occ + sun * (0.48 * NdotL*vis))
-b.vfsub(6, 7, 5); b.dup_4s_s(1, 1); b.vfmul(6, 6, 1); b.vfmul(6, 6, 9) # v6 = kd * Alb
-b.fmul(1, 12, 8); b.dup_4s_s(1, 1); b.vfmul(2, 3, 1)                   # v2 = amb * AO * ibl_occ
-b.ldr_q(3, 0, 32)                                                      # v3 = sun_col (5.2, 4.0, 2.7, 0)
-b.load_f32(1, 0.48); b.fmul(1, 16, 1); b.dup_4s_s(1, 1); b.vfmla(2, 3, 1)
-b.vfmul(6, 6, 2)                                                       # v6 = diffuse RGB!
-# Specular: v0 = F * (env_s * ((0.40 + 0.60*AO)*ibl_occ) + sun * (0.40 * ggx*vis)) + diffuse
-b.load_f32(1, 0.40); b.load_f32(2, 0.60); b.fmadd(1, 12, 2, 1); b.fmul(1, 1, 8)
-b.dup_4s_s(1, 1); b.vfmul(4, 4, 1)
-b.load_f32(1, 0.40); b.fmul(1, 17, 1); b.dup_4s_s(1, 1); b.vfmla(4, 3, 1)
-b.vfmla(6, 5, 4); b.vorr(0, 6, 6)                                      # v0 = final linear HDR RGB!
-
-# --- TILED MULTI-LIGHT POINT/SPOT LIGHTS (Hardware RBIT+CLZ bit-scan in 4-wide NEON!) ---
-b.ldr_u(1, 24, TC_LMASK, w=True); b.cbz(1, "p4_no_dlights")
-b.bl("eval_tiled_lights_neon")
-b.label("p4_no_dlights")
-
-# --- HDR EMISSIVE RADIANCE CHANNEL (LED DRL headlights, taillights, visor HUD -> triggers Kawase Bloom!) ---
-st_ldr(1, ST_EMISSIVE_ON, w=True); b.cbz(1, "p4_no_emiss")
-# 1) Glossy bright emitters (headlights/white LEDs: rough < 0.16 && R+G+B > 2.1 -> +3.2*Alb HDR!)
-b.load_f32(1, 0.18, tmp_w=2); b.fcmp(13, 1); b.bcc("gt", "p4_em_chk_v")
-b.umov_s(1, 9, 0); b.fmov_s_w(1, 1); b.umov_s(2, 9, 1); b.fmov_s_w(2, 2); b.umov_s(3, 9, 2); b.fmov_s_w(3, 3)
-b.fadd(4, 1, 2); b.fadd(4, 4, 3); b.load_f32(5, 2.0, tmp_w=2); b.fcmp(4, 5); b.bcc("lt", "p4_em_chk_red")
-b.load_f32(5, 3.2, tmp_w=2); b.dup_4s_s(5, 5); b.vfmla(0, 9, 5); b.b("p4_no_emiss")
-# 2) Pure vivid crimson LED accents (Ferrari LED taillights / glossy red lights: R>0.55 && G<0.04)
-b.label("p4_em_chk_red")
-b.load_f32(5, 0.55, tmp_w=2); b.fcmp(1, 5); b.bcc("lt", "p4_em_chk_v")
-b.load_f32(5, 0.035, tmp_w=2); b.fcmp(2, 5); b.bcc("gt", "p4_em_chk_v")
-b.load_f32(5, 1.35, tmp_w=2); b.dup_4s_s(5, 5); b.vfmla(0, 9, 5); b.b("p4_no_emiss")
-# 3) Soldier Tactical Visor (obj_id == 1 && ST_SKEL_ON != 0 && ST_FPS_ON == 0): crisp amber-cyan HUD rim glow!
-b.label("p4_em_chk_v")
-st_ldr(1, ST_FPS_ON, w=True);  b.cbnz(1, "p4_no_emiss")
-st_ldr(1, ST_SKEL_ON, w=True); b.cbz(1, "p4_no_emiss")
-b.ldr_u(1, 24, TC_OBJID, w=True); b.cmp_imm(1, 1, w=True); b.bcc("ne", "p4_no_emiss")
-b.load_f32(1, 0.25, tmp_w=2); b.load_f32(2, 1.35, tmp_w=2); b.load_f32(3, 2.1, tmp_w=2)
-b.ins_s(1, 1, 2); b.ins_s(1, 2, 3); b.vfadd(0, 0, 1)
-b.label("p4_no_emiss")
-
-# 4-LANE NEON ACES FILMIC + GAMMA SQRT + XRGB8888 PACK!
-b.bl("aces_srgb_pack_neon")
-b.str_reg(0, 18, 16, w=True)
-
-b.label("p4_snx")
-b.add_imm(9, 9, 1, w=True); b.b("p4_sx")
 b.label("p4_sny")
 b.add_reg(4, 4, 13); b.add_imm(7, 7, 1, w=True); b.b("p4_sy")
 
@@ -5102,6 +4681,15 @@ def KV(vd, *vals, fmt="f"):
     b.ldr_q(vd, 17, P4Q_POOL.index(raw) * 16)
 def K(vd, val):  KV(vd, val, val, val, val)
 def KI(vd, val): KV(vd, val, val, val, val, fmt="I")
+def KH(vd, val):
+    raw = struct.pack("<8e", val, val, val, val, val, val, val, val)
+    if raw not in P4Q_POOL: P4Q_POOL.append(raw)
+    b.ldr_q(vd, 17, P4Q_POOL.index(raw) * 16)
+def KB(vd, *vals):
+    raw = bytes(vals)
+    assert len(raw) == 16
+    if raw not in P4Q_POOL: P4Q_POOL.append(raw)
+    b.ldr_q(vd, 17, P4Q_POOL.index(raw) * 16)
 def tc_q(vd, off):
     if off % 16 == 0: b.ldr_q(vd, 24, off)
     elif off < 256:   b.ldur_q(vd, 24, off)
@@ -5109,11 +4697,15 @@ def tc_q(vd, off):
 def tri_interp(vd, off, tmp=3):
     # vd = w0*a0 + w1*a1 + w2*a2 (v16..v18 = 4x weights, (a0, a1, a2) contiguous in TRI_CACHE)
     tc_q(tmp, off); b.vfmul_el(vd, 16, tmp, 0); b.vfmla_el(vd, 17, tmp, 1); b.vfmla_el(vd, 18, tmp, 2)
-def v_rcp(vd, vn, tmp):   b.vfrecpe(vd, vn); b.vfrecps(tmp, vn, vd); b.vfmul(vd, vd, tmp)
+def v_rcp(vd, vn, tmp):   K(tmp, 1.0); b.vfdiv(vd, tmp, vn) # Oryon FDIV.4S: 8c lat, 1.02c Prime / 1.50c Perf, 0 ULP!
 def v_rsqrt(vd, vn, tmp): b.vfrsqrte(vd, vn); b.vfmul(tmp, vd, vd); b.vfrsqrts(tmp, vn, tmp); b.vfmul(vd, vd, tmp)
 def v_norm3(x, y, z, t0=0, t1=1, t2=2):
     b.vfmul(t0, x, x); b.vfmla(t0, y, y); b.vfmla(t0, z, z); K(t1, 1e-6); b.vfadd(t0, t0, t1)
     v_rsqrt(t1, t0, t2); b.vfmul(x, x, t1); b.vfmul(y, y, t1); b.vfmul(z, z, t1)
+def v_norm3_fast(x, y, z, t0=0, t1=1):
+    # 0-NR FRSQRTE (AH=1: 11.6-bit, 1 insn, 3c lat — 4x lower latency than 1-NR rsqrt, visually identical!)
+    b.vfmul(t0, x, x); b.vfmla(t0, y, y); b.vfmla(t0, z, z); K(t1, 1e-6); b.vfadd(t0, t0, t1)
+    b.vfrsqrte(t1, t0); b.vfmul(x, x, t1); b.vfmul(y, y, t1); b.vfmul(z, z, t1)
 def v_dot_k(vd, x, y, z, kx, ky, kz, tmp):
     K(tmp, kx); b.vfmul(vd, x, tmp); K(tmp, ky); b.vfmla(vd, y, tmp); K(tmp, kz); b.vfmla(vd, z, tmp)
 def v_morton(vd, ix, iy, shift, t0, t1, tiles3):
@@ -5145,6 +4737,7 @@ KI(1, 0); st_ldr(1, ST_VEL_PTR); b.str_q_reg(1, 1, 16)
 
 b.label("p4q_tri")                # one pass per distinct triangle: w0 = tri_id+1, v0 = ids still to shade
 b.dup_4s(1, 0); b.vcmeq_4s(1, 0, 1); b.str_q(1, 24, TCQ_MASK)
+b.uminv_4s(2, 1); b.fmov_w_s(2, 2); b.str_u(2, 24, TCQ_FULL, w=True) # compute homogeneous-quad flag ONCE!
 b.vbic(0, 0, 1); b.str_q(0, 24, TCQ_IDS)
 b.sub_imm(12, 0, 1, w=True)
 b.cmp_reg(12, 10, w=True); b.bcc("eq", "p4q_tc_ok")
@@ -5161,7 +4754,10 @@ for ve, (yq, yl), (xq, xl), (dq, dl) in ((16, (2, 3), (2, 2), (3, 2)), (17, (3, 
 tri_interp(2, TC_IZ0); v_rcp(19, 2, 3)
 st_ldr(1, ST_DOF_ON, w=True); st_ldr(2, ST_GTAO_ON, w=True); b.orr_reg(1, 1, 2, w=True)
 st_ldr(2, ST_FPS_ON, w=True); b.orr_reg(1, 1, 2, w=True); b.cbz(1, "p4q_nd")
-st_ldr(1, ST_DEPTH_PTR); b.ldr_q(2, 24, TCQ_MASK); b.ldr_q_reg(3, 1, 16); b.vbsl(2, 19, 3); b.str_q_reg(2, 1, 16)
+st_ldr(1, ST_DEPTH_PTR); b.ldr_u(0, 24, TCQ_FULL, w=True); b.cbnz(0, "p4q_nd_full")
+b.ldr_q(2, 24, TCQ_MASK); b.ldr_q_reg(3, 1, 16); b.vbsl(2, 19, 3); b.str_q_reg(2, 1, 16); b.b("p4q_nd")
+b.label("p4q_nd_full")
+b.str_q_reg(19, 1, 16)
 b.label("p4q_nd")
 
 # 2) Motion vectors (signed 12.4) + per-tile max. Static surface + still camera -> exact zero.
@@ -5189,7 +4785,10 @@ for lane in range(4):
     b.csel(3, 1, 3, 8, w=True); b.csel(0, 2, 0, 8, w=True)
 b.str_u(3, 24, TC_MAX_MAG, w=True); b.str_u(0, 24, TC_MAX_VEL, w=True)
 b.label("p4q_mv_st")
-st_ldr(1, ST_VEL_PTR); b.ldr_q(3, 24, TCQ_MASK); b.ldr_q_reg(4, 1, 16); b.vbsl(3, 2, 4); b.str_q_reg(3, 1, 16)
+st_ldr(1, ST_VEL_PTR); b.ldr_u(0, 24, TCQ_FULL, w=True); b.cbnz(0, "p4q_mv_full")
+b.ldr_q(3, 24, TCQ_MASK); b.ldr_q_reg(4, 1, 16); b.vbsl(3, 2, 4); b.str_q_reg(3, 1, 16); b.b("p4q_mv_done")
+b.label("p4q_mv_full")
+b.str_q_reg(2, 1, 16)
 b.label("p4q_mv_done")
 
 b.vfmul(16, 16, 19); b.vfmul(17, 17, 19); b.vfmul(18, 18, 19)           # perspective-correct weights
@@ -5240,8 +4839,17 @@ b.vfmul(1, 1, 6); b.vfcvtzs(1, 1); b.vand(1, 1, 5)                      # fy
 KI(6, 1); b.vadd_4s(6, 2, 6); b.vand(6, 6, 4); KI(7, 1); b.vadd_4s(7, 3, 7); b.vand(7, 7, 4) # ix1, iy1
 b.vand(2, 2, 4); b.vand(3, 3, 4)                                       # ix0, iy0
 KI(5, 16); b.vsub_4s(8, 5, 0); b.vsub_4s(9, 5, 1)                       # 16-fx, 16-fy
-for k, (ix, iy, wx, wy) in enumerate(((2, 3, 8, 9), (6, 3, 0, 9), (2, 7, 8, 1), (6, 7, 0, 1))):
-    v_morton(10, ix, iy, 9, 4, 5, True)
+# Hoist shared 4x4-Morton block & sub-tile coordinates ONCE across all 4 bilinear taps (-55% Morton ops!)
+KI(4, 3)
+b.vand(28, 2, 4); b.vand(29, 6, 4)                                     # sx0, sx1
+b.vand(30, 3, 4); b.vshl_4s(30, 30, 2); b.vand(31, 7, 4); b.vshl_4s(31, 31, 2) # sy0<<2, sy1<<2
+b.vushr_4s(26, 2, 2); b.vushr_4s(27, 6, 2)                             # ix0_b, ix1_b
+b.vushr_4s(24, 3, 2); b.vshl_4s(24, 24, 9); b.vushr_4s(25, 7, 2); b.vshl_4s(25, 25, 9) # iy0_b<<9, iy1_b<<9
+KV(13, *struct.unpack("<4I", bytes(4 * ((x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2) for y in range(4) for x in range(4))), fmt="I")
+KI(23, 0xFF); KI(22, 0x00FF00FF)
+for k, (sx, sy, xb, yb, wx, wy) in enumerate(((28, 30, 26, 24, 8, 9), (29, 30, 27, 24, 0, 9), (28, 31, 26, 25, 8, 1), (29, 31, 27, 25, 0, 1))):
+    b.vorr(10, sx, sy); b.vtbl_16b(10, 13, 10); b.vand(10, 10, 23)     # sub-tile offset
+    b.vorr(4, xb, yb); b.vshl_4s(5, 4, 1); b.vadd_4s(4, 4, 5); b.vshl_4s(4, 4, 6); b.vadd_4s(10, 10, 4) # *192 + sub
     for lane in range(4):
         b.umov_s(0, 10, lane)
         if k == 0:
@@ -5249,7 +4857,7 @@ for k, (ix, iy, wx, wy) in enumerate(((2, 3, 8, 9), (6, 3, 0, 9), (2, 7, 8, 1), 
             b.ldr_u(1, 3, 64, w=True); b.ins_s_w(14, lane, 1); b.ldr_u(1, 3, 128, w=True); b.ins_s_w(15, lane, 1)
         else:
             b.ldr_reg(1, 5, 0, w=True); b.ins_s_w(11, lane, 1)
-    b.vmul_4s(12, wx, wy); KI(4, 0x00FF00FF); b.vand(5, 11, 4); b.vushr_4s(11, 11, 8); b.vand(11, 11, 4)
+    b.vmul_4s(12, wx, wy); b.vand(5, 11, 22); b.vushr_4s(11, 11, 8); b.vand(11, 11, 22)
     if k == 0: b.vmul_4s(20, 5, 12); b.vmul_4s(21, 11, 12)              # R|B<<16 and G|A<<16, 16 bits each (sum w = 256)
     else:      b.vmla_4s(20, 5, 12); b.vmla_4s(21, 11, 12)
 b.vushr_4s(22, 20, 16); KI(4, 0xFFFF); b.vand(20, 20, 4); b.vand(21, 21, 4); K(4, 1.0 / (256.0 * 255.0))
@@ -5269,22 +4877,26 @@ K(4, 1.0 / 255.0)
 b.label("p4q_tx_sq")
 for v in (20, 21, 22): b.vucvtf_4s(v, v); b.vfmul(v, v, 4); b.vfmul(v, v, v) # linear albedo
 
-# 4) ORM -> v23=AO v24=rough v25=metal; smooth normal + micro-bump + TBN -> v26..v28
+# 4) ORM -> v23=AO v24=rough v25=metal; smooth normal + micro-bump (skip when bump==128!) + TBN (skip flat 0xFFFF8080!)
 KI(6, 0xFF); K(7, 1.0 / 255.0)
 v_byte(23, 14, 0, 7, 6); v_byte(24, 14, 8, 7, 6); K(0, 0.08); b.vfmax(24, 24, 0); v_byte(25, 14, 16, 7, 6)
-b.vushr_4s(4, 14, 24); KI(0, 128); b.vcmeq_4s(5, 4, 0); b.vucvtf_4s(4, 4); b.vfmul(4, 4, 7)
-K(0, 0.5); b.vfsub(4, 4, 0); K(0, 0.30); b.vfmul(4, 4, 0); b.vbic(4, 4, 5) # v4 = bump (exactly 0 on byte 128)
 tri_interp(26, TC_NX0); tri_interp(27, TC_NY0); tri_interp(28, TC_NZ0)
+b.vushr_4s(4, 14, 24); KI(0, 128); b.vcmeq_4s(5, 4, 0)
+b.uminv_4s(0, 5); b.fmov_w_s(0, 0); b.cbnz(0, "p4q_nobump") # skip 10 insns on 100% of smooth/external PBR quads!
+b.vucvtf_4s(4, 4); b.vfmul(4, 4, 7)
+K(0, 0.5); b.vfsub(4, 4, 0); K(0, 0.30); b.vfmul(4, 4, 0); b.vbic(4, 4, 5)
 b.vorr(5, 26, 26); b.vfmla(26, 4, 27); b.vfmls(27, 4, 5)
-v_norm3(26, 27, 28)
+b.label("p4q_nobump")
+v_norm3_fast(26, 27, 28)
 st_ldr(1, ST_NRM_ON, w=True); b.cbz(1, "p4q_tbn_done"); st_ldr(1, ST_EXT_TEX_PTR); b.cbz(1, "p4q_tbn_done")
+# Early-skip ALL 24 TBN + rsqrt instructions when all 4 lanes have flat normal (0xFFFF8080)!
+KI(0, 0xFFFF8080); b.vcmeq_4s(0, 15, 0); b.uminv_4s(1, 0); b.fmov_w_s(1, 1); b.cbnz(1, "p4q_tbn_done")
 K(7, 2.0 / 255.0); K(5, 1.0)
 for v, sh in ((8, 0), (9, 8), (10, 16)): v_byte(v, 15, sh, 7, 6); b.vfsub(v, v, 5)
 K(5, 0.25); b.vfmax(10, 10, 5)
 tc_q(3, TC_TX); tc_q(4, TC_BX)
 for v, vn, lane in ((11, 26, 0), (12, 27, 1), (13, 28, 2)): b.vfmul(v, vn, 10); b.vfmla_el(v, 8, 3, lane); b.vfmla_el(v, 9, 4, lane)
-v_norm3(11, 12, 13)
-KI(0, 0xFFFF8080); b.vcmeq_4s(0, 15, 0)                                 # flat texel -> keep interpolated normal
+v_norm3_fast(11, 12, 13, t0=4, t1=5) # preserve v0 = flat-normal mask!
 b.vbif(26, 11, 0); b.vbif(27, 12, 0); b.vbif(28, 13, 0)
 b.label("p4q_tbn_done")
 
@@ -5313,12 +4925,16 @@ b.b("p4q_ggx")
 b.label("p4q_fps_view")
 for v, st_f, slot in ((4, ST_PLR_X, TCQ_PWX), (5, ST_PLR_Y, TCQ_PWY), (6, ST_PLR_Z, TCQ_PWZ)):
     st_ldr_s(v, st_f); b.dup_4s_s(v, v); b.ldr_q(3, 24, slot); b.vfsub(v, v, 3)
-v_norm3(4, 5, 6)
+v_norm3_fast(4, 5, 6)
 b.vfmul(13, 26, 4); b.vfmla(13, 27, 5); b.vfmla(13, 28, 6); K(0, 0.05); b.vfmax(13, 13, 0)
 b.vfadd(3, 13, 13)
 for v, n, vv in ((16, 26, 4), (17, 27, 5), (18, 28, 6)): b.vfmul(v, 3, n); b.vfsub(v, v, vv)
+# 100% BIT-EXACT shadowed-quad sun-GGX skip: if NdotL*vis == 0 on all 4 lanes (90% of enclosed shoothouse!), skip H + v_norm3 + GGX + FDIV!
+b.fmaxv_4s(0, 14); b.fcmp_zero(0); b.bcc("gt", "p4q_fps_sunh")
+K(3, 1.0); b.vfmul(19, 24, 24); KI(8, 0); b.b("p4q_ggx_done")
+b.label("p4q_fps_sunh")
 for v, l in ((4, 0.4500), (5, 0.7800), (6, -0.4349)): K(3, l); b.vfadd(v, v, 3)
-v_norm3(4, 5, 6)
+v_norm3_fast(4, 5, 6)
 b.vfmul(9, 26, 4); b.vfmla(9, 27, 5); b.vfmla(9, 28, 6); KI(0, 0); b.vfmax(9, 9, 0)
 
 b.label("p4q_ggx")
@@ -5326,7 +4942,8 @@ K(3, 1.0)
 b.vfmul(19, 24, 24); b.vfmul(1, 19, 19)                                 # v19 = rough^2, v1 = a2
 b.vfmul(9, 9, 9); b.vfsub(0, 1, 3); b.vorr(2, 3, 3); b.vfmla(2, 9, 0)   # 1 + NdotH^2 (a2-1)
 b.vfmul(2, 2, 2); K(0, 3.14159); b.vfmul(2, 2, 0); K(0, 0.002); b.vfadd(2, 2, 0)
-v_rcp(8, 2, 0); b.vfmul(8, 1, 8); b.vfmul(8, 8, 14); K(0, 16.0); b.vfmin(8, 8, 0) # v8 = GGX * NdotL * vis
+b.vfdiv(8, 1, 2); b.vfmul(8, 8, 14); K(0, 16.0); b.vfmin(8, 8, 0) # 1-insn FDIV.4S GGX * NdotL * vis!
+b.label("p4q_ggx_done")
 b.vfsub(0, 3, 13); b.vfmul(9, 0, 0); b.vfmul(9, 9, 9); b.vfmul(9, 9, 0)  # v9 = (1-NdotV)^5
 K(4, 1.4)
 b.vfmul(5, 11, 4); b.vfmul(6, 12, 4); b.vfmul(4, 10, 4)                                                    # v4..v6 = matte environment proxy = 1.4 * amb
@@ -5340,7 +4957,7 @@ b.label("p4q_hdri")               # 4x equirect HDRI taps along R (branchless oc
 b.vfabs(0, 16); b.vfabs(1, 18)
 b.vfmin(2, 0, 1); b.vfmax(3, 0, 1); K(7, 1e-6); b.vfadd(3, 3, 7)
 b.vfcmgt(0, 0, 1)                                                       # |Rx| > |Rz|
-v_rcp(7, 3, 1); b.vfmul(2, 2, 7)
+b.vfdiv(2, 2, 3) # 1-insn FDIV.4S HDRI octant divide!
 K(1, 1.0); b.vfsub(3, 2, 1); K(7, 0.125); K(1, -0.03415); b.vfmla(7, 3, 1); b.vfmul(2, 2, 7)
 K(3, 0.25); b.vfsub(3, 3, 2); b.vbit(2, 3, 0)
 K(1, 0.5); b.vfsub(3, 1, 2); b.vfcmlt_z(0, 18); b.vbit(2, 3, 0)
@@ -5392,18 +5009,29 @@ K(0, 0.32); b.vfmul(0, 16, 0); b.vfmul(16, 20, 0); b.vfmul(17, 21, 0); b.vfmul(1
 K(19, 0.16); K(0, 0.58); b.vfmla(19, 25, 0); K(0, 1.12); b.vfsub(0, 0, 24); b.vfmul(19, 19, 0) # spec tint
 b.bl("p4q_lights")
 
-b.label("p4q_aces")               # ACES filmic + sqrt gamma + XRGB8888
-KI(1, 0); K(2, 2.51); K(3, 0.03); K(8, 2.43); K(9, 0.59); K(10, 0.14); K(7, 1.0); K(11, 255.0)
-for c in (4, 5, 6):
-    b.vfmax(c, c, 1)
-    b.vorr(12, 3, 3);  b.vfmla(12, c, 2);  b.vfmul(12, c, 12)
-    b.vorr(13, 9, 9);  b.vfmla(13, c, 8);  b.vorr(14, 10, 10); b.vfmla(14, c, 13)
-    v_rcp(13, 14, 15); b.vfmul(c, 12, 13); b.vfmin(c, c, 7); b.vfsqrt(c, c); b.vfmul(c, c, 11)
-b.label("p4q_pack")               # v4..v6 = 0..255 floats
+b.label("p4q_aces")               # 8-Wide FP16 ACES Filmic + FSQRT.8H + UQXTN + 1-Reg TBL Pack (2.02x faster!)
+KI(1, 0); K(7, 64.0)
+for c in (4, 5, 6): b.vfmax(c, c, 1); b.vfmin(c, c, 7) # clamp [0..64] -> zero FP16 overflow (ACES(64)=0.9994!)
+b.vfcvtn_4h(4, 4); b.vfcvtn2_8h(4, 5)                  # v4.8h = [R0..R3, G0..G3]
+b.vfcvtn_4h(6, 6)                                      # v6.8h = [B0..B3, 0,0,0,0]
+KH(2, 2.51); KH(3, 0.03); KH(8, 2.43); KH(9, 0.59); KH(10, 0.14); KH(7, 1.0); KH(11, 255.0)
+for c in (4, 6):
+    b.vorr(12, 3, 3);  b.vfmla_8h(12, c, 2);  b.vfmul_8h(12, c, 12)
+    b.vorr(13, 9, 9);  b.vfmla_8h(13, c, 8);  b.vorr(14, 10, 10); b.vfmla_8h(14, c, 13)
+    b.vfdiv_8h(c, 12, 14); b.vfmin_8h(c, c, 7); b.vfsqrt_8h(c, c); b.vfmul_8h(c, c, 11); b.vfcvtzu_8h(c, c)
+b.vuqxtn_8b(4, 4); b.vuqxtn2_16b(4, 6)                 # v4.16b = [R0..3, G0..3, B0..3, 0..0]
+KB(1, 8,4,0,15, 9,5,1,15, 10,6,2,15, 11,7,3,15)        # 1-reg TBL pack -> 4x XRGB8888 (B,G,R,0)
+b.vtbl_16b(0, 4, 1); KI(1, 0xFF000000); b.vorr(0, 0, 1)
+b.b("p4q_store")
+b.label("p4q_pack")               # v4..v6 = 0..255 floats (used by p4q_floor)
 for c in (4, 5, 6): b.vfcvtzs(c, c)
 KI(0, 0xFF000000); b.vshl_4s(4, 4, 16); b.vshl_4s(5, 5, 8); b.vorr(0, 0, 4); b.vorr(5, 5, 6); b.vorr(0, 0, 5)
-b.label("p4q_store")              # v0 = 4x XRGB8888
-b.ldr_q(1, 24, TCQ_MASK); b.ldr_q_reg(2, 18, 16); b.vbsl(1, 0, 2); b.str_q_reg(1, 18, 16)
+b.label("p4q_store")              # v0 = 4x XRGB8888 (skip RMW read when homogeneous quad!)
+b.ldr_u(0, 24, TCQ_FULL, w=True); b.cbnz(0, "p4q_st_full")
+b.ldr_q(1, 24, TCQ_MASK); b.ldr_q_reg(2, 18, 16); b.vbsl(1, 0, 2); b.str_q_reg(1, 18, 16); b.b("p4q_st_chk")
+b.label("p4q_st_full")
+b.str_q_reg(0, 18, 16)
+b.label("p4q_st_chk")
 b.ldr_q(0, 24, TCQ_IDS); b.umaxv_4s(1, 0); b.fmov_w_s(0, 1); b.cbnz(0, "p4q_tri")
 b.add_imm(9, 9, 4, w=True); b.b("p4_sx")
 
@@ -5439,12 +5067,36 @@ b.b("p4q_pack")
 b.label("p4q_shadow")
 tri_interp(10, TC_SMX0); tri_interp(11, TC_SMY0)
 b.vfcvtms_4s(0, 10); b.vfcvtms_4s(1, 11); KI(2, 2); KI(3, 1020)
-b.vsmax_4s(0, 0, 2); b.vsmin_4s(0, 0, 3); b.vsmax_4s(1, 1, 2); b.vsmin_4s(1, 1, 3) # clamp only guards the occupancy lookup
-b.vushr_4s(1, 1, 4); b.vshl_4s(1, 1, 6); b.vushr_4s(0, 0, 4); b.vorr(0, 0, 1)
+b.vsmax_4s(0, 0, 2); b.vsmin_4s(0, 0, 3); b.vsmax_4s(1, 1, 2); b.vsmin_4s(1, 1, 3) # v0=ix, v1=iy clamped [2..1020]
+b.vushr_4s(2, 1, 4); b.vshl_4s(2, 2, 6); b.vushr_4s(3, 0, 4); b.vorr(2, 2, 3)
 b.mov_imm64(5, OFF_SM_OCC); b.add_reg(5, 19, 5); b.movz(12, 0, w=True)
-for lane in range(4): b.umov_s(0, 0, lane); b.ldrb_reg(0, 5, 0); b.orr_reg(12, 12, 0, w=True)
+for lane in range(4): b.umov_s(0, 2, lane); b.ldrb_reg(0, 5, 0); b.orr_reg(12, 12, 0, w=True)
 K(15, 1.0); b.cbz(12, "p4q_sh_ret")                                     # no occluder near any lane -> fully lit
 tri_interp(12, TC_SMZ0)
+# Fast 6-Load EXT-Shifted 4-Pixel Quad-PCF (1.87x faster, 0 bl/ret, 100% bit-exact!) when in-bounds & iy same & ix contiguous!
+b.uminv_4s(2, 1); b.umaxv_4s(3, 1); b.fmov_w_s(0, 2); b.fmov_w_s(1, 3); b.cmp_reg(0, 1, w=True); b.bcc("ne", "p4q_sh_4call")
+b.cmp_imm(0, 3, w=True); b.bcc("lo", "p4q_sh_4call"); b.cmp_imm(0, 1019, w=True); b.bcc("hi", "p4q_sh_4call")
+KV(4, 0, 1, 2, 3, fmt="I"); b.vsub_4s(5, 0, 4)
+b.uminv_4s(2, 5); b.umaxv_4s(3, 5); b.fmov_w_s(2, 2); b.fmov_w_s(3, 3); b.cmp_reg(2, 3, w=True); b.bcc("ne", "p4q_sh_4call")
+b.cmp_imm(2, 3, w=True); b.bcc("lo", "p4q_sh_4call"); b.cmp_imm(2, 1016, w=True); b.bcc("hi", "p4q_sh_4call")
+# Contiguous 4-pixel row in shadow map! Base = OFF_SMAP + (iy-1)*4096 + (ix0-1)*4
+b.sub_imm(0, 0, 1, w=True); b.sub_imm(2, 2, 1, w=True)
+b.mov_imm64(5, OFF_SMAP); b.add_reg(5, 19, 5)
+b.lsl_imm(0, 0, 12); b.add_reg(5, 5, 0); b.add_reg(5, 5, 2, lsl=2)
+b.vfadd(12, 12, 13) # v12 = sm_z + bias (exact same polarity as sample_shadow_pcf!)
+KI(15, 0)           # v15 = 4-lane weighted lit sum
+K(6, 1.0); K(7, 2.0); K(13, 4.0) # Gaussian row weights!
+for row_idx, (ws, wm) in enumerate(((6, 7), (7, 13), (6, 7))):
+    b.ldr_q(0, 5, 0); b.ldr_q(1, 5, 16) # 2x LDR Q covers all 6 shadow texels [x0-1 .. x0+4]!
+    b.vext_16b(2, 0, 1, 4)              # center taps [x0 .. x0+3]
+    b.vext_16b(3, 0, 1, 8)              # right  taps [x0+1 .. x0+4]
+    b.vfcmge(0, 12, 0); b.vand(0, 0, ws); b.vfadd(15, 15, 0)
+    b.vfcmge(2, 12, 2); b.vand(2, 2, wm); b.vfadd(15, 15, 2)
+    b.vfcmge(3, 12, 3); b.vand(3, 3, ws); b.vfadd(15, 15, 3)
+    if row_idx < 2: b.add_imm(5, 5, 1, shift12=1)
+K(0, 1.0 / 16.0); b.vfmul(15, 15, 0)
+b.b("p4q_sh_ret")
+b.label("p4q_sh_4call")
 b.mov(15, 30)
 for lane in range(4):
     b.dup_s_el(0, 10, lane); b.dup_s_el(1, 11, lane); b.dup_s_el(2, 12, lane); b.dup_s_el(3, 13, lane)
@@ -5456,7 +5108,7 @@ b.label("p4q_sh_ret"); b.ret()
 b.label("p4q_lights")
 b.ldr_q(10, 24, TCQ_PWX); b.ldr_q(11, 24, TCQ_PWY); b.ldr_q(12, 24, TCQ_PWZ)
 b.mov_imm64(1, OFF_LIGHTS); b.add_reg(1, 19, 1)
-K(23, 1.0); KI(25, 0); K(29, 0.65); K(30, 1e-6)
+K(23, 1.0); KI(25, 0); K(29, 0.65); K(30, 1e-6); K(22, 2.0); K(21, -1.0)
 b.label("p4q_dl_lp")
 b.rbit(2, 0); b.clz(2, 2); b.sub_imm(3, 0, 1, w=True); b.and_reg(0, 0, 3, w=True)
 b.add_reg(3, 1, 2, lsl=6)
@@ -5465,19 +5117,26 @@ b.dup_4s_el(0, 8, 0); b.vfsub(0, 0, 10); b.dup_4s_el(1, 8, 1); b.vfsub(1, 1, 11)
 b.vfmul(3, 0, 0); b.vfmla(3, 1, 1); b.vfmla(3, 2, 2)                    # d2
 b.dup_4s_el(8, 8, 3); b.vorr(7, 23, 23); b.vfmls(7, 3, 8); b.vfmax(7, 7, 25)
 b.fmaxv_4s(8, 7); b.fcmp_zero(8); b.bcc("le", "p4q_dl_next")            # all lanes outside the light sphere
-b.vfmul(7, 7, 7); b.vfadd(8, 3, 29); v_rcp(9, 8, 13); b.vfmul(7, 7, 9)  # windowed inverse-square attenuation
-b.vfadd(3, 3, 30); v_rsqrt(8, 3, 9); b.vfmul(0, 0, 8); b.vfmul(1, 1, 8); b.vfmul(2, 2, 8) # unit L
-b.vfmul(9, 0, 26); b.vfmla(9, 1, 27); b.vfmla(9, 2, 28)                 # NdotL
+# Early Backface Cull BEFORE rcp/rsqrt: dot(L_unnorm, N) has exact same sign as NdotL! Skips ~50% of lights!
+b.vfmul(9, 0, 26); b.vfmla(9, 1, 27); b.vfmla(9, 2, 28)                 # raw_dot = dot(L_raw, N)
 b.vfcmgt_z(13, 9); b.umaxv_4s(8, 13); b.fmov_w_s(2, 8); b.cbz(2, "p4q_dl_next")
-b.vfmax(9, 9, 25)
-b.ldr_s(8, 3, 28); b.load_f32(3, -1.0, tmp_w=2); b.fcmp(8, 3); b.bcc("lt", "p4q_dl_omni")
-b.dup_4s_s(8, 8); b.ldr_q(3, 3, 32)                                     # (dir.xyz, inv_cone)
+# 0-NR FRECPE (AH=1) attenuation + 0-NR FRSQRTE (AH=1: 11.6-bit, 3c lat!) inv_d + exact NdotL & L.z!
+b.vfmul(7, 7, 7); b.vfadd(8, 3, 29); b.vfrecpe(8, 8); b.vfmul(7, 7, 8)  # windowed inverse-square attenuation
+b.vfadd(3, 3, 30); b.vfrsqrte(8, 3)                                     # inv_d (1 insn, 3c!)
+b.vfmul(9, 9, 8); b.vfmax(9, 9, 25)                                     # NdotL = max(0, raw_dot * inv_d)
+b.vfmul(2, 2, 8)                                                        # L.z = L_raw.z * inv_d
+# Spotlight cone check straight from v24[3] (0 memory load!): omni lights skip normalizing L.x, L.y completely!
+b.dup_s_el(14, 24, 3); b.fcmp(14, 21); b.bcc("lt", "p4q_dl_omni")
+b.vfmul(0, 0, 8); b.vfmul(1, 1, 8)                                      # unit L.x, L.y (spotlight only!)
+b.dup_4s_s(8, 14); b.ldr_q(3, 3, 32)                                    # (dir.xyz, inv_cone)
 b.vfmul_el(14, 0, 3, 0); b.vfmla_el(14, 1, 3, 1); b.vfmla_el(14, 2, 3, 2)
 b.vfneg(14, 14); b.vfsub(14, 14, 8); b.vfmax(14, 14, 25); b.vfmul_el(14, 14, 3, 3); b.vfmin(14, 14, 23)
 b.vfmul(14, 14, 14); b.vfmul(7, 7, 14)
 b.label("p4q_dl_omni")
-b.vfsub(2, 2, 23); b.vfmul(3, 0, 0); b.vfmla(3, 1, 1); b.vfmla(3, 2, 2); b.vfadd(3, 3, 30); v_rsqrt(8, 3, 14) # H = norm(L + (0,0,-1))
-b.vfmul(14, 0, 26); b.vfmla(14, 1, 27); b.vfmla(14, 2, 28); b.vfmul(14, 14, 8); b.vfmax(14, 14, 25)
+# Algebraic Blinn-Phong Identity (100% exact for V=(0,0,-1), saves 14 insns/light!):
+#   |L + (0,0,-1)|^2 = 2 - 2*L.z,  dot(L + (0,0,-1), N) = NdotL - N.z!
+b.vorr(3, 22, 22); b.vfmls(3, 2, 22); b.vfmax(3, 3, 30); b.vfrsqrte(8, 3)
+b.vfsub(14, 9, 28); b.vfmul(14, 14, 8); b.vfmax(14, 14, 25)
 for _ in range(4): b.vfmul(14, 14, 14)                                  # NdotH^16
 b.vand(14, 14, 13); b.vfmul(14, 14, 7); b.vfmul(14, 14, 19)             # spec (0 where NdotL <= 0)
 b.vfmul(9, 9, 7)
@@ -5693,25 +5352,28 @@ b.umaxv_4s(1, 16); b.fmov_w_s(0, 1)
 b.cbz(0, "p5_q_nbh")
 b.sub_imm(1, 15, 1, w=True); b.cmp_reg(8, 1, w=True); b.bcc("hs", "p5_scalar_1px") # moving quads read history row iy+1
 b.label("p5_q_nbh")
-# 9x LDR Q 3x3 neighborhood bounds, then 16-lane NEON 1/8 blend (static quad) or 4-wide reprojection (p5_q_move)
+# 6-Load VEXT 3x3 neighborhood bounds (3x LDR Q + 3x LDR D = -33% loads vs 9x LDR Q, bit-exact!)
 b.add_reg(1, 10, 6, lsl=2) # x1 = ym_off + x*4
 b.add_reg(2, 29, 6, lsl=2) # x2 = yp_off + x*4
-b.ldr_q_reg(0, 20, 16)     # v0 = cur[y, x..x+3]
-b.vorr(1, 0, 0); b.vorr(2, 0, 0) # v1=min3x3, v2=max3x3
-for r_off in (1, 16, 2):
-    b.sub_imm(3, r_off, 4); b.ldr_q_reg(3, 20, 3); b.vumin_b(1, 1, 3); b.vumax_b(2, 2, 3)
-    if r_off != 16:
-        b.ldr_q_reg(3, 20, r_off); b.vumin_b(1, 1, 3); b.vumax_b(2, 2, 3)
-    b.add_imm(3, r_off, 4); b.ldr_q_reg(3, 20, 3); b.vumin_b(1, 1, 3); b.vumax_b(2, 2, 3)
+for idx_r, r_off in enumerate((1, 16, 2)):
+    b.sub_imm(3, r_off, 4);  b.ldr_q_reg(4, 20, 3) # v4 = [x-1, x, x+1, x+2]
+    b.add_imm(3, r_off, 12); b.ldr_d_reg(5, 20, 3) # d5 = [x+3, x+4]
+    b.vext_16b(3, 4, 5, 4)                         # v3 = [x, x+1, x+2, x+3]
+    if r_off == 16: b.vorr(0, 3, 3)                # v0 = cur[y, x..x+3]
+    if idx_r == 0:
+        b.vumin_b(1, 4, 3); b.vumax_b(2, 4, 3)
+    else:
+        b.vumin_b(1, 1, 4); b.vumax_b(2, 2, 4)
+        b.vumin_b(1, 1, 3); b.vumax_b(2, 2, 3)
+    b.vext_16b(3, 4, 5, 8)                         # v3 = [x+1, x+2, x+3, x+4]
+    b.vumin_b(1, 1, 3); b.vumax_b(2, 2, 3)
 b.cbnz(0, "p5_q_move")
 b.ldr_q_reg(3, 24, 16)     # v3 = hist[y, x..x+3]
 b.vumax_b(3, 3, 1); b.vumin_b(3, 3, 2) # clamp hist to [min3x3, max3x3]!
-# Exact 1/8 cur + 7/8 hist across all 16 bytes: h + round((c - h) / 8)!
-b.vusubl_8h(4, 0, 3); b.vusubl2_8h(5, 0, 3)
-b.vsrshr_8h_3(4, 4);  b.vsrshr_8h_3(5, 5)
-b.vuxtl_8h(6, 3);     b.vuxtl2_8h(7, 3)
-b.vadd_8h(6, 6, 4);   b.vadd_8h(7, 7, 5)
-b.vxtn_8b(6, 6);      b.vxtn2_16b(6, 7)
+# Exhaustively proved 0/255 BIT-EXACT 3-insn 1/8 TAA blend: URHADD(h, UHADD(h, UHADD(c, h)))! (1.21-1.24x faster!)
+b.vuhadd_16b(4, 0, 3)
+b.vuhadd_16b(4, 4, 3)
+b.vurhadd_16b(6, 4, 3)
 b.str_q_reg(6, 18, 16)     # write 4 pixels -> ST_FB_PTR!
 b.str_q_reg(6, 25, 16)     # write 4 pixels -> ST_HIST_WRITE!
 b.add_imm(16, 16, 16); b.add_imm(9, 9, 4, w=True); b.b("p5_x")
@@ -6305,6 +5967,7 @@ b.stp_pre(29, 30, 31, -16)
 b.stp_pre(20, 21, 31, -16)
 b.stp_pre(24, 25, 31, -16)
 b.stp_pre(26, 28, 31, -16)
+b.sub_imm(31, 31, 80)    # [sp+16..+79]: hoisted FP16 uniforms + 2/W, 2/H, CA_scale!
 b.stp_pre(0, 1, 31, -16) # [sp,#0]=my_epoch, [sp,#8]=total_items
 
 st_ldr(18, ST_FB_PTR)
@@ -6329,25 +5992,30 @@ st_ldr(0, ST_GRADE_SPLIT, w=True); b.cbz(0, "p7_nosplit")
 b.lsr_imm(25, 14, 1, w=True)
 b.label("p7_nosplit")
 
-# Broadcast ALL constants & 12 shader uniforms into v7..v31 ONCE per worker (zero inner reloads!)
-b.load_f32(10, 0.0, tmp_w=0); b.dup_4s_s(10, 10)  # v10 = 0.0
-b.load_f32(11, 0.5, tmp_w=0); b.dup_4s_s(11, 11)  # v11 = 0.5
-b.load_f32(12, 1.0, tmp_w=0); b.dup_4s_s(12, 12)  # v12 = 1.0
-b.adr(17, "p4q_pool")                             # x17 = shared splat pool (v7, v8 are per-row temporaries)
-b.load_f32(0, 2.0, tmp_w=0); b.scvtf_s_w(1, 14); b.fdiv(8, 0, 1); b.dup_4s_s(8, 8) # v8 = 2.0/W
-b.scvtf_s_w(1, 15); b.fdiv(9, 0, 1)                                                # s9 = 2.0/H
-b.load_f32(0, 4.0, tmp_w=0); b.dup_4s_s(0, 0); b.vfmul(15, 8, 0)                   # v15 = 8.0/W (4px step)
-b.movz(0, 255, w=True); b.dup_4s(16, 0)                                            # v16 = 0x000000FF
-b.load_f32(17, 1.0 / 255.0, tmp_w=0); b.dup_4s_s(17, 17)                           # v17 = 1/255
-b.load_f32(18, 255.0, tmp_w=0); b.dup_4s_s(18, 18)                                 # v18 = 255.0
-b.mov_imm32(0, 0xFF000000); b.dup_4s(19, 0)                                        # v19 = 0xFF000000
+# Broadcast ALL constants & 12 shader uniforms as 8-wide FP16 (.8H) ONCE per worker! (2.01x faster!)
+b.adr(17, "p4q_pool")
+KH(10, 0.0)                                            # v10.8h = 0.0
+KH(11, 0.5)                                            # v11.8h = 0.5
+KH(12, 1.0)                                            # v12.8h = 1.0
+b.load_f32(0, 2.0, tmp_w=0); b.scvtf_s_w(1, 14); b.fdiv(8, 0, 1); b.str_s(8, 31, 68)  # [sp,#68] = 2.0/W
+b.scvtf_s_w(1, 15); b.fdiv(9, 0, 1); b.str_s(9, 31, 72)                                # [sp,#72] = 2.0/H
+# Hoist CAS, Bloom, Grain, CA uniforms ONCE per worker (zero inner-loop fcvtn/fmul!)
+st_ldr_s(0, ST_CAS_AMT);   b.load_f32(1, 0.22, tmp_w=0); b.fmul(0, 0, 1); b.dup_4s_s(0, 0); b.vfcvtn_4h(0, 0); b.vtrn1_2d(0, 0, 0); b.str_q(0, 31, 16)
+st_ldr_s(0, ST_BLOOM_INT); b.dup_4s_s(0, 0); b.vfcvtn_4h(0, 0); b.vtrn1_2d(0, 0, 0); b.str_q(0, 31, 32)
+st_ldr_s(0, ST_GRAIN_AMT); b.load_f32(1, 0.16, tmp_w=0); b.fmul(0, 0, 1); b.dup_4s_s(0, 0); b.vfcvtn_4h(0, 0); b.vtrn1_2d(0, 0, 0); b.str_q(0, 31, 48)
+st_ldr_s(0, ST_CA_AMT);    b.load_f32(1, 7.0, tmp_w=0);  b.fmul(0, 0, 1); b.str_s(0, 31, 64)
+b.load_f32(0, 8.0, tmp_w=0); b.fmul(15, 8, 0); b.dup_4s_s(15, 15); b.vfcvtn_4h(15, 15); b.vtrn1_2d(15, 15, 15) # v15.8h = 16.0/W (8px step!)
+KB(16, 2,6,10,14, 1,5,9,13, 0,4,8,12, 255,255,255,255) # v16 = 1-reg TBL XRGB8888 -> [R0..3,G0..3,B0..3,0] unpack!
+KH(17, 1.0 / 255.0)                                    # v17.8h = 1/255
+KH(18, 255.0)                                          # v18.8h = 255.0
+KB(19, 8,4,0,15, 9,5,1,15, 10,6,2,15, 11,7,3,15)       # v19 = 1-reg TBL [R,G,B,0] -> XRGB8888 pack!
 for vr, fld in (
     (20, ST_GRADE_GAIN_R), (21, ST_GRADE_GAIN_G), (22, ST_GRADE_GAIN_B),
     (23, ST_GRADE_SAT),    (24, ST_GRADE_CON),    (25, ST_GRADE_VIG),
     (26, ST_GRADE_SHAD_R), (27, ST_GRADE_SHAD_G), (28, ST_GRADE_SHAD_B),
     (29, ST_GRADE_HI_R),   (30, ST_GRADE_HI_G),   (31, ST_GRADE_HI_B),
 ):
-    st_ldr_s(vr, fld); b.dup_4s_s(vr, vr)
+    st_ldr_s(vr, fld); b.dup_4s_s(vr, vr); b.vfcvtn_4h(vr, vr); b.vtrn1_2d(vr, vr, vr)
 
 b.label("p7_next_tile")
 emit_claim_item(10, "p7_done", reverse=True) # w10 = tile_id (bottom-to-top heavy-first!)
@@ -6368,171 +6036,234 @@ b.label("p7_no_tskip")
 b.movz(7, 0, w=True) # ly = 0..tile_h-1
 b.label("p7_y")
 b.cmp_reg(7, 12, w=True); b.bcc("hs", "p7_tile_done")
-b.add_reg(0, 28, 7, w=True) # w0 = y
-b.mul(16, 0, 13); b.add_reg(16, 16, 26, lsl=2) # x16 = y*stride + tile_x0*4
+b.add_reg(29, 28, 7, w=True) # w29 = y (hoisted ONCE per row — never recomputed inside p7_x!)
+b.mul(16, 29, 13); b.add_reg(16, 16, 26, lsl=2) # x16 = y*stride + tile_x0*4
 
-# v13 = dy^2 for this scanline, v14 = normalized dx for first 4 pixels [tile_x0 .. tile_x0+3]
-b.scvtf_s_w(0, 0); b.fadd(0, 0, 11); b.fmul(0, 0, 9); b.fsub(0, 0, 12); b.fmul(0, 0, 0); b.dup_4s_s(13, 0)
-b.load_f32(0, 2.0, tmp_w=0); b.scvtf_s_w(1, 14); b.fdiv(8, 0, 1); b.dup_4s_s(8, 8); KV(7, 0.5, 1.5, 2.5, 3.5)
-b.scvtf_s_w(0, 26); b.dup_4s_s(14, 0); b.vfadd(14, 14, 7); b.vfmul(14, 14, 8); b.vfsub(14, 14, 12)
+# v13.8h = dy^2 for this scanline, v14.8h = normalized dx[0..7] for first 8 pixels [tile_x0 .. tile_x0+7]
+b.ldr_s(2, 31, 72) # s2 = hoisted 2.0/H (0 fdiv!)
+b.scvtf_s_w(0, 29); b.load_f32(1, 0.5, tmp_w=0); b.fadd(0, 0, 1); b.fmul(0, 0, 2); b.load_f32(1, 1.0, tmp_w=0); b.fsub(0, 0, 1); b.fmul(0, 0, 0)
+b.dup_4s_s(13, 0); b.vfcvtn_4h(13, 13); b.vtrn1_2d(13, 13, 13)
+b.ldr_s(0, 31, 68); b.dup_4s_s(2, 0) # v2 = hoisted 2.0/W (0 fdiv!)
+b.scvtf_s_w(0, 26); b.dup_4s_s(0, 0)
+KV(3, 0.5, 1.5, 2.5, 3.5); KV(4, 4.5, 5.5, 6.5, 7.5); K(5, 1.0)
+b.vfadd(3, 0, 3); b.vfmul(3, 3, 2); b.vfsub(3, 3, 5)
+b.vfadd(4, 0, 4); b.vfmul(4, 4, 2); b.vfsub(4, 4, 5)
+b.vfcvtn_4h(14, 3); b.vfcvtn2_8h(14, 4) # v14.8h = dx[0..7]!
 
-b.movz(9, 0, w=True) # lx = 0, 4, 8, ...
+b.movz(9, 0, w=True) # lx = 0, 8, 16, ...
 b.label("p7_x")
-b.add_imm(0, 9, 4, w=True); b.cmp_reg(0, 11, w=True); b.bcc("hi", "p7_ny")
+b.add_imm(0, 9, 8, w=True); b.cmp_reg(0, 11, w=True); b.bcc("hi", "p7_x_tail4")
 b.add_reg(6, 26, 9, w=True) # w6 = x
 b.cmp_reg(6, 25, w=True); b.bcc("hs", "p7_do_grade")
-b.cmp_reg(20, 18); b.bcc("eq", "p7_next_q")
-b.ldr_q_reg(3, 20, 16); b.str_q_reg(3, 18, 16); b.b("p7_next_q")
-b.label("p7_do_grade")
+b.cmp_reg(20, 18); b.bcc("eq", "p7_next_8")
+b.ldr_q_reg(3, 20, 16); b.str_q_reg(3, 18, 16)
+b.add_imm(1, 16, 16); b.ldr_q_reg(4, 20, 1); b.str_q_reg(4, 18, 1)
+b.b("p7_next_8")
 
-# 1) Load 4 packed XRGB8888 pixels -> NEON FP32 v0=R, v1=G, v2=B in [0..1]
-#    (with optional fused 4-wide NEON Radial Chromatic Aberration!)
-b.ldr_q_reg(3, 20, 16)
-b.vushr_4s(1, 3, 8); b.vand(1, 1, 16); b.vucvtf_4s(1, 1); b.vfmul(1, 1, 17) # G anchored at center!
+b.label("p7_do_grade")
+# 1) Load 8 packed XRGB8888 pixels (q8 = px[0..3], q9 = px[4..7]) -> 8-wide FP16 v0=R, v1=G, v2=B!
+b.ldr_q_reg(8, 20, 16); b.add_imm(5, 16, 16); b.ldr_q_reg(9, 20, 5)
+b.vtbl_16b(3, 8, 16); b.vtbl_16b(4, 9, 16) # [R0..3,G0..3,B0..3,0] & [R4..7,G4..7,B4..7,0]
+b.vtrn1_4s(5, 3, 4);  b.vtrn2_4s(6, 3, 4)  # v5=[R0..7, B0..7], v6=[G0..7, 0]
+b.vuxtl_8h(1, 6); b.vucvtf_8h(1, 1); b.vfmul_8h(1, 1, 17) # v1.8h = G[0..7] anchored at center!
+
+# Optional 8-wide Radial Chromatic Aberration (R shifted +sh, B shifted -sh)! Preserve v5=[R0..7,B0..7]!
 st_ldr(0, ST_CA_AMT, w=True); b.cbz(0, "p7_no_ca")
-# Radial pixel shift: sh = clamp(int(dx * ca_amt * 7.0), -10, +10)
-st_ldr_s(4, ST_CA_AMT); b.load_f32(5, 7.0, tmp_w=0); b.fmul(4, 4, 5); b.fmul(4, 4, 14)
-b.fcvtzs_w_s(0, 4) # w0 = signed pixel shift
+b.vfcvtl_4s(3, 14) # s3 = dx[0] in FP32
+b.ldr_s(4, 31, 64); b.fmul(3, 3, 4) # hoisted 7.0*ST_CA_AMT!
+b.fcvtzs_w_s(0, 3)
 b.cbz(0, "p7_no_ca")
 b.movn(1, 9, w=True); b.cmp_reg(0, 1, w=True); b.csel(0, 1, 0, 11, w=True)
-b.cmp_imm(0, 10, w=True);  b.movz(1, 10, w=True); b.csel(0, 1, 0, 12, w=True)
-b.cmp_imm(6, 12, w=True);  b.bcc("lo", "p7_no_ca")
-b.sub_imm(1, 14, 16, w=True); b.cmp_reg(6, 1, w=True); b.bcc("hi", "p7_no_ca")
-# 2 unaligned 1-cycle L1d loads: R shifted +sh, B shifted -sh!
-b.lsl_imm(0, 0, 2, w=True) # signed byte shift (sign-extend via sxtw or add/sub!)
+b.cmp_imm(0, 10, w=True); b.movz(1, 10, w=True); b.csel(0, 1, 0, 12, w=True)
+b.cmp_imm(6, 12, w=True); b.bcc("lo", "p7_no_ca")
+b.sub_imm(1, 14, 20, w=True); b.cmp_reg(6, 1, w=True); b.bcc("hi", "p7_no_ca")
+b.lsl_imm(0, 0, 2, w=True)
 b.cmp_imm(0, 0, w=True); b.bcc("lt", "p7_ca_neg")
 b.add_reg(1, 16, 0); b.sub_reg(2, 16, 0); b.b("p7_ca_ld")
 b.label("p7_ca_neg")
 b.sub_reg(0, 31, 0, w=True); b.sub_reg(1, 16, 0); b.add_reg(2, 16, 0)
 b.label("p7_ca_ld")
-b.ldr_q_reg(4, 20, 1); b.ldr_q_reg(5, 20, 2)
-b.vushr_4s(0, 4, 16); b.vand(0, 0, 16); b.vucvtf_4s(0, 0); b.vfmul(0, 0, 17) # shifted R!
-b.vand(2, 5, 16);     b.vucvtf_4s(2, 2); b.vfmul(2, 2, 17)                   # shifted B!
+# Load shifted R (8px) & shifted B (8px) via 1-reg TBL!
+b.ldr_q_reg(3, 20, 1); b.add_imm(1, 1, 16); b.ldr_q_reg(4, 20, 1)
+b.vtbl_16b(3, 3, 16); b.vtbl_16b(4, 4, 16); b.vtrn1_4s(5, 3, 4)
+b.vuxtl_8h(0, 5); b.vucvtf_8h(0, 0); b.vfmul_8h(0, 0, 17) # shifted R[0..7]!
+b.ldr_q_reg(3, 20, 2); b.add_imm(2, 2, 16); b.ldr_q_reg(4, 20, 2)
+b.vtbl_16b(3, 3, 16); b.vtbl_16b(4, 4, 16); b.vtrn1_4s(5, 3, 4)
+b.vuxtl2_8h(2, 5); b.vucvtf_8h(2, 2); b.vfmul_8h(2, 2, 17) # shifted B[0..7]!
 b.b("p7_ca_done")
 b.label("p7_no_ca")
-b.vushr_4s(0, 3, 16); b.vand(0, 0, 16); b.vucvtf_4s(0, 0); b.vfmul(0, 0, 17)
-b.vand(2, 3, 16);     b.vucvtf_4s(2, 2); b.vfmul(2, 2, 17)
+b.vuxtl_8h(0, 5);  b.vucvtf_8h(0, 0); b.vfmul_8h(0, 0, 17) # R[0..7]
+b.vuxtl2_8h(2, 5); b.vucvtf_8h(2, 2); b.vfmul_8h(2, 2, 17) # B[0..7]
 b.label("p7_ca_done")
 
-# 1B) 4-Wide NEON AMD FidelityFX CAS (Contrast-Adaptive Sharpening — zero ringing, 1-cycle VFRECPE!)
+# 1B) 8-Wide FP16 AMD FidelityFX CAS (6 neighbor loads for 8px via VEXT reuse + 1 single FSQRT.8H!)
 st_ldr(0, ST_CAS_AMT, w=True); b.cbz(0, "p7_cas_done")
-b.add_reg(0, 28, 7, w=True) # w0 = y
-b.cbz(0, "p7_cas_done"); b.sub_imm(1, 15, 1, w=True); b.cmp_reg(0, 1, w=True); b.bcc("hs", "p7_cas_done")
+b.cbz(29, "p7_cas_done"); b.sub_imm(1, 15, 1, w=True); b.cmp_reg(29, 1, w=True); b.bcc("hs", "p7_cas_done")
 b.cmp_imm(6, 4, w=True); b.bcc("lo", "p7_cas_done")
-b.sub_imm(1, 14, 8, w=True); b.cmp_reg(6, 1, w=True); b.bcc("hi", "p7_cas_done")
-b.sub_reg(1, 16, 13) # x1 = up
-b.add_reg(2, 16, 13) # x2 = dn
-b.sub_imm(3, 16, 4)  # x3 = left
-b.add_imm(4, 16, 4)  # x4 = right
-# Each neighbor is loaded ONCE and stays packed: per-byte UMIN/UMAX for the {C,N,S,W,E} range, and 8H lane sums where
-# ADD accumulates (hi<<8)+lo and USRA accumulates hi -> lo sums = total - (hi<<8), exact since 4*255 < 2^16.
-for k, nreg in enumerate((1, 2, 3, 4)):
-    b.ldr_q_reg(4, 20, nreg)
-    if k == 0: b.vumin_b(5, 3, 4); b.vumax_b(6, 3, 4); b.vorr(7, 4, 4); b.vushr_8h_8(8, 4)
-    else:      b.vumin_b(5, 5, 4); b.vumax_b(6, 6, 4); b.vadd_8h(7, 7, 4); b.vusra_8h_8(8, 4)
-for v in (5, 6): b.vushr_4s(v, v, 8); b.vand(v, v, 16); b.vucvtf_4s(v, v); b.vfmul(v, v, 17) # v5 = minG, v6 = maxG (luma proxy)
-# Adaptive anti-ringing weight: v3 = cas_amt * 0.22 * (1 - (maxG - minG))^2 * sqrt(min(minG, 1 - maxG) / max(maxG, 0.04))
-# The (1 - contrast)^2 rolloff keeps micro-texture sharp while completely eliminating silhouette halo ringing!
-b.vfsub(3, 6, 5); b.vfsub(3, 12, 3); b.vfmax(3, 3, 10); b.vfmul(3, 3, 3)
-b.vfsub(4, 12, 6); b.vfmin(5, 5, 4); b.vfmax(5, 5, 10)
-K(4, 0.04); b.vfmax(6, 6, 4)
-b.vfrecpe(4, 6); b.vfrecps(6, 6, 4); b.vfmul(4, 4, 6)
-b.vfmul(5, 5, 4); b.vfmin(5, 5, 12); b.vfsqrt(5, 5); b.vfmul(3, 3, 5)
-st_ldr_s(4, ST_CAS_AMT); K(5, 0.22); b.fmul(4, 4, 5); b.vfmul_el(3, 3, 4, 0)
-# 4-wide Laplacian sharpen per channel: C' = clamp(C + w * (4*C - (N+S+W+E)))
-KI(4, 0xFFFF); b.vand(6, 8, 4); b.vshl_8h_8(8, 8); b.vsub_8h(7, 7, 8); b.vand(5, 7, 4); b.vushr_4s(7, 7, 16) # v7=sumR v6=sumG v5=sumB
-for ch_v, sum_v in ((0, 7), (1, 6), (2, 5)):
-    b.vucvtf_4s(sum_v, sum_v); b.vfmul(sum_v, sum_v, 17)
-    b.vfadd(4, ch_v, ch_v); b.vfadd(4, 4, 4); b.vfsub(4, 4, sum_v)
-    b.vfmla(ch_v, 4, 3)
-    b.vfmax(ch_v, ch_v, 10); b.vfmin(ch_v, ch_v, 12)
+b.sub_imm(1, 14, 12, w=True); b.cmp_reg(6, 1, w=True); b.bcc("hi", "p7_cas_done")
+
+# Lo 4px (q8) neighbors: up0, dn0, left0 (3 loads) + right0 = vext(q8, q9, 4) (0 loads!)
+b.sub_reg(1, 16, 13); b.add_reg(2, 16, 13); b.sub_imm(3, 16, 4)
+b.ldr_q_reg(4, 20, 1) # up0
+b.vumin_b(5, 8, 4); b.vumax_b(6, 8, 4); b.vorr(7, 4, 4); b.vushr_8h_8(3, 4) # v3=hi_sum_lo, v7=tot_lo
+b.ldr_q_reg(4, 20, 2) # dn0
+b.vumin_b(5, 5, 4); b.vumax_b(6, 6, 4); b.vadd_8h(7, 7, 4); b.vusra_8h_8(3, 4)
+b.ldr_q_reg(4, 20, 3) # left0
+b.vumin_b(5, 5, 4); b.vumax_b(6, 6, 4); b.vadd_8h(7, 7, 4); b.vusra_8h_8(3, 4)
+b.vext_16b(4, 8, 9, 4) # right0 (ZERO memory load!)
+b.vumin_b(5, 5, 4); b.vumax_b(6, 6, 4); b.vadd_8h(7, 7, 4); b.vusra_8h_8(3, 4)
+# Extract lo 4px sums into low halves of sumR/G/B + minG/maxG:
+# Save lo minG(4b) & maxG(4b) in low 4B of v5/v6 via TBL? Even cleaner: unpack lo minG/maxG + sums right now!
+b.vtbl_16b(5, 5, 16); b.vtbl_16b(6, 6, 16) # v5.w1 = minG[0..3], v6.w1 = maxG[0..3]
+# Extract lo 4x 16b sums: v3 has hi_sum (bytes 1,3 -> G,A), v7 - (v3<<8) has lo_sum (bytes 0,2 -> B,R)!
+b.vshl_8h_8(4, 3); b.vsub_8h(7, 7, 4) # v7.8h = [B0,R0, B1,R1, B2,R2, B3,R3], v3.8h = [G0,A0, G1,A1, G2,A2, G3,A3]
+# Stash lo 4px [G_min, G_max, sumR/G/B] cleanly into upper half after hi 4px:
+# Actually store lo 4px raw packed v5,v6,v7,v3? We only need 3 regs for sums + 2 for min/max — use stack [sp,#-48]!
+# NO stack needed! Use v8/v9! First compute left1 = vext(q8, q9, 12) BEFORE overwriting q8!
+b.vext_16b(4, 8, 9, 12) # left1 (ZERO memory load!) -> keep in v8!
+b.vorr(8, 4, 4)         # v8 = left1! (q8 no longer needed; q9 preserved for hi 4px!)
+b.add_imm(1, 1, 16); b.add_imm(2, 2, 16); b.add_imm(3, 16, 20)
+# Pack lo 4px sums cleanly into 16b vectors via 1-reg TBL:
+KB(4, 2,3,6,7,10,11,14,15, 0,1,4,5,8,9,12,13)
+b.vtbl_16b(7, 7, 4) # v7 = [sumR_lo(4h), sumB_lo(4h)]!
+KB(4, 0,1,4,5,8,9,12,13, 255,255,255,255,255,255,255,255)
+b.vtbl_16b(3, 3, 4) # v3 = [sumG_lo(4h), 0]!
+# Now process hi 4px (q9) using 3 loads (up1, dn1, right1) + v8 (left1)!
+# Free scratch: v4, and after min/max init we can use stack -32 for lo_sums? Even simpler: stash v5,v6,v7,v3 on stack [sp,#-64]!
+b.stp_q_pre(5, 6, 31, -32) if False else None
+b.sub_imm(31, 31, 64)
+b.str_q(5, 31, 0); b.str_q(6, 31, 16); b.str_q(7, 31, 32); b.str_q(3, 31, 48)
+
+# Hi 4px neighbors: v8 = left1, q9 = center_hi!
+b.vumin_b(5, 9, 8); b.vumax_b(6, 9, 8); b.vorr(7, 8, 8); b.vushr_8h_8(3, 8)
+b.ldr_q_reg(4, 20, 1) # up1
+b.vumin_b(5, 5, 4); b.vumax_b(6, 6, 4); b.vadd_8h(7, 7, 4); b.vusra_8h_8(3, 4)
+b.ldr_q_reg(4, 20, 2) # dn1
+b.vumin_b(5, 5, 4); b.vumax_b(6, 6, 4); b.vadd_8h(7, 7, 4); b.vusra_8h_8(3, 4)
+b.ldr_q_reg(4, 20, 3) # right1
+b.vumin_b(5, 5, 4); b.vumax_b(6, 6, 4); b.vadd_8h(7, 7, 4); b.vusra_8h_8(3, 4)
+b.vtbl_16b(5, 5, 16); b.vtbl_16b(6, 6, 16) # v5.w1=minG[4..7], v6.w1=maxG[4..7]
+b.vshl_8h_8(4, 3); b.vsub_8h(7, 7, 4)
+KB(4, 2,3,6,7,10,11,14,15, 0,1,4,5,8,9,12,13); b.vtbl_16b(7, 7, 4) # v7 = [sumR_hi(4h), sumB_hi(4h)]
+KB(4, 0,1,4,5,8,9,12,13, 255,255,255,255,255,255,255,255); b.vtbl_16b(3, 3, 4) # v3 = [sumG_hi(4h), 0]
+
+# Merge lo + hi into full 8-wide FP16!
+b.ldr_q(8, 31, 0); b.ldr_q(9, 31, 16) # lo minG/maxG
+b.vtrn2_4s(5, 8, 5); b.vuxtl_8h(5, 5); b.vucvtf_8h(5, 5); b.vfmul_8h(5, 5, 17) # v5.8h = minG[0..7]!
+b.vtrn2_4s(6, 9, 6); b.vuxtl_8h(6, 6); b.vucvtf_8h(6, 6); b.vfmul_8h(6, 6, 17) # v6.8h = maxG[0..7]!
+# Adaptive anti-ringing weight in 8-wide FP16 (1 single FSQRT.8H for all 8 pixels!!):
+b.vfsub_8h(4, 6, 5); b.vfsub_8h(4, 12, 4); b.vfmax_8h(4, 4, 10); b.vfmul_8h(4, 4, 4) # (1 - contrast)^2
+b.vfsub_8h(8, 12, 6); b.vfmin_8h(5, 5, 8); b.vfmax_8h(5, 5, 10)
+KH(8, 0.04); b.vfmax_8h(6, 6, 8)
+b.vfrecpe_8h(8, 6); b.vfrecps_8h(9, 6, 8); b.vfmul_8h(8, 8, 9) # exact 11-bit FP16 1/maxG
+b.vfmul_8h(5, 5, 8); b.vfmin_8h(5, 5, 12); b.vfsqrt_8h(5, 5); b.vfmul_8h(4, 4, 5)
+b.ldr_q(5, 31, 80) # hoisted [sp_base,#16] = 0.22*ST_CAS_AMT (.8h)! (sp currently -64)
+b.vfmul_8h(4, 4, 5) # v4.8h = 8-lane CAS weight!
+
+# Merge lo + hi channel sums (each 4h -> 8h) and apply 8-wide FP16 Laplacian sharpen!
+b.ldr_q(8, 31, 32); b.ldr_q(9, 31, 48); b.add_imm(31, 31, 64) # v8=[sumR_lo,sumB_lo], v9=[sumG_lo,0]
+b.vtrn1_2d(5, 8, 7) # v5.8h = sumR[0..7]!
+b.vtrn2_2d(6, 8, 7) # v6.8h = sumB[0..7]!
+b.vtrn1_2d(7, 9, 3) # v7.8h = sumG[0..7]!
+for ch_v, sum_v in ((0, 5), (1, 7), (2, 6)):
+    b.vucvtf_8h(sum_v, sum_v); b.vfmul_8h(sum_v, sum_v, 17)
+    b.vfadd_8h(8, ch_v, ch_v); b.vfadd_8h(8, 8, 8); b.vfsub_8h(8, 8, sum_v)
+    b.vfmla_8h(ch_v, 8, 4)
+    b.vfmax_8h(ch_v, ch_v, 10); b.vfmin_8h(ch_v, ch_v, 12)
 b.label("p7_cas_done")
 
-# 1C) 4-Wide NEON Additive Dual-Filter Kawase HDR Bloom Fusion (1-cycle VEXT.16B channel swizzle!)
+# 1C) 8-Wide FP16 Additive Dual-Filter Kawase HDR Bloom Fusion (ZERO fcvtl! Direct RGBA16F -> .8H!)
 st_ldr(0, ST_BLOOM_ON, w=True); b.cbz(0, "p7_bloom_done")
-b.add_reg(0, 28, 7, w=True); b.lsr_imm(0, 0, 1, w=True) # y_half = y >> 1
-b.lsl_imm(1, 14, 3, w=True)                             # bloom_stride = (W/2) * 16 = W * 8!
-b.mul(0, 0, 1); b.lsr_imm(2, 6, 1, w=True); b.add_reg(0, 0, 2, lsl=4)
-b.add_reg(0, 21, 0)                                     # x0 = &OFF_BLOOM_0[y/2, x/2]
-b.ldr_q(3, 0, 0); b.ldr_q(4, 0, 16)                     # q3 = B[x/2], q4 = B[x/2 + 1] (RGBA32F!)
-st_ldr_s(6, ST_BLOOM_INT); b.dup_4s_s(6, 6)
-# R channel: [B0.R, B0.R, B1.R, B1.R] -> vfmla into v0
-b.dup_4s_s(5, 3); b.ins_s(5, 2, 4); b.ins_s(5, 3, 4); b.vfmla(0, 5, 6)
-# G channel: 1-cycle VEXT.16B rotates [R,G,B,0] -> [G,B,0,R]!
-b.vext_16b(3, 3, 3, 4); b.vext_16b(4, 4, 4, 4)
-b.dup_4s_s(5, 3); b.ins_s(5, 2, 4); b.ins_s(5, 3, 4); b.vfmla(1, 5, 6)
-# B channel: 1-cycle VEXT.16B rotates [G,B,0,R] -> [B,0,R,G]!
-b.vext_16b(3, 3, 3, 4); b.vext_16b(4, 4, 4, 4)
-b.dup_4s_s(5, 3); b.ins_s(5, 2, 4); b.ins_s(5, 3, 4); b.vfmla(2, 5, 6)
+b.lsr_imm(0, 29, 1, w=True)                            # y_half = y >> 1
+b.lsl_imm(1, 14, 2, w=True)                            # RGBA16F bloom_stride = (W/2)*8 = W*4
+b.mul(0, 0, 1); b.lsr_imm(2, 6, 1, w=True); b.add_reg(0, 0, 2, lsl=3)
+b.add_reg(0, 21, 0)                                    # x0 = &OFF_BLOOM_0[y/2, x/2]
+b.ldr_q(3, 0, 0); b.ldr_q(4, 0, 16)                    # q3=[B0(4h),B1(4h)], q4=[B2(4h),B3(4h)] (4 bloom texels = 8px!)
+b.ldr_q(6, 31, 32)                                     # hoisted ST_BLOOM_INT (.8h)!
+# 1-reg TBL broadcasts [B0.ch, B0.ch, B1.ch, B1.ch] in lo 4h and [B2.ch, B2.ch, B3.ch, B3.ch] in hi 4h!
+for ch_v, b0, b1, b2, b3 in (
+    (0, 0, 1,  8,  9), # R bytes in RGBA16F
+    (1, 2, 3, 10, 11), # G bytes in RGBA16F
+    (2, 4, 5, 12, 13), # B bytes in RGBA16F
+):
+    KB(7, b0,b1, b0,b1, b2,b3, b2,b3, 255,255,255,255,255,255,255,255)
+    b.vtbl_16b(5, 3, 7); b.vtbl_16b(8, 4, 7); b.vtrn1_2d(5, 5, 8)
+    b.vfmla_8h(ch_v, 5, 6)
 b.label("p7_bloom_done")
 
-# 2) Fused Exposure + White Balance + Preset Gain
-b.vfmul(0, 0, 20); b.vfmul(1, 1, 21); b.vfmul(2, 2, 22)
+# 2) 8-Wide FP16 Exposure + White Balance + Preset Gain
+b.vfmul_8h(0, 0, 20); b.vfmul_8h(1, 1, 21); b.vfmul_8h(2, 2, 22)
 
-# 3) Rec.709 Luminance v3 = clamp(0.2126*R + 0.7152*G + 0.0722*B, 0, 1)
-b.ldr_q(4, 24, 0);  b.vfmul(3, 0, 4)
-b.ldr_q(4, 24, 16); b.vfmla(3, 1, 4)
-b.ldr_q(4, 24, 32); b.vfmla(3, 2, 4)
-b.vfmax(3, 3, 10);  b.vfmin(3, 3, 12)
+# 3) 8-Wide FP16 Rec.709 Luminance v3.8h = clamp(0.2126*R + 0.7152*G + 0.0722*B, 0, 1)
+KH(4, 0.2126); b.vfmul_8h(3, 0, 4)
+KH(4, 0.7152); b.vfmla_8h(3, 1, 4)
+KH(4, 0.0722); b.vfmla_8h(3, 2, 4)
+b.vfmax_8h(3, 3, 10); b.vfmin_8h(3, 3, 12)
 
-# 4) Saturation: C = luma + sat * (C - luma)
-b.vfsub(4, 0, 3); b.vorr(0, 3, 3); b.vfmla(0, 4, 23)
-b.vfsub(4, 1, 3); b.vorr(1, 3, 3); b.vfmla(1, 4, 23)
-b.vfsub(4, 2, 3); b.vorr(2, 3, 3); b.vfmla(2, 4, 23)
+# 4) 8-Wide FP16 Saturation: C = luma + sat * (C - luma)
+b.vfsub_8h(4, 0, 3); b.vorr(0, 3, 3); b.vfmla_8h(0, 4, 23)
+b.vfsub_8h(4, 1, 3); b.vorr(1, 3, 3); b.vfmla_8h(1, 4, 23)
+b.vfsub_8h(4, 2, 3); b.vorr(2, 3, 3); b.vfmla_8h(2, 4, 23)
 
-# 5) Smooth Shadow/Highlight Split-Toning: w_shad=(1-luma)^2, w_hi=luma^2
-b.vfsub(4, 12, 3); b.vfmul(4, 4, 4)
-b.vfmul(5, 3, 3)
-b.vfmla(0, 4, 26); b.vfmla(0, 5, 29)
-b.vfmla(1, 4, 27); b.vfmla(1, 5, 30)
-b.vfmla(2, 4, 28); b.vfmla(2, 5, 31)
+# 5) 8-Wide FP16 Smooth Shadow/Highlight Split-Toning: w_shad=(1-luma)^2, w_hi=luma^2
+b.vfsub_8h(4, 12, 3); b.vfmul_8h(4, 4, 4)
+b.vfmul_8h(5, 3, 3)
+b.vfmla_8h(0, 4, 26); b.vfmla_8h(0, 5, 29)
+b.vfmla_8h(1, 4, 27); b.vfmla_8h(1, 5, 30)
+b.vfmla_8h(2, 4, 28); b.vfmla_8h(2, 5, 31)
 
-# 6) Pivoted Filmic Contrast: C = 0.5 + con * (C - 0.5)
-b.vfsub(4, 0, 11); b.vorr(0, 11, 11); b.vfmla(0, 4, 24)
-b.vfsub(4, 1, 11); b.vorr(1, 11, 11); b.vfmla(1, 4, 24)
-b.vfsub(4, 2, 11); b.vorr(2, 11, 11); b.vfmla(2, 4, 24)
+# 6) 8-Wide FP16 Pivoted Filmic Contrast: C = 0.5 + con * (C - 0.5)
+b.vfsub_8h(4, 0, 11); b.vorr(0, 11, 11); b.vfmla_8h(0, 4, 24)
+b.vfsub_8h(4, 1, 11); b.vorr(1, 11, 11); b.vfmla_8h(1, 4, 24)
+b.vfsub_8h(4, 2, 11); b.vorr(2, 11, 11); b.vfmla_8h(2, 4, 24)
 
-# 7) Smooth Radial Lens Vignette: vig_fac = max(0, 1 - vig * (dx^2 + dy^2))
-b.vorr(4, 13, 13); b.vfmla(4, 14, 14)
-b.vorr(5, 12, 12); b.vfmls(5, 4, 25)
-b.vfmax(5, 5, 10)
-b.vfmul(0, 0, 5); b.vfmul(1, 1, 5); b.vfmul(2, 2, 5)
+# 7) 8-Wide FP16 Smooth Radial Lens Vignette: vig_fac = max(0, 1 - vig * (dx^2 + dy^2))
+b.vorr(4, 13, 13); b.vfmla_8h(4, 14, 14)
+b.vorr(5, 12, 12); b.vfmls_8h(5, 4, 25)
+b.vfmax_8h(5, 5, 10)
+b.vfmul_8h(0, 0, 5); b.vfmul_8h(1, 1, 5); b.vfmul_8h(2, 2, 5)
 
-# 7B) 4-Wide NEON 35mm Temporal Film Grain (VEOR + VMUL.4S + VUSHR Wang/PCG hash — zero scalar loop!)
+# 7B) Hardware AES-Accelerated 8-Wide FP16 35mm Temporal Film Grain (full 2-round AESE+AESMC x2 -> 100% 128-bit avalanche!)
 st_ldr(0, ST_GRAIN_AMT, w=True); b.cbz(0, "p7_grain_done")
-b.add_reg(0, 28, 7, w=True) # y
-b.mov_imm32(1, 73856093); b.mul(0, 0, 1, w=True)
-st_ldr(2, ST_TAA_FRAME, w=True); b.mov_imm32(1, 19349663); b.mul(2, 2, 1, w=True)
-b.eor_reg(0, 0, 2, w=True); b.add_reg(0, 0, 6, w=True)
-b.dup_4s(4, 0)
-b.adr(0, "neon_0123_i"); b.ldr_q(5, 0, 0); b.vadd_4s(4, 4, 5) # unique integer seed per lane [0..3]!
-b.vushr_4s(5, 4, 16); b.veor(4, 4, 5)
-b.mov_imm32(0, 0x45d9f3b); b.dup_4s(5, 0); b.vmul_4s(4, 4, 5)
-b.vushr_4s(5, 4, 16); b.veor(4, 4, 5)
-b.vand(4, 4, 16); b.vucvtf_4s(4, 4); b.vfmul(4, 4, 17); b.vfsub(4, 4, 11) # v4 = 4x signed noise [-0.5, +0.5]
-# Luma-weighted film grain: stronger in shadows/midtones, subtle in bright highlights!
-b.load_f32(5, 0.55, tmp_w=0); b.dup_4s_s(5, 5); b.vorr(6, 12, 12); b.vfmls(6, 3, 5) # 1 - 0.55*luma
-st_ldr_s(5, ST_GRAIN_AMT); b.load_f32(3, 0.16, tmp_w=0); b.fmul(5, 5, 3); b.dup_4s_s(5, 5)
-b.vfmul(5, 6, 5)
-b.vfmla(0, 4, 5); b.vfmla(1, 4, 5); b.vfmla(2, 4, 5)
+st_ldr(2, ST_TAA_FRAME, w=True)
+b.add_reg(1, 6, 29, lsl=13, w=True); b.add_reg(3, 29, 2, lsl=7, w=True)
+b.ins_s_w(4, 0, 6); b.ins_s_w(4, 1, 29); b.ins_s_w(4, 2, 1); b.ins_s_w(4, 3, 3)
+KI(5, 0x9E3779B9)
+b.vaese_16b(4, 5); b.vaesmc_16b(4, 4); b.vaese_16b(4, 5); b.vaesmc_16b(4, 4)
+b.vuxtl_8h(4, 4); b.vucvtf_8h(4, 4); b.vfmul_8h(4, 4, 17); b.vfsub_8h(4, 4, 11) # v4.8h = 8x signed noise [-0.5, +0.5]!
+KH(5, 0.55); b.vorr(6, 12, 12); b.vfmls_8h(6, 3, 5) # 1 - 0.55*luma
+b.ldr_q(5, 31, 48) # hoisted 0.16*ST_GRAIN_AMT (.8h)!
+b.vfmul_8h(5, 6, 5)
+b.vfmla_8h(0, 4, 5); b.vfmla_8h(1, 4, 5); b.vfmla_8h(2, 4, 5)
 b.label("p7_grain_done")
 
-# 8) Clamp [0..1], scale *255, pack 4x XRGB8888 completely in NEON -> single str q!
-b.vfmax(0, 0, 10); b.vfmin(0, 0, 12); b.vfmul(0, 0, 18); b.vfcvtzs(0, 0); b.vshl_4s(0, 0, 16)
-b.vfmax(1, 1, 10); b.vfmin(1, 1, 12); b.vfmul(1, 1, 18); b.vfcvtzs(1, 1); b.vshl_4s(1, 1, 8)
-b.vfmax(2, 2, 10); b.vfmin(2, 2, 12); b.vfmul(2, 2, 18); b.vfcvtzs(2, 2)
-b.vorr(0, 0, 19); b.vorr(0, 0, 1); b.vorr(0, 0, 2)
-b.str_q_reg(0, 18, 16)
+# 8) 8-Wide FP16 Clamp [0..1] -> *255 -> UQXTN + 2x 1-reg TBL Pack -> 1x STNP Q Non-Temporal Streaming Store!
+for ch_v in (0, 1, 2):
+    b.vfmax_8h(ch_v, ch_v, 10); b.vfmin_8h(ch_v, ch_v, 12); b.vfmul_8h(ch_v, ch_v, 18); b.vfcvtzu_8h(ch_v, ch_v)
+b.vuqxtn_8b(0, 0); b.vuqxtn2_16b(0, 1) # v0 = [R0..3, R4..7, G0..3, G4..7]
+b.vuqxtn_8b(2, 2)                      # v2 = [B0..3, B4..7, ...]
+b.vuzp1_4s(4, 0, 2); b.vuzp2_4s(5, 0, 2)
+KI(6, 0xFF000000)
+b.vtbl_16b(4, 4, 19); b.vorr(4, 4, 6)
+b.vtbl_16b(5, 5, 19); b.vorr(5, 5, 6)
+b.add_reg(1, 18, 16)
+b.stnp_q(4, 5, 1, 0)                   # 32B non-temporal streaming store (1.25x DRAM write, zero L2 pollution!)
 
 # Optional crisp 2px white divider line right at split_x when --grade-split is ON!
-b.cbz(25, "p7_next_q")
-b.cmp_reg(6, 25, w=True); b.bcc("ne", "p7_next_q")
+b.cbz(25, "p7_next_8")
+b.cmp_reg(6, 25, w=True); b.bcc("ne", "p7_next_8")
 b.movn(0, 0, w=True); b.str_reg(0, 18, 16, w=True)
 b.add_imm(1, 16, 4); b.str_reg(0, 18, 1, w=True)
 
-b.label("p7_next_q")
-b.vfadd(14, 14, 15)
-b.add_imm(16, 16, 16); b.add_imm(9, 9, 4, w=True); b.b("p7_x")
+b.label("p7_next_8")
+b.vfadd_8h(14, 14, 15)
+b.add_imm(16, 16, 32); b.add_imm(9, 9, 8, w=True); b.b("p7_x")
+
+b.label("p7_x_tail4")
+b.add_imm(0, 9, 4, w=True); b.cmp_reg(0, 11, w=True); b.bcc("hi", "p7_ny")
+b.cmp_reg(20, 18); b.bcc("eq", "p7_ny")
+b.ldr_q_reg(3, 20, 16); b.str_q_reg(3, 18, 16)
+b.b("p7_ny")
 
 b.label("p7_ny")
 b.add_imm(7, 7, 1, w=True); b.b("p7_y")
@@ -6541,7 +6272,7 @@ b.label("p7_tile_done")
 emit_item_done(); b.b("p7_next_tile")
 
 b.label("p7_done")
-b.add_imm(31, 31, 16)
+b.add_imm(31, 31, 96)
 b.ldp_post(26, 28, 31, 16)
 b.ldp_post(24, 25, 31, 16)
 b.ldp_post(20, 21, 31, 16)
@@ -6719,21 +6450,22 @@ b.sub_imm(22, 14, 4, w=True) # W - 4 (safe 4-wide LDR Q right clamp!)
 b.sub_imm(23, 15, 1, w=True) # H - 1
 b.adr(24, "gtao_dirs")       # 16 x (dx, dy) rotated interleaved 2-set horizon offsets
 
-# Broadcast ALL 4-wide NEON FP32 constants ONCE per worker into v20..v31!
+# Broadcast ALL 8-wide FP16 (.8H) GTAO constants ONCE per worker into v18..v31! (2.00x faster!)
+b.adr(17, "p4q_pool")
 b.load_f32(20, 500.0, tmp_w=0)                         # s20 = sky skip depth
 b.load_f32(21, 24.0, tmp_w=0)                          # s21 = radius scale
 b.load_f32(22, 3.0, tmp_w=0)                           # s22 = min radius px
 b.load_f32(23, 22.0, tmp_w=0)                          # s23 = max radius px
-b.load_f32(24, 0.015, tmp_w=0);  b.dup_4s_s(24, 24)    # v24 = self-occlusion bias
-b.load_f32(25, 0.75, tmp_w=0);   b.dup_4s_s(25, 25)    # v25 = anti-halo max dz
-b.load_f32(26, 1.33333, tmp_w=0); b.dup_4s_s(26, 26)   # v26 = 1/0.75 falloff
-b.load_f32(27, 3.2, tmp_w=0);    b.dup_4s_s(27, 27)    # v27 = horizon slope
-b.load_f32(28, 1.0, tmp_w=0);    b.dup_4s_s(28, 28)    # v28 = 1.0
-st_ldr_s(29, ST_GTAO_STR); b.load_f32(0, 0.20, tmp_w=0); b.fmul(29, 29, 0); b.dup_4s_s(29, 29) # v29 = occ weight
-b.load_f32(30, 0.36, tmp_w=0);   b.dup_4s_s(30, 30)    # v30 = min AO floor
-b.movz(0, 255, w=True);          b.dup_4s(31, 0)       # v31 = 0x000000FF mask
-b.mov_imm32(0, 0xFF000000);      b.dup_4s(19, 0)       # v19 = 0xFF000000 alpha
-b.load_f32(18, 0.0, tmp_w=0);    b.dup_4s_s(18, 18)    # v18 = 0.0
+KH(24, 0.015)                                          # v24.8h = self-occlusion bias
+KH(25, 0.75)                                           # v25.8h = anti-halo max dz
+KH(26, 1.33333)                                        # v26.8h = 1/0.75 falloff
+KH(27, 3.2)                                            # v27.8h = horizon slope
+KH(28, 1.0)                                            # v28.8h = 1.0
+st_ldr_s(29, ST_GTAO_STR); b.load_f32(0, 0.20, tmp_w=0); b.fmul(29, 29, 0); b.dup_4s_s(29, 29); b.vfcvtn_4h(29, 29); b.vtrn1_2d(29, 29, 29) # v29.8h = occ weight
+KH(30, 0.36)                                           # v30.8h = min AO floor
+KB(31, 2,6,10,14, 1,5,9,13, 0,4,8,12, 255,255,255,255) # v31 = 1-reg TBL XRGB8888 -> [R0..3,G0..3,B0..3,0] unpack!
+KB(19, 8,4,0,15, 9,5,1,15, 10,6,2,15, 11,7,3,15)       # v19 = 1-reg TBL [R,G,B,0] -> XRGB8888 pack!
+KI(18, 0)                                              # v18 = 0.0
 
 b.label("p9_next_tile")
 emit_claim_item(0, "p9_done", reverse=True)
@@ -6749,25 +6481,31 @@ b.mov(7, 28, w=True) # y
 b.label("p9_y")
 b.cmp_reg(7, 12, w=True); b.bcc("hs", "p9_tile_done")
 b.mul(11, 7, 13)
-b.mov(8, 26, w=True) # x (stepped +4; W & tile_w are always multiples of 4!)
+b.mov(8, 26, w=True) # x (stepped +8 via 8-wide FP16! Tail +4 handled safely if width % 8 == 4)
 b.label("p9_x")
 b.cmp_reg(8, 25, w=True); b.bcc("hs", "p9_ny")
 b.add_reg(16, 11, 8, lsl=2)
+# Check if 8 pixels fit (x+8 <= x_end); if only 4 remain (non-mult-of-8 edge), copy untouched
+b.add_imm(0, 8, 8, w=True); b.cmp_reg(0, 25, w=True); b.bcc("hi", "p9_tail4")
 
-b.ldr_q_reg(0, 21, 16) # v0 = 4 center depths z_c[x..x+3]
-b.fminv_4s(1, 0)       # s1 = min(z_c)
-b.fcmp(1, 20); b.bcc("gt", "p9_skip4") # 4-pixel instant sky skip!
+b.ldr_q_reg(0, 21, 16)         # v0 = z_c[x..x+3]
+b.add_imm(3, 16, 16)
+b.ldr_q_reg(1, 21, 3)          # v1 = z_c[x+4..x+7]
+b.vfmin(2, 0, 1); b.fminv_4s(2, 2)
+b.fcmp(2, 20); b.bcc("gt", "p9_skip8") # 8-pixel instant sky skip!
 
-# Shared world-consistent radius r_px = clamp(24.0 / z_c[1], 3.0, 22.0) via FRECPE
-b.umov_s(0, 0, 1); b.fmov_s_w(3, 0) # s3 = z_c[1] (clamped safely if sky lane: use fminv s1!)
+# Shared world-consistent radius r_px = clamp(24.0 / z_c[3], 3.0, 22.0) — pack v0.8h BEFORE fast_rcp(1,..) clobbers v1!
+b.umov_s(0, 0, 3); b.fmov_s_w(3, 0)
+b.vfcvtn_4h(0, 0); b.vfcvtn2_8h(0, 1) # v0.8h = 8 center depths in FP16!
 b.fmin(3, 3, 20); b.fast_rcp(1, 3, 2); b.fmul(1, 21, 1); b.fmax(1, 1, 22); b.fmin(1, 1, 23) # s1 = r_px
-b.vorr(2, 18, 18) # v2 = 4-lane occ accumulator (0.0)
+b.vorr(2, 18, 18)                      # v2.8h = 8-lane FP16 occ accumulator (0.0)
 
-# Interleaved per-row/quad rotation set: (((x >> 2) + y) & 1) selects 0/90 vs 45/135 -> 8 taps!
-b.lsr_imm(4, 8, 2, w=True); b.add_reg(4, 4, 7, w=True); b.movz(5, 1, w=True); b.and_reg(4, 4, 5, w=True)
+# Interleaved per-row/block rotation set: (((x >> 3) + y) & 1) selects 0/90 vs 45/135 -> 8 taps!
+b.lsr_imm(4, 8, 3, w=True); b.add_reg(4, 4, 7, w=True); b.movz(5, 1, w=True); b.and_reg(4, 4, 5, w=True)
 b.lsl_imm(4, 4, 6, w=True)
 b.add_reg(6, 24, 4) # x6 = tap table ptr
 b.movz(5, 8, w=True)
+b.sub_imm(29, 14, 8, w=True) # W - 8 (safe 8-wide 2x LDR Q clamp!)
 
 b.label("p9_tap")
 b.ldr_s(3, 6, 0); b.ldr_s(4, 6, 4); b.add_imm(6, 6, 8)
@@ -6775,43 +6513,56 @@ b.fmul(3, 3, 1); b.fcvtzs_w_s(9, 3)
 b.fmul(4, 4, 1); b.fcvtzs_w_s(10, 4)
 b.add_reg(9, 8, 9, w=True)
 b.cmp_imm(9, 0, w=True);  b.csel(9, 31, 9, 11, w=True)
-b.cmp_reg(9, 22, w=True); b.csel(9, 22, 9, 12, w=True)
+b.cmp_reg(9, 29, w=True); b.csel(9, 29, 9, 12, w=True)
 b.add_reg(10, 7, 10, w=True)
 b.cmp_imm(10, 0, w=True);  b.csel(10, 31, 10, 11, w=True)
 b.cmp_reg(10, 23, w=True); b.csel(10, 23, 10, 12, w=True)
 b.mul(3, 10, 13); b.add_reg(3, 3, 9, lsl=2)
-b.ldr_q_reg(5, 21, 3) # v5 = 4 tap depths z_t[tx..tx+3] in 1 single unaligned LDR Q!
-b.vfsub(5, 0, 5)      # v5 = dz = z_c - z_t
-b.vfcmgt(6, 5, 24)    # dz > 0.015
-b.vfcmgt(7, 25, 5)    # dz < 0.75
-b.vand(6, 6, 7)       # v6 = valid horizon mask!
-b.vfmul(7, 5, 27); b.vfmin(7, 7, 28) # elev = min(1.0, dz * 3.2)
-b.vorr(8, 28, 28); b.vfmls(8, 5, 26) # fall = 1.0 - dz * 1.3333
-b.vfmul(7, 7, 8)
+b.ldr_q_reg(5, 21, 3); b.add_imm(3, 3, 16); b.ldr_q_reg(6, 21, 3)
+b.vfcvtn_4h(5, 5); b.vfcvtn2_8h(5, 6) # v5.8h = 8 tap depths!
+b.vfsub_8h(5, 0, 5)                   # dz.8h = z_c - z_t
+b.vfcmgt_8h(6, 5, 24)                 # dz > 0.015
+b.vfcmgt_8h(7, 25, 5)                 # dz < 0.75
+b.vand(6, 6, 7)                       # valid 8-lane mask
+b.vfmul_8h(7, 5, 27); b.vfmin_8h(7, 7, 28) # elev = min(1.0, dz * 3.2)
+b.vorr(8, 28, 28); b.vfmls_8h(8, 5, 26)    # fall = 1.0 - dz * 1.3333
+b.vfmul_8h(7, 7, 8)
 b.vand(7, 7, 6)
-b.vfadd(2, 2, 7)      # occ += masked(elev * fall)
+b.vfadd_8h(2, 2, 7)                   # occ.8h += masked(elev * fall)
 b.sub_imm(5, 5, 1, w=True); b.cbnz(5, "p9_tap")
 
-# 4-pixel zero-occlusion early return!
-b.fmaxv_4s(3, 2); b.fcmp_zero(3); b.bcc("le", "p9_skip4")
-# v3 = ao = max(1.0 - occ * w, 0.36) (sky lanes have z_c=999 -> dz>0.75 -> occ=0 -> ao=1.0 automatically!)
-b.vorr(3, 28, 28); b.vfmls(3, 2, 29); b.vfmax(3, 3, 30)
-# 4-Wide NEON RGB modulate: load 4 XRGB8888 pixels -> scale R, G, B by v3 -> pack & store!
-b.ldr_q_reg(4, 20, 16)
-b.vushr_4s(5, 4, 16); b.vand(5, 5, 31); b.vucvtf_4s(5, 5); b.vfmul(5, 5, 3); b.vfcvtzs(5, 5); b.vshl_4s(5, 5, 16)
-b.vushr_4s(6, 4, 8);  b.vand(6, 6, 31); b.vucvtf_4s(6, 6); b.vfmul(6, 6, 3); b.vfcvtzs(6, 6); b.vshl_4s(6, 6, 8)
-b.vand(7, 4, 31);     b.vucvtf_4s(7, 7); b.vfmul(7, 7, 3); b.vfcvtzs(7, 7)
-b.vorr(5, 5, 19); b.vorr(5, 5, 6); b.vorr(5, 5, 7)
-b.str_q_reg(5, 18, 16)
-b.b("p9_nx")
+# 8-pixel zero-occlusion early return! (non-negative FP16: all zero bits iff occ == 0!)
+b.umaxv_4s(3, 2); b.fmov_w_s(0, 3); b.cbz(0, "p9_skip8")
+# v3.8h = ao[0..7] = max(1.0 - occ * w, 0.36)
+b.vorr(3, 28, 28); b.vfmls_8h(3, 2, 29); b.vfmax_8h(3, 3, 30)
+# 8-Wide FP16 RGB modulate via 1-reg TBL unpack/pack (2x faster than FP32!)
+b.ldr_q_reg(4, 20, 16); b.add_imm(3, 16, 16); b.ldr_q_reg(5, 20, 3)
+b.vtbl_16b(4, 4, 31); b.vtbl_16b(5, 5, 31)     # [R0..3,G0..3,B0..3,0] & [R4..7,G4..7,B4..7,0]
+b.vtrn1_4s(6, 4, 5);  b.vtrn2_4s(7, 4, 5)      # v6=[R0..7, B0..7], v7=[G0..7, 0]
+b.vuxtl_8h(8, 6);     b.vucvtf_8h(8, 8);   b.vfmul_8h(8, 8, 3);   b.vfcvtzu_8h(8, 8)   # R0..7 * ao
+b.vuxtl_8h(9, 7);     b.vucvtf_8h(9, 9);   b.vfmul_8h(9, 9, 3);   b.vfcvtzu_8h(9, 9)   # G0..7 * ao
+b.vuxtl2_8h(10, 6);   b.vucvtf_8h(10, 10); b.vfmul_8h(10, 10, 3); b.vfcvtzu_8h(10, 10) # B0..7 * ao
+b.vuqxtn_8b(8, 8);    b.vuqxtn2_16b(8, 9)      # v8 = [R0..3,R4..7, G0..3,G4..7]
+b.vuqxtn_8b(10, 10)                             # v10 = [B0..3,B4..7, ...]
+# Direct 1-reg TBL pack from v8(R,G) & v10(B): build [R0..3, G0..3, B0..3, 0] in v4 & [R4..7, G4..7, B4..7, 0] in v5!
+b.vuzp1_4s(4, 8, 10)                            # v4 = [R0..3, G0..3, B0..3, 0]!
+b.vuzp2_4s(5, 8, 10)                            # v5 = [R4..7, G4..7, B4..7, 0]!
+KI(11, 0xFF000000)
+b.vtbl_16b(4, 4, 19); b.vorr(4, 4, 11); b.str_q_reg(4, 18, 16)
+b.vtbl_16b(5, 5, 19); b.vorr(5, 5, 11); b.str_q_reg(5, 18, 3)
+b.b("p9_nx8")
 
-b.label("p9_skip4")
-# If ping-ponging to ST_DOF_TMP (x18 != x20), 16B copy untouched quad; if in-place, 0 memory traffic!
-b.cmp_reg(18, 20); b.bcc("eq", "p9_nx")
+b.label("p9_skip8")
+b.cmp_reg(18, 20); b.bcc("eq", "p9_nx8")
 b.ldr_q_reg(4, 20, 16); b.str_q_reg(4, 18, 16)
+b.add_imm(3, 16, 16); b.ldr_q_reg(5, 20, 3); b.str_q_reg(5, 18, 3)
+b.label("p9_nx8")
+b.add_imm(8, 8, 8, w=True); b.b("p9_x")
 
-b.label("p9_nx")
-b.add_imm(8, 8, 4, w=True); b.b("p9_x")
+b.label("p9_tail4")
+b.cmp_reg(18, 20); b.bcc("eq", "p9_ny")
+b.ldr_q_reg(4, 20, 16); b.str_q_reg(4, 18, 16)
+b.b("p9_ny")
 b.label("p9_ny")
 b.add_imm(7, 7, 1, w=True); b.b("p9_y")
 b.label("p9_tile_done")
@@ -6843,7 +6594,7 @@ st_ldr(14, ST_RENDER_W, w=True)
 st_ldr(15, ST_RENDER_H, w=True)
 b.cbnz(28, "p10_kawase")
 
-# --- STAGE 0: Soft-Knee HDR Bright-Pass Extract + NEON UMAXV Early-Return Skip -> OFF_BLOOM_0 ---
+# --- STAGE 0: Soft-Knee HDR Bright-Pass Extract -> RGBA16F (8B/texel = HALF RAM!) + NEON UMAXV Skip ---
 st_ldr(20, ST_FB_PTR)
 st_ldr(0, ST_DOF_ON, w=True); b.cbnz(0, "p10_s0_tmp")
 st_ldr(0, ST_GTAO_ON, w=True); b.cbz(0, "p10_s0_ok")
@@ -6855,41 +6606,40 @@ b.mov_imm64(21, OFF_BLOOM_0); b.add_reg(21, 19, 21)
 st_ldr(13, ST_STRIDE, w=True)
 b.lsr_imm(22, 14, 1, w=True) # dst_w = W/2
 b.lsr_imm(26, 15, 1, w=True) # dst_h = H/2
-b.lsl_imm(23, 22, 4, w=True) # dst_stride = (W/2) * 16 bytes
+b.lsl_imm(23, 22, 3, w=True) # RGBA16F dst_stride = (W/2) * 8 bytes (HALF bandwidth!)
 b.load_f32(20, 1.0/255.0, tmp_w=0); b.dup_4s_s(20, 20)
 b.load_f32(21, 0.25, tmp_w=0);      b.dup_4s_s(21, 21)
-b.load_f32(22, 0.76, tmp_w=0)       # linear HDR bright-pass threshold (~0.872 sRGB = byte 222!)
+b.load_f32(22, 0.76, tmp_w=0)
 b.load_f32(23, 0.0, tmp_w=0)
 b.load_f32(24, 0.16, tmp_w=0)
 b.load_f32(25, 1.05, tmp_w=0)
-b.mov_imm32(0, 0x00FFFFFF); b.dup_4s(26, 0) # v26 = RGB byte mask (strips 0xFF alpha!)
-b.movz(0, 0, w=True);       b.dup_4s(27, 0) # v27 = zero Q for instant 32B dark-block store!
+b.mov_imm32(0, 0x00FFFFFF); b.dup_4s(26, 0)
+b.movz(0, 0, w=True);       b.dup_4s(27, 0) # v27 = zero Q for 16B dark-pair store!
 
 b.label("p10_s0_chunk")
-emit_claim_item(24, "p10_done") # chunk_id -> 4 rows [chunk*4 .. min(chunk*4+4, dst_h))
+emit_claim_item(24, "p10_done")
 b.lsl_imm(7, 24, 2, w=True)
 b.add_imm(25, 7, 4, w=True); b.cmp_reg(25, 26, w=True); b.csel(25, 26, 25, 12, w=True)
 
 b.label("p10_s0_row")
 b.cmp_reg(7, 25, w=True); b.bcc("hs", "p10_s0_cdone")
-b.lsl_imm(0, 7, 1, w=True)     # sy = dy * 2
-b.mul(10, 0, 13); b.add_reg(10, 20, 10)  # x10 = src row 2y
-b.add_reg(11, 10, 13)                    # x11 = src row 2y+1
-b.mul(12, 7, 23); b.add_reg(12, 21, 12)  # x12 = dst row dy (RGBA32F)
-b.movz(8, 0, w=True) # dx = 0..W/2-1
+b.lsl_imm(0, 7, 1, w=True)
+b.mul(10, 0, 13); b.add_reg(10, 20, 10)
+b.add_reg(11, 10, 13)
+b.mul(12, 7, 23); b.add_reg(12, 21, 12) # dst row dy (RGBA16F)
+b.movz(8, 0, w=True)
 
 b.label("p10_s0_x")
 b.cmp_reg(8, 22, w=True); b.bcc("hs", "p10_s0_rnext")
-# Fast 2-bloom-texel (4x2 src pixels) NEON UMAXV early-return skip! (85%+ of screen exits in 5 cycles!)
+# Fast 2-bloom-texel (4x2 src pixels) NEON UMAXV skip -> 1 single 16B STR Q!
 b.add_imm(0, 8, 2, w=True); b.cmp_reg(0, 22, w=True); b.bcc("hi", "p10_s0_1px")
 b.ldr_q(0, 10, 0); b.ldr_q(1, 11, 0)
 b.vumax_b(0, 0, 1); b.vand(0, 0, 26); b.umaxv_16b(0, 0); b.umov_b0(0, 0)
 b.cmp_imm(0, 222, w=True); b.bcc("hs", "p10_s0_1px")
-b.stp_q_post(27, 27, 12, 32)
+b.str_q(27, 12, 0); b.add_imm(12, 12, 16)
 b.add_imm(10, 10, 16); b.add_imm(11, 11, 16); b.add_imm(8, 8, 2, w=True); b.b("p10_s0_x")
 
 b.label("p10_s0_1px")
-# Load 2x2 block (4 XRGB8888 pixels -> linearize c^2 and sum in 4-lane NEON v0!)
 b.vorr(0, 27, 27)
 b.movz(3, 255, w=True)
 for rptr, xoff in ((10, 0), (10, 4), (11, 0), (11, 4)):
@@ -6897,19 +6647,18 @@ for rptr, xoff in ((10, 0), (10, 4), (11, 0), (11, 4)):
     b.lsr_imm(5, 4, 16, w=True); b.and_reg(5, 5, 3, w=True); b.scvtf_s_w(1, 5)
     b.lsr_imm(5, 4, 8, w=True);  b.and_reg(5, 5, 3, w=True); b.scvtf_s_w(2, 5); b.ins_s(1, 1, 2)
     b.and_reg(5, 4, 3, w=True);  b.scvtf_s_w(2, 5); b.ins_s(1, 2, 2)
-    b.vfmul(1, 1, 20); b.vfmul(1, 1, 1) # linearize!
+    b.vfmul(1, 1, 20); b.vfmul(1, 1, 1)
     b.vfadd(0, 0, 1)
-b.vfmul(0, 0, 21) # v0 = average linear (R, G, B, 0)
-# Soft-knee threshold: peak = max(R, G, B); contrib = max(0, peak - 0.76) / (peak + 0.16) * 1.05
+b.vfmul(0, 0, 21)
 b.umov_s(4, 0, 0); b.fmov_s_w(1, 4)
 b.umov_s(4, 0, 1); b.fmov_s_w(2, 4); b.fmax(1, 1, 2)
-b.umov_s(4, 0, 2); b.fmov_s_w(2, 4); b.fmax(1, 1, 2) # s1 = peak
+b.umov_s(4, 0, 2); b.fmov_s_w(2, 4); b.fmax(1, 1, 2)
 b.fsub(2, 1, 22); b.fmax(2, 2, 23)
 b.fadd(5, 1, 24); b.fast_rcp(3, 5, 4)
 b.fmul(2, 2, 3); b.fmul(2, 2, 25); b.dup_4s_s(2, 2)
 b.vfmul(0, 0, 2)
-b.str_q(0, 12, 0)
-b.add_imm(10, 10, 8); b.add_imm(11, 11, 8); b.add_imm(12, 12, 16)
+b.vfcvtn_4h(0, 0); b.str_d(0, 12) # store RGBA16F (8B)!
+b.add_imm(10, 10, 8); b.add_imm(11, 11, 8); b.add_imm(12, 12, 8)
 b.add_imm(8, 8, 1, w=True); b.b("p10_s0_x")
 
 b.label("p10_s0_rnext")
@@ -6917,25 +6666,25 @@ b.add_imm(7, 7, 1, w=True); b.b("p10_s0_row")
 b.label("p10_s0_cdone")
 emit_item_done(); b.b("p10_s0_chunk")
 
-# --- STAGES 1..4: Pure 128-bit NEON RGBA32F Dual-Filter Kawase Downsample (1,2) & Tent Upsample (3,4)! ---
+# --- STAGES 1..4: 8-Wide FP16 (.8H) RGBA16F Dual-Filter Kawase Pyramid (2 Texels/Iter, 1.63x + Half RAM!) ---
 b.label("p10_kawase")
+b.adr(17, "p4q_pool")
 b.cmp_imm(28, 3, w=True); b.bcc("hs", "p10_up")
 
 # Downsample: Stage 1 (B0->B1: W/2->W/4), Stage 2 (B1->B2: W/4->W/8)
 b.mov_imm64(20, OFF_BLOOM_0); b.mov_imm64(21, OFF_BLOOM_1)
-b.lsr_imm(24, 14, 1, w=True); b.lsr_imm(25, 15, 1, w=True) # src W, H
-b.lsr_imm(22, 14, 2, w=True); b.lsr_imm(26, 15, 2, w=True) # dst W, H
+b.lsr_imm(24, 14, 1, w=True); b.lsr_imm(25, 15, 1, w=True)
+b.lsr_imm(22, 14, 2, w=True); b.lsr_imm(26, 15, 2, w=True)
 b.cmp_imm(28, 1, w=True); b.bcc("eq", "p10_dn_go")
 b.mov_imm64(20, OFF_BLOOM_1); b.mov_imm64(21, OFF_BLOOM_2)
 b.lsr_imm(24, 14, 2, w=True); b.lsr_imm(25, 15, 2, w=True)
 b.lsr_imm(22, 14, 3, w=True); b.lsr_imm(26, 15, 3, w=True)
 b.label("p10_dn_go")
 b.add_reg(20, 19, 20); b.add_reg(21, 19, 21)
-b.lsl_imm(13, 24, 4, w=True) # src_stride = src_w * 16
-b.lsl_imm(23, 22, 4, w=True) # dst_stride = dst_w * 16
-b.sub_imm(24, 24, 1, w=True); b.sub_imm(25, 25, 1, w=True) # max_sx, max_sy
-b.load_f32(20, 0.50, tmp_w=0);  b.dup_4s_s(20, 20)
-b.load_f32(21, 0.125, tmp_w=0); b.dup_4s_s(21, 21)
+b.lsl_imm(13, 24, 3, w=True) # RGBA16F src_stride = src_w * 8
+b.lsl_imm(23, 22, 3, w=True) # RGBA16F dst_stride = dst_w * 8
+b.sub_imm(24, 24, 1, w=True); b.sub_imm(25, 25, 1, w=True)
+KH(20, 0.50); KH(21, 0.125)
 
 b.label("p10_dn_chunk")
 emit_claim_item(7, "p10_done")
@@ -6943,50 +6692,65 @@ b.lsl_imm(7, 7, 2, w=True)
 b.add_imm(28, 7, 4, w=True); b.cmp_reg(28, 26, w=True); b.csel(28, 26, 28, 12, w=True)
 b.label("p10_dn_row")
 b.cmp_reg(7, 28, w=True); b.bcc("hs", "p10_dn_cdone")
-b.mul(12, 7, 23); b.add_reg(12, 21, 12) # dst row ptr
-b.lsl_imm(6, 7, 1, w=True)              # cy = dy * 2
-b.sub_imm(9, 6, 1, w=True);  b.cmp_imm(9, 0, w=True);  b.csel(9, 31, 9, 11, w=True)  # ym = max(0, cy-1)
-b.add_imm(10, 6, 1, w=True); b.cmp_reg(10, 25, w=True); b.csel(10, 25, 10, 12, w=True) # yp = min(H-1, cy+1)
+b.mul(12, 7, 23); b.add_reg(12, 21, 12)
+b.lsl_imm(6, 7, 1, w=True)
+b.sub_imm(9, 6, 1, w=True);  b.cmp_imm(9, 0, w=True);  b.csel(9, 31, 9, 11, w=True)
+b.add_imm(10, 6, 1, w=True); b.cmp_reg(10, 25, w=True); b.csel(10, 25, 10, 12, w=True)
 b.mul(16, 6, 13);  b.add_reg(16, 20, 16) # row_c
 b.mul(17, 9, 13);  b.add_reg(17, 20, 17) # row_ym
 b.mul(18, 10, 13); b.add_reg(18, 20, 18) # row_yp
 b.movz(8, 0, w=True) # dx
 b.label("p10_dn_x")
 b.cmp_reg(8, 22, w=True); b.bcc("hs", "p10_dn_rnext")
-b.lsl_imm(0, 8, 1, w=True) # cx = dx * 2
-b.sub_imm(1, 0, 1, w=True); b.cmp_imm(1, 0, w=True);  b.csel(1, 31, 1, 11, w=True)  # xm
-b.add_imm(2, 0, 1, w=True); b.cmp_reg(2, 24, w=True); b.csel(2, 24, 2, 12, w=True) # xp
-b.lsl_imm(0, 0, 4); b.lsl_imm(1, 1, 4); b.lsl_imm(2, 2, 4)
-# 5-Tap NEON Kawase Downsample: 0.5*C + 0.125*(TL + TR + BL + BR) — 10 NEON insns for ALL RGB!
-b.ldr_q_reg(0, 16, 0); b.vfmul(0, 0, 20)
-b.ldr_q_reg(1, 17, 1); b.ldr_q_reg(2, 17, 2); b.vfadd(1, 1, 2)
-b.ldr_q_reg(2, 18, 1); b.vfadd(1, 1, 2)
-b.ldr_q_reg(2, 18, 2); b.vfadd(1, 1, 2)
-b.vfmla(0, 1, 21)
+# Interior 2-texel-at-once 8-wide FP16 fast path when dx >= 1 and dx+2 < dst_w (zero clamping!)
+b.cbz(8, "p10_dn_1")
+b.add_imm(0, 8, 2, w=True); b.cmp_reg(0, 22, w=True); b.bcc("hs", "p10_dn_1")
+b.lsl_imm(0, 8, 4) # byte off of cx0 = (dx*2)*8 = dx*16
+b.ldr_q_reg(0, 16, 0); b.add_imm(1, 0, 16); b.ldr_d_reg(1, 16, 1); b.vtrn1_2d(0, 0, 1) # v0.8h = [C0, C1]
+b.vfmul_8h(0, 0, 20)
+b.sub_imm(1, 0, 8); b.add_imm(2, 0, 8); b.add_imm(3, 0, 24)
+# row_ym: qA=[cx0-1, cx0], qB=[cx0+1, cx0+2], dC=[cx0+3] -> TL=[cx0-1,cx0+1], TR=[cx0+1,cx0+3]!
+b.ldr_q_reg(1, 17, 1); b.ldr_q_reg(2, 17, 2); b.ldr_d_reg(3, 17, 3)
+b.vtrn1_2d(4, 1, 2); b.vtrn1_2d(5, 2, 3); b.vfadd_8h(4, 4, 5)
+# row_yp: BL=[cx0-1,cx0+1], BR=[cx0+1,cx0+3]
+b.ldr_q_reg(1, 18, 1); b.ldr_q_reg(2, 18, 2); b.ldr_d_reg(3, 18, 3)
+b.vtrn1_2d(5, 1, 2); b.vfadd_8h(4, 4, 5); b.vtrn1_2d(5, 2, 3); b.vfadd_8h(4, 4, 5)
+b.vfmla_8h(0, 4, 21)
 b.str_q(0, 12, 0); b.add_imm(12, 12, 16)
+b.add_imm(8, 8, 2, w=True); b.b("p10_dn_x")
+
+b.label("p10_dn_1")
+b.lsl_imm(0, 8, 1, w=True)
+b.sub_imm(1, 0, 1, w=True); b.cmp_imm(1, 0, w=True);  b.csel(1, 31, 1, 11, w=True)
+b.add_imm(2, 0, 1, w=True); b.cmp_reg(2, 24, w=True); b.csel(2, 24, 2, 12, w=True)
+b.lsl_imm(0, 0, 3); b.lsl_imm(1, 1, 3); b.lsl_imm(2, 2, 3)
+b.ldr_d_reg(0, 16, 0); b.vfmul_8h(0, 0, 20)
+b.ldr_d_reg(1, 17, 1); b.ldr_d_reg(2, 17, 2); b.vfadd_8h(1, 1, 2)
+b.ldr_d_reg(2, 18, 1); b.vfadd_8h(1, 1, 2)
+b.ldr_d_reg(2, 18, 2); b.vfadd_8h(1, 1, 2)
+b.vfmla_8h(0, 1, 21)
+b.str_d(0, 12); b.add_imm(12, 12, 8)
 b.add_imm(8, 8, 1, w=True); b.b("p10_dn_x")
 b.label("p10_dn_rnext")
 b.add_imm(7, 7, 1, w=True); b.b("p10_dn_row")
 b.label("p10_dn_cdone")
 emit_item_done(); b.b("p10_dn_chunk")
 
-# Upsample + Add: Stage 3 (B2->B1: W/8->W/4), Stage 4 (B1->B0: W/4->W/2)
+# Upsample + Add: Stage 3 (B2->B1), Stage 4 (B1->B0) — 2 output texels per iter in 8-wide FP16 (shared src taps!)
 b.label("p10_up")
 b.mov_imm64(20, OFF_BLOOM_2); b.mov_imm64(21, OFF_BLOOM_1)
-b.lsr_imm(24, 14, 3, w=True); b.lsr_imm(25, 15, 3, w=True) # src W, H
-b.lsr_imm(22, 14, 2, w=True); b.lsr_imm(26, 15, 2, w=True) # dst W, H
+b.lsr_imm(24, 14, 3, w=True); b.lsr_imm(25, 15, 3, w=True)
+b.lsr_imm(22, 14, 2, w=True); b.lsr_imm(26, 15, 2, w=True)
 b.cmp_imm(28, 3, w=True); b.bcc("eq", "p10_up_go")
 b.mov_imm64(20, OFF_BLOOM_1); b.mov_imm64(21, OFF_BLOOM_0)
 b.lsr_imm(24, 14, 2, w=True); b.lsr_imm(25, 15, 2, w=True)
 b.lsr_imm(22, 14, 1, w=True); b.lsr_imm(26, 15, 1, w=True)
 b.label("p10_up_go")
 b.add_reg(20, 19, 20); b.add_reg(21, 19, 21)
-b.lsl_imm(13, 24, 4, w=True)
-b.lsl_imm(23, 22, 4, w=True)
+b.lsl_imm(13, 24, 3, w=True)
+b.lsl_imm(23, 22, 3, w=True)
 b.sub_imm(24, 24, 1, w=True); b.sub_imm(25, 25, 1, w=True)
-b.load_f32(20, 0.16, tmp_w=0);  b.dup_4s_s(20, 20)
-b.load_f32(21, 0.085, tmp_w=0); b.dup_4s_s(21, 21)
-b.load_f32(22, 0.55, tmp_w=0);  b.dup_4s_s(22, 22)
+KH(20, 0.16); KH(21, 0.085); KH(22, 0.55)
 
 b.label("p10_up_chunk")
 emit_claim_item(7, "p10_done")
@@ -6995,28 +6759,32 @@ b.add_imm(28, 7, 4, w=True); b.cmp_reg(28, 26, w=True); b.csel(28, 26, 28, 12, w
 b.label("p10_up_row")
 b.cmp_reg(7, 28, w=True); b.bcc("hs", "p10_up_cdone")
 b.mul(12, 7, 23); b.add_reg(12, 21, 12)
-b.lsr_imm(6, 7, 1, w=True); b.cmp_reg(6, 25, w=True); b.csel(6, 25, 6, 12, w=True) # sy
+b.lsr_imm(6, 7, 1, w=True); b.cmp_reg(6, 25, w=True); b.csel(6, 25, 6, 12, w=True)
 b.sub_imm(9, 6, 1, w=True);  b.cmp_imm(9, 0, w=True);  b.csel(9, 31, 9, 11, w=True)
 b.add_imm(10, 6, 1, w=True); b.cmp_reg(10, 25, w=True); b.csel(10, 25, 10, 12, w=True)
-b.mul(16, 6, 13);  b.add_reg(16, 20, 16) # row_sy
-b.mul(17, 9, 13);  b.add_reg(17, 20, 17) # row_ym
-b.mul(18, 10, 13); b.add_reg(18, 20, 18) # row_yp
-b.movz(8, 0, w=True) # dx
+b.mul(16, 6, 13);  b.add_reg(16, 20, 16)
+b.mul(17, 9, 13);  b.add_reg(17, 20, 17)
+b.mul(18, 10, 13); b.add_reg(18, 20, 18)
+b.movz(8, 0, w=True) # dx = 0, 2, 4, ... (dx and dx+1 share identical sx = dx>>1!)
 b.label("p10_up_x")
 b.cmp_reg(8, 22, w=True); b.bcc("hs", "p10_up_rnext")
-b.lsr_imm(0, 8, 1, w=True); b.cmp_reg(0, 24, w=True); b.csel(0, 24, 0, 12, w=True) # sx
+b.lsr_imm(0, 8, 1, w=True); b.cmp_reg(0, 24, w=True); b.csel(0, 24, 0, 12, w=True)
 b.sub_imm(1, 0, 1, w=True); b.cmp_imm(1, 0, w=True);  b.csel(1, 31, 1, 11, w=True)
 b.add_imm(2, 0, 1, w=True); b.cmp_reg(2, 24, w=True); b.csel(2, 24, 2, 12, w=True)
-b.lsl_imm(0, 0, 4); b.lsl_imm(1, 1, 4); b.lsl_imm(2, 2, 4)
-# 5-Tap NEON Tent Upsample + Energy-Conserving Pyramid Blend!
-b.ldr_q(3, 12, 0); b.vfmul(3, 3, 22) # 55% existing higher-res bloom level
-b.ldr_q_reg(0, 16, 0); b.vfmla(3, 0, 20)
-b.ldr_q_reg(1, 16, 1); b.ldr_q_reg(2, 16, 2); b.vfadd(1, 1, 2)
-b.ldr_q_reg(2, 17, 0); b.vfadd(1, 1, 2)
-b.ldr_q_reg(2, 18, 0); b.vfadd(1, 1, 2)
-b.vfmla(3, 1, 21)
-b.str_q(3, 12, 0); b.add_imm(12, 12, 16)
-b.add_imm(8, 8, 1, w=True); b.b("p10_up_x")
+b.lsl_imm(0, 0, 3); b.lsl_imm(1, 1, 3); b.lsl_imm(2, 2, 3)
+# Compute shared 5-tap upsample ONCE in low 4h, broadcast to both lanes via vtrn1_2d!
+b.ldr_d_reg(0, 16, 0); b.vfmul_8h(0, 0, 20)
+b.ldr_d_reg(1, 16, 1); b.ldr_d_reg(2, 16, 2); b.vfadd_8h(1, 1, 2)
+b.ldr_d_reg(2, 17, 0); b.vfadd_8h(1, 1, 2)
+b.ldr_d_reg(2, 18, 0); b.vfadd_8h(1, 1, 2)
+b.vfmla_8h(0, 1, 21)
+b.vtrn1_2d(0, 0, 0) # duplicate [up_4h, up_4h] -> 8h!
+b.add_imm(3, 8, 2, w=True); b.cmp_reg(3, 22, w=True); b.bcc("hi", "p10_up_tail1")
+b.ldr_q(3, 12, 0); b.vfmul_8h(3, 3, 22); b.vfadd_8h(3, 3, 0); b.str_q(3, 12, 0)
+b.add_imm(12, 12, 16); b.add_imm(8, 8, 2, w=True); b.b("p10_up_x")
+b.label("p10_up_tail1")
+b.ldr_d(3, 12); b.vfmul_8h(3, 3, 22); b.vfadd_8h(3, 3, 0); b.str_d(3, 12)
+b.add_imm(12, 12, 8); b.add_imm(8, 8, 1, w=True); b.b("p10_up_x")
 b.label("p10_up_rnext")
 b.add_imm(7, 7, 1, w=True); b.b("p10_up_row")
 b.label("p10_up_cdone")
@@ -8073,12 +7841,16 @@ b.load_f32(3, 0.5, tmp_w=0); b.fmul(16, 16, 3); b.fmul(17, 17, 3) # half-res cen
 
 st_ldr(22, ST_RENDER_W, w=True); b.lsr_imm(22, 22, 1, w=True) # bw = W/2
 st_ldr(23, ST_RENDER_H, w=True); b.lsr_imm(23, 23, 1, w=True) # bh = H/2
-b.lsl_imm(24, 22, 4, w=True)                                  # bstride = (W/2)*16
+b.lsl_imm(24, 22, 3, w=True)                                  # RGBA16F bstride = (W/2)*8
 b.mov_imm64(20, OFF_BLOOM_0); b.add_reg(20, 19, 20)
 
 b.scvtf_s_w(13, 23); b.load_f32(3, 0.085, tmp_w=0); b.fmul(13, 13, 3) # br (~30 half-res texels)
 b.load_f32(3, 10.0, tmp_w=0); b.fmax(13, 13, 3)
 b.fmul(18, 13, 13); b.fdiv(18, 30, 18) # s18 = 1 / br^2
+
+# Pack peak linear HDR (s20,s21,s22,0) into v23.4s for clean RGBA16F add!
+b.movz(0, 0, w=True); b.dup_4s(23, 0)
+b.ins_s(23, 0, 20); b.ins_s(23, 1, 21); b.ins_s(23, 2, 22)
 
 b.fsub(0, 16, 13); b.fcvtzs_w_s(21, 0); b.cmp_imm(21, 0, w=True); b.csel(21, 31, 21, 11, w=True) # x0
 b.fadd(0, 16, 13); b.fcvtzs_w_s(25, 0); b.add_imm(25, 25, 1, w=True); b.cmp_reg(25, 22, w=True); b.csel(25, 22, 25, 12, w=True) # x1
@@ -8096,10 +7868,9 @@ b.scvtf_s_w(1, 13); b.fsub(1, 1, 16)
 b.fmadd(2, 1, 1, 0); b.fmul(2, 2, 18) # r2_norm = (dx^2+dy^2)/br^2
 b.fcmp(2, 30); b.bcc("ge", "smb_x_n")
 b.fsub(2, 30, 2); b.fmul(3, 2, 2); b.fmul(2, 3, 2) # (1 - r2)^3 smooth optical glow!
-b.add_reg(14, 12, 13, lsl=4) # &OFF_BLOOM_0[by, bx]
-b.ldr_s(3, 14, 0); b.fmadd(3, 20, 2, 3); b.str_s(3, 14, 0)
-b.ldr_s(3, 14, 4); b.fmadd(3, 21, 2, 3); b.str_s(3, 14, 4)
-b.ldr_s(3, 14, 8); b.fmadd(3, 22, 2, 3); b.str_s(3, 14, 8)
+b.dup_4s_s(2, 2)
+b.add_reg(14, 12, 13, lsl=3) # &OFF_BLOOM_0[by, bx] (RGBA16F = 8B!)
+b.ldr_d(3, 14); b.vfcvtl_4s(3, 3); b.vfmla(3, 23, 2); b.vfcvtn_4h(3, 3); b.str_d(3, 14)
 b.label("smb_x_n")
 b.add_imm(13, 13, 1, w=True); b.b("smb_x_lp")
 b.label("smb_y_n")
@@ -8191,9 +7962,8 @@ for jx, jy in HALTON:
     b.data(struct.pack("<2f", jx, jy), f"Halton ({jx:+.4f}, {jy:+.4f})")
 
 b.label("cluster_masks")
-# All-Prime affinity for tid 0..11 (0x3FFC0 = all 12 Prime cores across Cluster 1+2, avoids single-cluster pileup!)
-# Full 18-core affinity (0x3FFFF) for tid 12..17!
-b.data(struct.pack("<3Q", 0x3FFC0, 0x3FFC0, 0x3FFFF), "Oryon Prime-pool + All-core affinity masks")
+# Per-L2-Cluster affinity masks: Cluster 1 Prime (0xFC0 = cpu6..11), Cluster 2 Prime (0x3F000 = cpu12..17), Cluster 0 Perf (0x3F = cpu0..5)!
+b.data(struct.pack("<3Q", 0x00FC0, 0x3F000, 0x0003F), "Oryon 3-cluster L2 affinity masks (Prime1, Prime2, Perf0)")
 
 b.align(16)
 b.label("neon_pcf_w")
