@@ -981,3 +981,32 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - **Dual Torus Knots (`-j 12`):** `325 FPS` → **`480 FPS (2.08 ms)`** (**`1.48×`**)
   - **10-Car Camaro Showroom Fleet (`-j 12`):** `401 FPS` → **`612 FPS (1.63 ms)`** (**`1.53×`**)
   - Visually verified `build/perf_wave4_fx_ultra_hero.png` (`39.55 dB` PSNR vs Wave 3), Ferrari 458 `--fx-ultra`, and live `--phys-sim 20` crate explosion — 100% crisp, artifact-free.
+
+---
+
+## 43. Realistic Tactical Shoothouse Level, High-Res 2048×2048 PBR Atlas, Glass Bottles & Shootable Junk (Staged)
+- **Motivation:** Upgrade the bare open-air concrete shooting deck into a richly detailed, photorealistic enclosed **tactical shoothouse / gun range** with high-resolution PBR materials, reflective glass bottles & shootable industrial junk, true HDR lighting, and a randomized HDR gun flash shader — while avoiding any modification to `assets/pistol_*` or `scripts/emit_m1_hex.py` until the concurrent Claude Opus 5.6 High optimization pass completes.
+- **High-Res 2048×2048 PBR Atlas Redesign ([build_shoothouse_v2.py](file:///home/cam/Desktop/neon-3d/scripts/build_shoothouse_v2.py)):**
+  - Discovered that 6 of the 7 GLB viewmodel textures (`mag`, `frame`, `slide`, `sights`, `shirt`, `gloves`) have **1:1 square native aspect ratios** (`1024×1024`, `512×512`, `2048×2048`) and only `arms` is `1:2` (`1024×2048`).
+  - Repacked all 7 SIG P320 + Oakley glove/forearm textures at exact native **1:1 / 1:2 aspect ratios** into the top half (`y = 0..1023`), freeing **2.1M+ texels (`4.4×` more world texture area)** with **zero** arena memory increase (`48 MiB` co-located `192 B` 4×4-Morton tiles unchanged!):
+    - **512×512 Concrete Range Floor:** Poured slab expansion joints, oil/soot wear, worn safety-yellow lane stripe, and 36 scattered glinting metallic 9mm brass casings (`rgh=38, met=236`).
+    - **512×512 Ballistic Shoothouse Wall:** Architectural concrete panels with tie-rod dimples, upper steel acoustic baffle ribs, lower ballistic kickboard, caution stripe, and jagged organic concrete bullet spall chips.
+    - **512×512 Weathered Timber Planks:** Anisotropic wood grain, growth rings organically warped around wood knots, tongue-and-groove plank seams, butt-joints, and countersunk nail heads.
+    - **512×512 Tactical IPSC Silhouette & Bullseye Target:** Heavy steel backing, paper torso/head silhouette, concentric scoring rings, red bullseye, and 9mm bullet perforations.
+    - **4× 256×256 Backstop & Industrial Hardware:** Chevron rubber tire berm, bulging woven burlap sandbags, concrete cinderblocks, riveted steel I-beams, and **blazing warm-white HDR overhead LED bay strips** (`rgh=10, RGB=(255,248,226)` → automatically triggers `+3.2×` HDR Emissive + 3-level Kawase HDR Bloom).
+    - **4× 256×256 Glossy Reflective Glass Bottles:** Amber beer, emerald wine, icy-clear soda, and cobalt glass bottles (`rgh=11, met=126` for crisp HDRI specular reflections) with metallic foil necks & vintage crest paper labels.
+    - **4× 256×256 Shootable Range Junk:** Red pressurized propane/fuel canisters (hazard stripe + brass valve), weathered rusted 55-gallon oil drums, brushed metallic aluminum soda cans, terracotta clay pots, and retro-reflective traffic cones.
+    - **4× 256×256 Hardware + Range Signage:** Olive-drab stamped steel ammo crates, bullet-spattered AR500 reactive steel poppers, corrugated kraft cardboard boxes, galvanized corrugated zinc roof panels, and riveted metal "LIVE FIRE" range safety plaques.
+  - Synthesized an explicit multi-scale height layer (`hgt_atlas`) for high-contrast Sobel tangent-space normal maps (`pistol_normal.ppm`) across every shoothouse surface, plus polymer stippling and fabric twill micro-relief on the viewmodel.
+- **Enclosed Shoothouse Geometry & 3D Lathe Props (`39,466` verts, `54,907` tris, `103` ECS entities):**
+  - Built an enclosed `15.2 m × 4.9 m × 30 m` tactical shooting bay with ballistic walls, corrugated zinc ceiling, steel I-beam rafters, 10 overhead glowing HDR LED fixtures, rubber-tire & sandbag bullet-trap backstop, firing-line booth dividers, CQB plywood window partition, cinderblock cover, and 4 timber shooting benches.
+  - Added a procedural 3D surface-of-revolution builder (`add_lathe_prop`) generating realistic 3D silhouettes for **76 dynamic Jolt rigid bodies** (29 glass bottles in 4 varieties, soda cans, 6 explosive red propane canisters, 6 oil drums, terracotta pots, traffic cones, ammo crates, cardboard boxes, 5 swaying bullseye targets, and 4 AR500 steel poppers) + 27 static colliders.
+- **Upgraded Semantic ECS Lua Gameplay ([range_game_v2.lua](file:///home/cam/Desktop/neon-3d/scripts/range_game_v2.lua)):**
+  - Extended `COMP_MASK` with semantic bits (`COMP_GLASS = 32`, `COMP_EXPLOSIVE = 64`, `COMP_JUNK = 128`) read directly in Lua via `ecs.get_mask(eid)`:
+    - Shooting **red propane canisters** triggers a massive radial `phys.explode` chain reaction (`+75×combo` + orange HDR explosion flare), blasting nearby bottles & junk across the bay.
+    - Shooting **glass bottles** triggers a crisp high-spin launch impulse + glint spark (`+50×combo`).
+    - Shooting **targets / AR500 steel poppers** triggers knockdown + 3.5s auto-respawn (`+100×combo`).
+    - Verified clean compilation to `4,232 B` (`957` bytecode ops) via `scripts/luac_nlua.py`.
+- **Measured Exact SIG P320 Muzzle Crown for Upcoming HDR Gun Flash Shader:**
+  - Computed exact viewmodel camera-space muzzle coordinates from `pistol.skl`: `muzzle_cam = (0.155, -0.165, 0.955)` (slide Z `[0.5716..0.9447]`), projecting aspect-ratio-invariantly via `ST_HALF_W + 0.24346 * ST_CAM_FX`, `ST_HALF_H + 0.25916 * ST_CAM_FY`.
+  - Designed 3-stage randomized HDR Gun Flash Shader (depth-tested Chebyshev flame petals + radial micro-sparks → direct linear HDR Kawase bloom splat into `OFF_BLOOM_0` → randomized per-shot Light 0 bounce flicker via `ST_MUZZLE_SEED`), queued to land right after integrating the concurrent Claude Opus 5.6 High optimization review.
