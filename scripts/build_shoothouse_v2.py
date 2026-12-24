@@ -283,9 +283,9 @@ w_hgt[baffle] = 0.35 + rib_g[baffle] * 0.65
 wain = yy >= 404
 w_alb[wain] = np.stack([34.0 + nw[wain]*16, 36.0 + nw[wain]*16, 38.0 + nw[wain]*16], axis=-1)
 w_rgh[wain] = 196.0
-# Worn tactical caution stripe (y=382..403)
+# Worn tactical caution stripe (y=382..403) — 32px period divides 512 evenly (16 exact cycles -> 100% seamless tiling!)
 cs_band = (yy >= 382) & (yy < 404)
-diag = ((xx + yy) // 22) % 2 == 0
+diag = ((xx + yy) // 32) % 2 == 0
 yel = cs_band & diag
 blk = cs_band & (~diag)
 w_alb[yel] = np.stack([198.0 + nw[yel]*26, 146.0 + nw[yel]*20, 24.0 + nw[yel]*10], axis=-1)
@@ -1067,36 +1067,46 @@ def add_bench(cx, cz, sx, sz, h=0.88):
     add_box(cx, GY + 0.22, cz, sx - 0.22, 0.05, sz - 0.18, UV_WOOD, dynamic=False, collider=False)
     return GY + h
 
+def add_collider_only(cx, cy, cz, sx, sy, sz):
+    """Register an invisible static Jolt ECS wall collider (0 visual tris -> zero stretched wall UV/clipping!)."""
+    v_start = n_vm_verts + len(w_pos)
+    cmask = COMP_TRANSFORM | COMP_COLLIDER
+    ecs_entities.append((cmask, 0, v_start, 0, (cx, cy, cz), 0.0, 0.28, (sx*0.5, sy*0.5, sz*0.5)))
+
 # ==============================================================================
 # A) ENCLOSED REALISTIC SHOOTHOUSE ARCHITECTURE (Walls, Roof, Rafters, HDR Lights!)
 # ==============================================================================
 BAY_W = 15.2   # x = -7.6 .. +7.6
 BAY_H = 4.90   # y = GY .. GY + 4.90
 
-# 1) Ballistic Concrete & Acoustic Baffle Side Walls (segmented for crisp texel density!)
+# 1) Ballistic Concrete & Acoustic Baffle Side + Rear Walls (crisp 3.0m x 4.9m panels, ZERO stretched UV!)
 for side_x in (-7.65, 7.65):
-    for cz in (-2.0, 2.5, 7.0, 11.5, 16.0, 20.5, 24.0):
-        add_box(side_x, GY + BAY_H*0.5, cz, 0.45, BAY_H, 4.5, UV_WALL, dynamic=False, collider=False)
-    # Full-length invisible/thin collision wall so player & blasted bottles stay inside the shoothouse!
-add_box(-7.55, GY + 2.4, 10.5, 0.30, 4.8, 30.0, UV_WALL, dynamic=False, collider=True)  # West wall collider
-add_box( 7.55, GY + 2.4, 10.5, 0.30, 4.8, 30.0, UV_WALL, dynamic=False, collider=True)  # East wall collider
-add_box( 0.0,  GY + 2.4, -4.6, 15.4, 4.8, 0.40, UV_WALL, dynamic=False, collider=True)  # Rear range wall
+    for cz in (-3.0, 0.0, 3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0, 24.0):
+        add_box(side_x, GY + BAY_H*0.5, cz, 0.45, BAY_H, 3.02, UV_WALL, dynamic=False, collider=False)
+# Crisp 3.0m segmented Rear Range Wall (z = -4.65 -> inner face at z = -4.425, seals 100% of back wall!)
+for rx in (-6.0, -3.0, 0.0, 3.0, 6.0):
+    add_box(rx, GY + BAY_H*0.5, -4.65, 3.04, BAY_H, 0.45, UV_WALL, dynamic=False, collider=False)
+# Invisible full-length Jolt physics boundary colliders (keeps player & blasted bottles inside without stretched geometry!)
+add_collider_only(-7.55, GY + 2.4, 10.5, 0.30, 4.8, 30.2)  # West wall collider
+add_collider_only( 7.55, GY + 2.4, 10.5, 0.30, 4.8, 30.2)  # East wall collider
+add_collider_only( 0.0,  GY + 2.4, -4.55, 15.4, 4.8, 0.40) # Rear range wall collider
 
-# Architectural concrete pilasters along side walls
+# Architectural concrete pilasters along side walls + rear corners
 for sx in (-7.20, 7.20):
-    for cz in (0.5, 5.5, 10.5, 15.5, 20.5, 24.8):
+    for cz in (-4.1, 0.5, 5.5, 10.5, 15.5, 20.5, 24.8):
         add_box(sx, GY + BAY_H*0.5, cz, 0.55, BAY_H, 0.55, UV_STEEL, dynamic=False, collider=False)
 
-# 2) Corrugated Galvanized Steel Ceiling Deck + Steel I-Beam Gantry Trusses + GLOWING HDR LED FIXTURES!
-for cz in (-4.5, 0.5, 5.5, 10.5, 15.5, 20.5, 24.5):
-    for cx in (-5.0, 0.0, 5.0):
-        add_box(cx, GY + BAY_H + 0.10, cz, 5.2, 0.16, 5.2, UV_CORRUG, dynamic=False, collider=False)
-    # Transverse dark riveted steel I-beam rafter
-    if cz >= 0.0:
-        add_box(0.0, GY + BAY_H - 0.22, cz, 15.0, 0.36, 0.28, UV_STEEL, dynamic=False, collider=False)
+# 2) Corrugated Galvanized Steel Ceiling Deck (crisp 2.6m x 2.6m panels, covers full z=-4.8..+25.8!) + Steel Rafters!
+for gz in range(-2, 10):
+    cz = gz * 2.55 + 0.35
+    for gx in range(-3, 3):
+        cx = gx * 2.60 + 1.30
+        add_box(cx, GY + BAY_H + 0.10, cz, 2.64, 0.16, 2.60, UV_CORRUG, dynamic=False, collider=False)
+for cz in (-2.0, 2.5, 7.0, 11.5, 16.0, 20.5, 24.5):
+    add_box(0.0, GY + BAY_H - 0.22, cz, 15.0, 0.36, 0.28, UV_STEEL, dynamic=False, collider=False)
 
 # Overhead Industrial HDR LED/Fluorescent Tube Bay Lights (bright emissive diffuser -> Kawase HDR Bloom!)
-for cz in (3.2, 8.0, 13.0, 18.0, 22.8):
+for cz in (-1.5, 3.2, 8.0, 13.0, 18.0, 22.8):
     for lx in (-3.2, 3.2):
         # Dark steel suspension shroud + glowing warm-white HDR diffuser panel underneath!
         add_box(lx, GY + BAY_H - 0.42, cz, 0.48, 0.10, 2.1, UV_STEEL, dynamic=False, collider=False)
@@ -1104,9 +1114,9 @@ for cz in (3.2, 8.0, 13.0, 18.0, 22.8):
 
 # 3) Authentic Rubber-Tire & Burlap Sandbag Bullet-Trap Backstop Berm (z = 24.6 .. 25.8)
 for tx in (-5.6, -2.8, 0.0, 2.8, 5.6):
-    add_box(tx, GY + 1.45, 25.3, 2.8, 2.9, 1.1, UV_TIRES, dynamic=False, collider=False)
-    add_box(tx, GY + 3.65, 25.4, 2.8, 2.4, 0.9, UV_WALL,  dynamic=False, collider=False)
-add_box(0.0, GY + 2.4, 25.2, 15.4, 4.8, 0.8, UV_TIRES, dynamic=False, collider=True) # Backstop collider
+    add_box(tx, GY + 1.45, 25.3, 2.84, 2.9, 1.1, UV_TIRES, dynamic=False, collider=False)
+    add_box(tx, GY + 3.65, 25.4, 2.84, 2.5, 0.9, UV_WALL,  dynamic=False, collider=False)
+add_collider_only(0.0, GY + 2.4, 25.2, 15.4, 4.8, 0.8) # Backstop collider (no stretched visual!)
 # Tiered Sandbag Bunkers flanking backstop & mid-range!
 for bx, bz, sx, sy in ((-5.4, 23.8, 3.6, 1.15), (5.4, 23.8, 3.6, 1.15), (-5.2, 13.8, 2.8, 0.96), (5.2, 14.5, 2.8, 0.96)):
     add_box(bx, GY + sy*0.5, bz, sx, sy, 0.82, UV_SANDBAG, dynamic=False, collider=True)
