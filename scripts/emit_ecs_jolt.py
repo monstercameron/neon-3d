@@ -952,11 +952,6 @@ def emit_ecs_jolt_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST, OFF_VERTS
     b.fmul(1, 20, 29); b.load_f32(6, 2.6, tmp_w=0); b.fadd(1, 1, 6)
     b.fmul(2, 21, 29)
     b.mov(0, 21); b.bl("ecs_apply_impulse")
-    # Fire Lua on_hit(eid, hx, hy, hz, is_target) callback when a DYNAMIC entity is hit!
-    st_ldr(0, ST_LUA_ON, w=True); b.cbz(0, "efr_ret")
-    add_comp_ptr(1, ECS_VEL, 21, sh=4); b.ldr_s(0, 1, 12); b.fcmp_zero(0); b.bcc("le", "efr_ret")
-    b.mov(0, 21); b.fmov_s_s(0, 26); b.fmov_s_s(1, 27); b.fmov_s_s(2, 28)
-    b.bl("lua_call_hit")
 
     b.label("efr_ret")
     b.ldp_post(20, 21, 31, 16)

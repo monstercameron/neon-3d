@@ -1067,21 +1067,44 @@ b.movz(24, 0, w=True)
 b.label("ppm_ps_lp")
 b.cmp_reg(24, 26, w=True); b.bcc("hs", "ppm_ps_done")
 b.cmp_imm(24, 1, w=True); b.bcc("ne", "ppm_ps_s2")
-# Shot 1 & 2: blast right ammo crate pyramid + left bullseye target (save/restore camera yaw/pitch on stack!)
+# Shot 1 & 2: when Lua is active, drive via pure mouse-click input event (on_mouse_btn(272, 1)); else raw engine raycast!
 b.sub_imm(31, 31, 16)
 st_ldr(0, ST_CAM_YAW, w=True);   b.str_u(0, 31, 0, w=True)
 st_ldr(0, ST_CAM_PITCH, w=True); b.str_u(0, 31, 4, w=True)
+st_ldr(2, ST_LUA_ON, w=True); b.cbnz(2, "ppm_ps_lua_shot")
 b.load_f32(0, 0.52, tmp_w=0); st_str_s(0, ST_CAM_YAW)
 b.load_f32(0, 0.14, tmp_w=0); st_str_s(0, ST_CAM_PITCH)
 b.load_f32(0, 26.0, tmp_w=0); b.bl("ecs_fire_raycast")
 b.load_f32(0, -0.25, tmp_w=0); st_str_s(0, ST_CAM_YAW)
 b.load_f32(0, -0.02, tmp_w=0); st_str_s(0, ST_CAM_PITCH)
 b.load_f32(0, 22.0, tmp_w=0); b.bl("ecs_fire_raycast")
+b.b("ppm_ps_s1_done")
+b.label("ppm_ps_lua_shot")
+# Aim right crate pyramid -> send raw Left-Click (272, 1) to Lua!
+b.load_f32(0, 0.52, tmp_w=0); st_str_s(0, ST_CAM_YAW)
+b.load_f32(0, 0.14, tmp_w=0); st_str_s(0, ST_CAM_PITCH)
+b.movz(0, 272, w=True); b.movz(1, 1, w=True); b.bl("lua_call_mouse_btn")
+b.label("ppm_ps_s1_done")
 b.ldr_u(0, 31, 0, w=True); st_str(0, ST_CAM_YAW, w=True)
 b.ldr_u(0, 31, 4, w=True); st_str(0, ST_CAM_PITCH, w=True)
 b.add_imm(31, 31, 16)
 b.label("ppm_ps_s2")
+b.cmp_imm(24, 12, w=True); b.bcc("ne", "ppm_ps_s3")
+# At t=0.20s (after Lua fire cooldown!), aim left bullseye target -> send raw Left-Click (272, 1) to Lua!
+st_ldr(2, ST_LUA_ON, w=True); b.cbz(2, "ppm_ps_step")
+b.sub_imm(31, 31, 16)
+st_ldr(0, ST_CAM_YAW, w=True);   b.str_u(0, 31, 0, w=True)
+st_ldr(0, ST_CAM_PITCH, w=True); b.str_u(0, 31, 4, w=True)
+b.load_f32(0, -0.25, tmp_w=0); st_str_s(0, ST_CAM_YAW)
+b.load_f32(0, -0.02, tmp_w=0); st_str_s(0, ST_CAM_PITCH)
+b.movz(0, 272, w=True); b.movz(1, 1, w=True); b.bl("lua_call_mouse_btn")
+b.ldr_u(0, 31, 0, w=True); st_str(0, ST_CAM_YAW, w=True)
+b.ldr_u(0, 31, 4, w=True); st_str(0, ST_CAM_PITCH, w=True)
+b.add_imm(31, 31, 16)
+b.b("ppm_ps_step")
+b.label("ppm_ps_s3")
 b.cmp_imm(24, 4, w=True); b.bcc("ne", "ppm_ps_step")
+st_ldr(2, ST_LUA_ON, w=True); b.cbnz(2, "ppm_ps_step")
 b.bl("ecs_kinetic_push")
 b.label("ppm_ps_step")
 # Step Lua on_update(dt, elapsed) alongside Jolt Physics during --phys-sim!
@@ -1242,6 +1265,19 @@ b.label("fps_act_chk")
 b.fcmp(3, 4); b.bcc("lt", "fps_no_act")
 st_str(31, ST_ACTION_CLIP, w=True) # finished one-shot Fire/Reload -> return to Idle/Walk/Run!
 b.label("fps_no_act")
+
+# When Lua VM is active (--lua), Lua drives 100% of player locomotion, sprint/crouch/jump, arrows & gameplay via APIs!
+st_ldr(6, ST_LUA_ON, w=True); b.cbz(6, "fps_builtin_ctrl")
+b.stp_pre(5, 14, 31, -16)
+b.fmov_s_s(9, 0) # save dt
+st_ldr_s(1, ST_ELAPSED_F32)
+b.bl("lua_call_update")
+b.fmov_s_s(0, 9)
+b.bl("ecs_physics_step")
+b.fmov_s_s(0, 9) # restore dt
+b.ldp_post(5, 14, 31, 16)
+b.b("fk_no_ecs")
+b.label("fps_builtin_ctrl")
 
 # 2) Arrow-Key Look Aiming: Left(bit12)/Right(bit13) -> yaw, Up(bit14)/Down(bit15) -> pitch
 b.load_f32(3, 2.1, tmp_w=6); b.fmul(3, 3, 0)
@@ -2576,7 +2612,7 @@ emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, {
     "ST_PLR_VY": ST_PLR_VY, "ST_PLR_GND": ST_PLR_GND,
     "ST_CAM_YAW": ST_CAM_YAW, "ST_CAM_PITCH": ST_CAM_PITCH,
     "ST_MUZZLE_T": ST_MUZZLE_T, "ST_ACTION_CLIP": ST_ACTION_CLIP, "ST_ACTION_T": ST_ACTION_T,
-    "ST_KEY_MASK": ST_KEY_MASK,
+    "ST_SKEL_CLIP": ST_SKEL_CLIP, "ST_KEY_MASK": ST_KEY_MASK,
     "ST_HIT_SPARK_T": ST_HIT_SPARK_T, "ST_HIT_X": ST_HIT_X, "ST_HIT_Y": ST_HIT_Y, "ST_HIT_Z": ST_HIT_Z,
 })
 
@@ -6483,6 +6519,13 @@ b.label("wl_ptr_save")
 st_str_s(0, ST_PTR_LAST_X); st_str_s(1, ST_PTR_LAST_Y); b.b("wl_next")
 b.label("wl_ptr_btn")
 b.ldr_u(0, 10, 16, w=True); b.ldr_u(1, 10, 20, w=True) # btn, state
+# When Lua VM is active, forward ALL raw mouse button events to Lua on_mouse_btn(btn, state)!
+st_ldr(2, ST_LUA_ON, w=True); b.cbz(2, "wl_pb_builtin")
+b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
+b.bl("lua_call_mouse_btn")
+b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16)
+b.b("wl_next")
+b.label("wl_pb_builtin")
 b.cbz(1, "wl_next"); b.cmp_imm(0, 272, w=True); b.bcc("ne", "wl_next") # BTN_LEFT (0x110 = 272)
 st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_next")
 # Left-click Fire P320: trigger Clip 3 (Fire blowback) + HDR Muzzle Flash + subtle pitch recoil + Jolt Ballistic Raycast!
@@ -6540,9 +6583,10 @@ b.cbz(1, "wl_next")
 # Esc (1) -> clean exit!
 b.cmp_imm(0, 1, w=True); b.bcc("ne", "wl_k_sp")
 b.movz(2, 4); b.orr_reg(26, 26, 2); b.b("wl_next")
-# Space (57) -> in FPS+ECS mode JUMP! In FPS-only FIRE P320; else toggle auto-spin!
+# Space (57) -> in Lua mode forward raw key to Lua on_key(57)! Else built-in jump/fire/spin!
 b.label("wl_k_sp")
 b.cmp_imm(0, 57, w=True); b.bcc("ne", "wl_k_x")
+st_ldr(2, ST_LUA_ON, w=True); b.cbnz(2, "wl_k_lua_fwd")
 st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_k_sp_shw")
 st_ldr(2, ST_ECS_ON, w=True); b.cbz(2, "wl_k_sp_fire")
 st_ldr(2, ST_PLR_GND, w=True); b.cbz(2, "wl_next")
@@ -6554,7 +6598,7 @@ b.load_f32(0, 0.0, tmp_w=2);   st_str_s(0, ST_ACTION_T)
 b.load_f32(0, 0.065, tmp_w=2); st_str_s(0, ST_MUZZLE_T)
 st_ldr_s(0, ST_CAM_PITCH); b.load_f32(1, 0.028, tmp_w=2); b.fsub(0, 0, 1); st_str_s(0, ST_CAM_PITCH)
 b.b("wl_next")
-# X (45) / Backspace (14) -> Reset ECS Jolt Physics Scene + Lua on_key! | F5 (63) -> Hot-Reload Lua! | T (20) -> Kinetic Push!
+# F5 (63) -> Hot-Reload Lua! | X (45) / Backspace (14) / T (20) -> forward to Lua when active, else built-in!
 b.label("wl_k_x")
 b.cmp_imm(0, 63, w=True); b.bcc("ne", "wl_k_x0") # F5 -> live hot-reload .nlua from disk!
 st_ldr(2, ST_LUA_ON, w=True); b.cbz(2, "wl_next")
@@ -6565,14 +6609,14 @@ b.label("wl_k_x0")
 b.cmp_imm(0, 45, w=True); b.bcc("eq", "wl_k_x_do")
 b.cmp_imm(0, 14, w=True); b.bcc("ne", "wl_k_t")
 b.label("wl_k_x_do")
+st_ldr(2, ST_LUA_ON, w=True); b.cbnz(2, "wl_k_lua_fwd")
 st_ldr(2, ST_ECS_ON, w=True); b.cbz(2, "wl_next")
 b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
-b.mov(14, 0) # save keycode
 b.movz(0, 0, w=True); b.bl("ecs_load_from_raw")
-b.mov(0, 14); b.bl("lua_call_key")
 b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16); b.b("wl_next")
 b.label("wl_k_t")
 b.cmp_imm(0, 20, w=True); b.bcc("ne", "wl_k_f")
+st_ldr(2, ST_LUA_ON, w=True); b.cbnz(2, "wl_k_lua_fwd")
 st_ldr(2, ST_ECS_ON, w=True); b.cbz(2, "wl_next")
 b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
 b.bl("ecs_kinetic_push")
@@ -6629,9 +6673,10 @@ b.load_f32(0, 0.45, tmp_w=3); st_str_s(0, ST_CA_AMT)
 b.load_f32(0, 0.35, tmp_w=3); st_str_s(0, ST_GRAIN_AMT); b.b("wl_next")
 b.label("wl_kc_off")
 b.load_f32(0, 0.0, tmp_w=3); st_str_s(0, ST_CAS_AMT); st_str_s(0, ST_CA_AMT); st_str_s(0, ST_GRAIN_AMT); b.b("wl_next")
-# R (19) -> in FPS mode TACTICAL RELOAD (Clip 4!), else reset showroom camera!
+# R (19) -> in Lua mode forward raw key to Lua on_key(19) (reload!); else built-in reload/reset!
 b.label("wl_k_r")
 b.cmp_imm(0, 19, w=True); b.bcc("ne", "wl_k_num")
+st_ldr(2, ST_LUA_ON, w=True); b.cbnz(2, "wl_k_lua_fwd")
 st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_k_r_shw")
 b.movz(2, 4, w=True); st_str(2, ST_ACTION_CLIP, w=True)
 b.load_f32(0, 0.0, tmp_w=2); st_str_s(0, ST_ACTION_T); b.b("wl_next")

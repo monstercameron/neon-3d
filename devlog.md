@@ -881,3 +881,21 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - Visually verified live `25 PTS` HUD readout, radial Lua `phys.explode` crate blast, and swaying targets in `build/lua_fps_gameplay_hero.png` & `build/lua_fps_gameplay_sheet.png`.
   - **Live Hyprland Wayland Playtest:** Mapped cleanly (`xwayland: 0`, `mapped: 1`, `acceptsInput: 1`) at **`84 FPS`** windowed (`--fps --ecs --lua --fx-ultra --res 1280x720 -j 12`) with zero Wayland protocol errors and clean `exit code 0` after a 20s live session.
   - **Lua VM Hot-Reload Workflow:** Edit `scripts/range_game.lua` → `python3 scripts/luac_nlua.py scripts/range_game.lua assets/range_game.nlua` → press `F5` inside the live window.
+
+---
+
+## 38. Full Inversion of Control: 100% Lua-Driven FPS Gameplay + Pure Engine API Layer (`65,704 B`)
+- **Architectural Cleanup:** Completed the clean separation between **engine subsystems/APIs** (pure AArch64 `neon3d_m1_obj`) and **gameplay behaviors** (`scripts/range_game.lua` → `assets/range_game.nlua`, `3,540 B` / `800` bytecode ops). When `--lua` is loaded, the native engine no longer hardcodes any FPS movement speeds, clip switching, firing logic, recoil, ammo, jumping, reloading, or reset rules—it forwards raw input events (`on_mouse_btn(btn, state)`, `on_key(keycode)`, `on_update(dt, elapsed)`) and exposes **34 native `SYS` APIs**:
+  - Added **`fps.set_clip(clip)`**, **`fps.play_action(clip, dur)`**, **`fps.is_grounded()`**, **`fps.move_collide(dx, dz, crouch, dt)`**, **`fps.get_action()`**, and **`on_mouse_btn(btn, state)`** (`.nlua` header `[36]`).
+  - Upgraded **`phys.raycast(impulse)`** to a pure engine physics primitive returning **`eid, hx, hy, hz, is_target`** directly to Lua (removed hidden engine-side `on_hit` hook).
+  - **Bug Caught & Fixed (`add_imm` 12-bit Immediate Overflow):** Calling user Lua functions (`update_player(dt)` inside `on_update`) exposed `b.add_imm(0, 24, LUA_CALLSTK)` silently truncating `0x2400` (`9216 > 4095`) into `LUA_ARRAYS` (`0x0400`), zeroing `x23` on `OP_RET`. Replaced all `>4095` VM offsets (`LUA_REGS`, `LUA_CALLSTK`, `LUA_LIGHT_OV`) with `movz + add_reg`—nested Lua function calls now execute cleanly at full speed.
+- **100% Lua-Driven Gameplay (`scripts/range_game.lua`):**
+  - Player controller (`update_player`): WASD + diagonal normalization (`0.7071`), Shift sprint (`6.4 m/s`), Ctrl crouch (`1.7 m/s`), Arrow aiming, automatic `Idle/Walk/Run` clip state machine, and `Space` Earth/Moon jump.
+  - SIG P320 weapon system (`fire_p320`, `start_reload`): **15-round magazine**, `0.13s` fire cooldown, reload lockout + auto-reload on empty, recoil kick, muzzle flash, and direct `phys.raycast(22.0)` hit handling (`+100 × combo` swaying targets w/ `3.5s` respawn, `+25` explosive crates via `phys.explode`).
+  - Special abilities (`on_key`): `V` Moon Gravity (`-2.8 m/s²` + super jump `7.6 m/s`), `G` downrange grenade, `T` close-range kinetic shockwave, `R` tactical reload, `X`/`Backspace` full `ecs.reset_all()` + score/ammo reset, `F5` live hot-reload.
+- **Verification & Benchmarks (`1280×720`, `-j 12`, pure `zerolang`):**
+  - Binary: `build/neon3d_m1_obj` — **`65,704` bytes (`64.2 KiB`)**, `sha256:ad2d8b73b639d40b607b1f66531f258a4f42b53a021420257941eb656688daa3`, `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions** across all executable code (`0x00b0..0xfb10`).
+  - **120-Frame Benchmark (`--fps --ecs --lua` Base):** **`166 FPS | 6.01 ms`**
+  - **120-Frame Benchmark (`--fps --ecs --lua --fx-ultra` Full AAA):** **`119 FPS | 8.38 ms`**
+  - **512×512 Ferrari Bit-Exact Check:** `CRC32C=0x9c584b12` (100% unchanged).
+  - Visually verified 100% Lua-driven `on_mouse_btn` crate explosion, swaying moving bullseye targets, golden hit-flash lighting, and `0 PTS → 25 PTS` HUD update in `build/lua_fps_gameplay_hero.png` & `build/lua_fps_gameplay_sheet.png`.

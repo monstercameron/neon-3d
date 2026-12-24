@@ -42,6 +42,7 @@ LM_PC_UPDATE  = LUA_META + 0x18  # u32
 LM_PC_HIT     = LUA_META + 0x1C  # u32
 LM_PC_KEY     = LUA_META + 0x20  # u32
 LM_PRNG       = LUA_META + 0x24  # u32
+LM_PC_MBTN    = LUA_META + 0x28  # u32 (on_mouse_btn callback!)
 
 def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     """Emit pure AArch64 Lua register bytecode VM + 29 native ECS/Physics/FPS/Light/HUD APIs."""
@@ -64,6 +65,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     ST_MUZZLE_T    = ST["ST_MUZZLE_T"]
     ST_ACTION_CLIP = ST["ST_ACTION_CLIP"]
     ST_ACTION_T    = ST["ST_ACTION_T"]
+    ST_SKEL_CLIP   = ST["ST_SKEL_CLIP"]
     ST_KEY_MASK    = ST["ST_KEY_MASK"]
     ST_HIT_SPARK_T = ST["ST_HIT_SPARK_T"]
     ST_HIT_X       = ST["ST_HIT_X"]
@@ -125,6 +127,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_u(0, 11, 24, w=True); b.str_u(0, 20, LM_PC_UPDATE, w=True)
     b.ldr_u(0, 11, 28, w=True); b.str_u(0, 20, LM_PC_HIT, w=True)
     b.ldr_u(0, 11, 32, w=True); b.str_u(0, 20, LM_PC_KEY, w=True)
+    b.ldr_u(0, 11, 36, w=True); b.str_u(0, 20, LM_PC_MBTN, w=True)
     b.mov_imm32(0, 0x1337BEEF); b.str_u(0, 20, LM_PRNG, w=True)
 
     b.movz(0, 1, w=True); st_str(0, ST_LUA_ON, w=True)
@@ -149,7 +152,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.mov_imm64(10, OFF_LUA_VM); b.add_reg(10, 19, 10)
     b.ldr_u(0, 10, LM_PC_UPDATE, w=True)
     b.movn(1, 0, w=True); b.cmp_reg(0, 1, w=True); b.bcc("eq", "lcu_ret")
-    b.add_imm(11, 10, LUA_REGS)
+    b.movz(11, LUA_REGS); b.add_reg(11, 10, 11)
     b.str_s(0, 11, 0); b.str_s(1, 11, 4) # r0 = dt, r1 = elapsed
     b.bl("lua_vm_exec")
     b.label("lcu_ret")
@@ -164,7 +167,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     # Check is_target = (ECS_MASK[eid] >> 4) & 1
     add_comp_ptr(4, ECS_MASK, 0, sh=3)
     b.ldr_u(4, 4, 0, w=True); b.lsr_imm(4, 4, 4, w=True); b.movz(5, 1, w=True); b.and_reg(4, 4, 5, w=True)
-    b.add_imm(11, 10, LUA_REGS)
+    b.movz(11, LUA_REGS); b.add_reg(11, 10, 11)
     b.scvtf_s_w(5, 0); b.str_s(5, 11, 0)  # r0 = float(eid)
     b.str_s(0, 11, 4); b.str_s(1, 11, 8); b.str_s(2, 11, 12) # r1..r3 = hx, hy, hz
     b.scvtf_s_w(5, 4); b.str_s(5, 11, 16) # r4 = is_target (0 or 1)
@@ -178,10 +181,23 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.mov_imm64(10, OFF_LUA_VM); b.add_reg(10, 19, 10)
     b.ldr_u(3, 10, LM_PC_KEY, w=True)
     b.movn(1, 0, w=True); b.cmp_reg(3, 1, w=True); b.bcc("eq", "lck_ret")
-    b.add_imm(11, 10, LUA_REGS)
+    b.movz(11, LUA_REGS); b.add_reg(11, 10, 11)
     b.scvtf_s_w(0, 0); b.str_s(0, 11, 0)  # r0 = float(evdev_keycode)
     b.mov(0, 3); b.bl("lua_vm_exec")
     b.label("lck_ret")
+    b.ldp_post(29, 30, 31, 16); b.ret()
+
+    b.label("lua_call_mouse_btn")
+    b.stp_pre(29, 30, 31, -16)
+    st_ldr(2, ST_LUA_ON, w=True); b.cbz(2, "lcmb_ret")
+    b.mov_imm64(10, OFF_LUA_VM); b.add_reg(10, 19, 10)
+    b.ldr_u(3, 10, LM_PC_MBTN, w=True)
+    b.movn(4, 0, w=True); b.cmp_reg(3, 4, w=True); b.bcc("eq", "lcmb_ret")
+    b.movz(11, LUA_REGS); b.add_reg(11, 10, 11)
+    b.scvtf_s_w(0, 0); b.str_s(0, 11, 0)  # r0 = float(button, e.g. 272 = BTN_LEFT)
+    b.scvtf_s_w(1, 1); b.str_s(1, 11, 4)  # r1 = float(state: 0=up, 1=down)
+    b.mov(0, 3); b.bl("lua_vm_exec")
+    b.label("lcmb_ret")
     b.ldp_post(29, 30, 31, 16); b.ret()
 
     # =========================================================================
@@ -198,8 +214,8 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.mov_imm64(24, OFF_LUA_VM); b.add_reg(24, 19, 24)
     b.ldr_u(20, 24, LM_CODE_PTR)
     b.ldr_u(21, 24, LM_CONST_PTR)
-    b.mov(22, 0)                      # x22 = pc
-    b.add_imm(23, 24, LUA_REGS)       # x23 = frame register base
+    b.mov(22, 0)                                 # x22 = pc
+    b.movz(23, LUA_REGS); b.add_reg(23, 24, 23)  # x23 = frame register base
     b.movz(25, 0)                     # x25 = call depth
     b.mov_imm32(26, 65536)            # x26 = gas budget (never hangs!)
     b.ldr_u(28, 24, LM_N_CODE, w=True)# x28 = n_code
@@ -332,7 +348,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
 
     b.label("op_call") # push (ret_pc=x22, saved_rbase=x23) onto LUA_CALLSTK[x25++]; x23 += A*4; x22 = Bx
     b.cmp_imm(25, 62); b.bcc("hs", "lvm_loop")
-    b.add_imm(0, 24, LUA_CALLSTK); b.add_reg(0, 0, 25, lsl=4)
+    b.movz(0, LUA_CALLSTK); b.add_reg(0, 24, 0); b.add_reg(0, 0, 25, lsl=4)
     b.str_u(22, 0, 0); b.str_u(23, 0, 8)
     b.add_imm(25, 25, 1)
     b.add_reg(23, 23, 12, lsl=2)
@@ -344,7 +360,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.cbz(25, "lvm_exit")
     b.str_s(0, 23, 0) # callee's r0 IS caller's r[call_A]!
     b.sub_imm(25, 25, 1)
-    b.add_imm(0, 24, LUA_CALLSTK); b.add_reg(0, 0, 25, lsl=4)
+    b.movz(0, LUA_CALLSTK); b.add_reg(0, 24, 0); b.add_reg(0, 0, 25, lsl=4)
     b.ldr_u(22, 0, 0); b.ldr_u(23, 0, 8)
     b.b("lvm_loop")
 
@@ -394,8 +410,8 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
         b.mov_imm64(1, OFF_ECS_HDR); b.add_reg(1, 19, 1); b.ldr_u(1, 1, EH_N_ENT, w=True)
         b.cmp_reg(out_reg, 1, w=True); b.bcc("hs", "lvm_loop")
 
-    # Dispatch sys_id (w13):
-    for sid in range(29):
+    # Dispatch sys_id (w13): 0..33
+    for sid in range(34):
         b.cmp_imm(13, sid, w=True); b.bcc("eq", f"sys_{sid}")
     b.b("lvm_loop")
 
@@ -533,11 +549,23 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_s(0, 12, 0)
     b.mov_imm64(1, OFF_ECS_HDR); b.add_reg(1, 19, 1); b.str_s(0, 1, EH_GRAV_Y); b.b("lvm_loop")
 
-    # 15: phys.raycast(impulse) -> hit_eid (-1 if miss)
+    # 15: phys.raycast(impulse) -> eid, hx, hy, hz, is_target (-1 if miss; pure engine physics primitive!)
     b.label("sys_15")
     b.ldr_s(0, 12, 0)
     b.stp_pre(12, 28, 31, -16); b.bl("ecs_fire_raycast"); b.ldp_post(12, 28, 31, 16)
-    st_ldr(0, ST_LAST_HIT_ID, w=True); b.scvtf_s_w(0, 0); b.str_s(0, 12, 0); b.b("lvm_loop")
+    st_ldr(0, ST_LAST_HIT_ID, w=True)
+    b.scvtf_s_w(0, 0); b.str_s(0, 12, 0) # ret0 = eid (-1 if miss)
+    st_ldr_s(1, ST_HIT_X); b.str_s(1, 12, 4)
+    st_ldr_s(1, ST_HIT_Y); b.str_s(1, 12, 8)
+    st_ldr_s(1, ST_HIT_Z); b.str_s(1, 12, 12)
+    b.load_f32(1, 0.0, tmp_w=1)
+    b.movn(2, 0, w=True); b.cmp_reg(0, 2, w=True); b.bcc("eq", "s15_ret")
+    add_comp_ptr(2, ECS_MASK, 0, sh=3); b.ldr_u(2, 2, 0, w=True)
+    b.lsr_imm(2, 2, 4, w=True); b.movz(3, 1, w=True); b.and_reg(2, 2, 3, w=True)
+    b.scvtf_s_w(1, 2)
+    b.label("s15_ret")
+    b.str_s(1, 12, 16) # ret4 = is_target (0 or 1)
+    b.b("lvm_loop")
 
     # 16: fps.get_pos() -> px, py, pz
     b.label("sys_16")
@@ -585,7 +613,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.label("sys_24")
     b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0)
     b.cmp_imm(0, 5, w=True); b.bcc("hi", "lvm_loop")
-    b.movz(1, 48, w=True); b.mul(0, 0, 1); b.add_imm(1, 24, LUA_LIGHT_OV); b.add_reg(1, 1, 0)
+    b.movz(1, 48, w=True); b.mul(0, 0, 1); b.movz(1, LUA_LIGHT_OV); b.add_reg(1, 24, 1); b.add_reg(1, 1, 0)
     b.movz(2, 1, w=True); b.str_u(2, 1, 0, w=True)
     b.ldr_s(0, 12, 4);  b.str_s(0, 1, 4)
     b.ldr_s(0, 12, 8);  b.str_s(0, 1, 8)
@@ -597,7 +625,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.label("sys_25")
     b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0)
     b.cmp_imm(0, 5, w=True); b.bcc("hi", "lvm_loop")
-    b.movz(1, 48, w=True); b.mul(0, 0, 1); b.add_imm(1, 24, LUA_LIGHT_OV); b.add_reg(1, 1, 0)
+    b.movz(1, 48, w=True); b.mul(0, 0, 1); b.movz(1, LUA_LIGHT_OV); b.add_reg(1, 24, 1); b.add_reg(1, 1, 0)
     b.movz(2, 1, w=True); b.str_u(2, 1, 20, w=True)
     b.ldr_s(0, 12, 4);  b.str_s(0, 1, 24)
     b.ldr_s(0, 12, 8);  b.str_s(0, 1, 28)
@@ -623,6 +651,40 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     # 28: hud.set_mode(mode)
     b.label("sys_28")
     b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0); st_str(0, ST_HUD_MODE, w=True)
+    b.b("lvm_loop")
+
+    # 29: fps.set_clip(clip_id: 0=Idle, 1=Walk, 2=Run)
+    b.label("sys_29")
+    b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0); st_str(0, ST_SKEL_CLIP, w=True)
+    b.b("lvm_loop")
+
+    # 30: fps.play_action(clip_id: 3=Fire, 4=Reload, dur_s)
+    b.label("sys_30")
+    b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0); st_str(0, ST_ACTION_CLIP, w=True)
+    b.load_f32(0, 0.0, tmp_w=0); st_str_s(0, ST_ACTION_T)
+    b.b("lvm_loop")
+
+    # 31: fps.is_grounded() -> 0 or 1
+    b.label("sys_31")
+    st_ldr(0, ST_PLR_GND, w=True); b.scvtf_s_w(0, 0); b.str_s(0, 12, 0)
+    b.b("lvm_loop")
+
+    # 32: fps.move_collide(dx, dz, crouch_01, dt) -> applies XZ motion + arena clamp + capsule collision & gravity!
+    b.label("sys_32")
+    b.ldr_s(1, 12, 0); b.ldr_s(2, 12, 4) # dx, dz
+    st_ldr_s(3, ST_PLR_X); b.fadd(3, 3, 1)
+    b.load_f32(4, -13.5, tmp_w=0); b.fmax(3, 3, 4); b.load_f32(4, 13.5, tmp_w=0); b.fmin(3, 3, 4); st_str_s(3, ST_PLR_X)
+    st_ldr_s(3, ST_PLR_Z); b.fadd(3, 3, 2)
+    b.load_f32(4, -9.5, tmp_w=0); b.fmax(3, 3, 4); b.load_f32(4, 23.0, tmp_w=0); b.fmin(3, 3, 4); st_str_s(3, ST_PLR_Z)
+    b.ldr_s(3, 12, 8); b.fcvtzs_w_s(0, 3) # crouch_01
+    b.movz(5, 0, w=True); b.movz(1, 2048, w=True); b.cmp_imm(0, 0, w=True); b.csel(5, 1, 5, 1, w=True)
+    b.ldr_s(0, 12, 12) # dt -> s0
+    b.stp_pre(12, 28, 31, -16); b.bl("ecs_player_collide"); b.ldp_post(12, 28, 31, 16)
+    b.b("lvm_loop")
+
+    # 33: fps.get_action() -> active ST_ACTION_CLIP (0=none, 3=Fire, 4=Reload)
+    b.label("sys_33")
+    st_ldr(0, ST_ACTION_CLIP, w=True); b.scvtf_s_w(0, 0); b.str_s(0, 12, 0)
     b.b("lvm_loop")
 
     b.label("lvm_exit")

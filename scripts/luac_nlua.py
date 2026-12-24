@@ -68,7 +68,7 @@ SYS_APIS = {
     "phys.apply_impulse": (12, 7, 0),  # (eid, jx, jy, jz, rx, ry, rz)
     "phys.explode":       (13, 5, 0),  # (cx, cy, cz, radius, strength)
     "phys.set_gravity":   (14, 1, 0),  # (gy)
-    "phys.raycast":       (15, 1, 1),  # (impulse) -> hit_eid (-1 if miss)
+    "phys.raycast":       (15, 1, 5),  # (impulse) -> eid, hx, hy, hz, is_target (-1 if miss)
     # FPS Player & Camera API
     "fps.get_pos":        (16, 0, 3),
     "fps.set_pos":        (17, 3, 0),
@@ -85,6 +85,12 @@ SYS_APIS = {
     # HUD Score / Combo Telemetry API
     "hud.set_score":      (27, 2, 0),  # (score, combo)
     "hud.set_mode":       (28, 1, 0),  # (mode_u32)
+    # Full Lua-Driven FPS Character & Weapon APIs
+    "fps.set_clip":       (29, 1, 0),  # (clip_id: 0=Idle, 1=Walk, 2=Run)
+    "fps.play_action":    (30, 2, 0),  # (clip_id: 3=Fire, 4=Reload, dur_s)
+    "fps.is_grounded":    (31, 0, 1),  # () -> 0 or 1
+    "fps.move_collide":   (32, 4, 0),  # (dx, dz, crouch_01, dt) -> moves + capsule-collides + gravity!
+    "fps.get_action":     (33, 0, 1),  # () -> active one-shot clip (0=none, 3=Fire, 4=Reload)
 }
 
 def enc_abc(op, a, b=0, c=0):
@@ -628,10 +634,11 @@ class LuaCompiler:
             raise SyntaxError(f"Line {t[2]}: unexpected token {t}")
 
     def pack_binary(self):
-        pc_init   = self.funcs.get("on_init",   0xFFFFFFFF)
-        pc_update = self.funcs.get("on_update", 0xFFFFFFFF)
-        pc_hit    = self.funcs.get("on_hit",    0xFFFFFFFF)
-        pc_key    = self.funcs.get("on_key",    0xFFFFFFFF)
+        pc_init   = self.funcs.get("on_init",      0xFFFFFFFF)
+        pc_update = self.funcs.get("on_update",    0xFFFFFFFF)
+        pc_hit    = self.funcs.get("on_hit",       0xFFFFFFFF)
+        pc_key    = self.funcs.get("on_key",       0xFFFFFFFF)
+        pc_mbtn   = self.funcs.get("on_mouse_btn", 0xFFFFFFFF)
         hdr = struct.pack(
             "<16I",
             0x41554C4E,            # magic "NLUA"
@@ -643,7 +650,8 @@ class LuaCompiler:
             pc_update,             # pc_on_update
             pc_hit,                # pc_on_hit
             pc_key,                # pc_on_key
-            0, 0, 0, 0, 0, 0, 0,
+            pc_mbtn,               # pc_on_mouse_btn
+            0, 0, 0, 0, 0, 0,
         )
         body = struct.pack(f"<{len(self.code)}I", *self.code) if self.code else b""
         kdat = struct.pack(f"<{len(self.consts)}f", *self.consts) if self.consts else b""
