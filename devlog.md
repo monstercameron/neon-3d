@@ -1337,3 +1337,24 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - **Shoothouse `1280×720` Full AAA Ultra:** **`462 FPS | 2.16 ms`** (`-j 17`), **`413 FPS | 2.42 ms`** (`-j 12`).
   - **Shoothouse Native 4K (`3840×2160`) Full AAA Ultra (`-j 17`):** **`66 FPS | 15.09 ms`** (`547 Mpix/s`).
   - Visually verified across 7 camera angles (`0°, ±75°, 135°, 180°`, pitch `-25°..+25°`), live `--phys-sim 2.0` HDR muzzle flash (`225 PTS x2`, `13.79 µs/step`), and Vanguard Soldier (`CRC32C=0xd84f374d`).
+
+---
+
+## 55. Public Release Cleanup, Thesis Synthesis & GoWebFrameWerks GitHub Pages Precedence Report
+
+- **Goal:** Prepare the repository for public release around the central systems thesis — *"Are we ready to ditch programming languages altogether?"* — ship an interactive **Causal Optimization Precedence Report** (dependency-ordered DAG `T0 → T4`, not calendar dates) built with **GoWebFrameWerks v1.19.0** + **GoWebFrameWidgets v0.21.0** into `docs/` for GitHub Pages, write a flagship public [README.md](file:///home/cam/Desktop/neon-3d/README.md) featuring verified high-resolution renders, and clean up temporary build clutter.
+- **Verified High-Resolution Showcase Suite ([docs/images/](file:///home/cam/Desktop/neon-3d/docs/images/)):**
+  - Rendered and visually inspected 6 crisp CPU-only showcase PNGs directly from the verified `98,032 B` binary (`c878f0f`):
+    - `shoothouse_hero.png` (`1920×1080 --fx-ultra`)
+    - `shoothouse_muzzle_flash.png` (`1920×1080`, live `--phys-sim 2.0` HDR muzzle flash, recoil, Jolt physics & Lua JIT HUD)
+    - `shoothouse_360_interior.png` (`1280×720`, 3D Sutherland-Hodgman near-plane clipping & warehouse IBL)
+    - `ferrari_458_ultra.png` (`1920×1080 --fx-ultra`, high-poly clearcoat PBR)
+    - `soldier_skeletal_ultra.png` (`1280×720 --fx-ultra`, 64B column-major 4-wide NEON skeletal skinning)
+    - `camaro_fleet_10.png` (`1280×720`, 10-vehicle instanced TBDR + shadow pass)
+- **GoWebFrameWerks + GoWebFrameWidgets GitHub Pages Report ([site/](file:///home/cam/Desktop/neon-3d/site/) → [docs/](file:///home/cam/Desktop/neon-3d/docs/)):**
+  - Authored a full Go→WebAssembly interactive report (`site/ui/app.go`, `site/ui/data.go`, `site/cmd/pages/main.go`, `site/fw.pages.json`) using `widgets.NavBar` (Sticky + ScrollSpy + `ModeToggle` dark/light), `widgets.Hero`, `widgets.StatGrid`, `widgets.FeatureGrid`, `widgets.Callout`, `widgets.Tabs`, `widgets.NodeEditor` (`ReadOnly` + `EditorLinesDrawn` on 1-indexed 5×5 precedence grid `T0..T4`, 15 nodes / 24 directed dependency edges + click-to-inspect telemetry details), `widgets.DataTable` (searchable, sortable, facet-filtered by Precedence Tier & Subsystem), `widgets.FlowSteps` (10-phase 18-core TBDR pipeline), `charts.Line` & `charts.Bar` (`DataToggle: true` for 720p progression, 360p→4K scaling, and subsystem speedups), `widgets.ImageGallery` (with Lightbox via `#modal-root`), `widgets.Accordion` (5 bare-metal engineering war stories), `widgets.CodeBlock`, `widgets.Footer`, and `widgets.NewBackToTop`.
+  - Exported statically via `fw build --config fw.pages.json --profile release && fw export --config fw.pages.json --target github-pages` into `docs/` with `docs/.nojekyll` (so GitHub Pages serves `docs/_fw/assets/*` cleanly) while preserving `docs/oryon_isa_matrix.md` and `docs/images/*`.
+  - Visually verified live in headless Chromium via CDP across Hero, Precedence DAG, Charts, and Lightbox Gallery (catching and fixing `NodeEditor` grid coordinates from pixel values to `1..5` grid units).
+- **Repository Hygiene & Public Polish:**
+  - Wrote flagship public [README.md](file:///home/cam/Desktop/neon-3d/README.md) with the thesis synthesis, visual showcase table, causal precedence summary, full 360p→4K & subsystem benchmark tables, repo map, and exact reproduction commands.
+  - Cleaned `~224 MB` of temporary uncompressed `.ppm` frame dumps and debug intermediates out of `build/` (`267 MB → 43 MB`), removed 11 unreferenced intermediate PNGs from git while preserving all `devlog.md`-referenced progression captures, and tightened [.gitignore](file:///home/cam/Desktop/neon-3d/.gitignore) for `site/dist*`, `build/*.ppm`, `build/dbg_*`, `*.tmp`, and `__pycache__/`.

@@ -1,0 +1,657 @@
+package ui
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/monstercameron/GoWebFrameWerks/app"
+	"github.com/monstercameron/GoWebFrameWerks/css"
+	"github.com/monstercameron/GoWebFrameWerks/h"
+	"github.com/monstercameron/GoWebFrameWerks/head"
+	"github.com/monstercameron/GoWebFrameWerks/i18n"
+	"github.com/monstercameron/GoWebFrameWerks/router"
+	"github.com/monstercameron/GoWebFrameWerks/rx"
+
+	"github.com/monstercameron/GoWebFrameWidgets/charts"
+	"github.com/monstercameron/GoWebFrameWidgets/ds"
+	"github.com/monstercameron/GoWebFrameWidgets/kit"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets"
+	"github.com/monstercameron/GoWebFrameWidgets/widgets/glyph/all"
+)
+
+var (
+	theme     = ds.Config{}
+	rootStyle = ds.Lazy{Build: func() css.Sheet {
+		return css.Style(css.Decls(
+			"line-height: var(--fw-leading-normal); transition: var(--fw-transition-fill)",
+		))
+	}}
+	heroImgStyle = ds.Lazy{Build: func() css.Sheet {
+		return css.Style(css.Decls(
+			"width: 100%; height: auto; border-radius: var(--fw-radius-md); border: 1px solid var(--fw-border); box-shadow: var(--fw-shadow-md); display: block",
+		))
+	}}
+	sectionPadStyle = ds.Lazy{Build: func() css.Sheet {
+		return css.Style(css.Decls(
+			"padding-block: var(--fw-space-8); scroll-margin-top: 4.5rem",
+		))
+	}}
+	mutedNoteStyle = ds.Lazy{Build: func() css.Sheet {
+		return css.Style(css.Decls(
+			"color: var(--fw-fg-muted); font-size: var(--fw-text-sm)",
+		))
+	}}
+)
+
+func newBundle() *i18n.Bundle {
+	b := i18n.NewBundle("en")
+	msgs := map[string]string{}
+	for _, src := range []map[string]string{
+		kit.Catalog("en"),
+		widgets.Catalog("en"),
+		charts.Catalog("en"),
+	} {
+		for k, v := range src {
+			msgs[k] = v
+		}
+	}
+	plurals := kit.Plurals("en")
+	maps.Copy(plurals, widgets.Plurals("en"))
+	b.AddCatalog("en", i18n.Catalog{Messages: msgs, Plurals: plurals})
+	return b
+}
+
+// NewApp constructs the GoWebFrameWerks + GoWebFrameWidgets application.
+func NewApp(opts ...router.MuxOption) *app.App {
+	mux := router.New(opts...)
+	mux.HandleIndex(reportPage)
+	mux.Handle("/precedence", reportPage)
+	mux.Handle("/benchmarks", reportPage)
+	mux.Handle("/gallery", reportPage)
+
+	global := append([]css.GlobalRule{}, theme.Globals()...)
+	global = append(global, all.Globals()...)
+	return app.New(mux,
+		app.WithGlobalCSS(global...),
+		app.WithI18n(i18n.Config{
+			DefaultLocale: "en",
+			Supported:     []string{"en"},
+			Bundle:        newBundle(),
+		}),
+	)
+}
+
+func reportPage(ctx context.Context, _ *router.Context) h.Node {
+	i18n.SyncDocumentLang(ctx)
+	mode := widgets.NewModeToggle(ctx, widgets.ModeToggleOpts{
+		Common: kit.Common{ID: "mode-toggle", Size: kit.SizeSm},
+		Modes:  []string{"dark", "light"},
+	})
+	btt := widgets.NewBackToTop(ctx, widgets.BackToTopOpts{})
+
+	selectedNode := rx.New("N14")
+	tableRows := rx.NewEqual(precedenceRows, slices.Equal[[]PrecedenceRow])
+	activeTab := rx.New("dag")
+
+	return mode.Root(
+		rootStyle.Sheet(),
+		head.BindTitle(kit.Lit("NEON-3D · Are We Ready to Ditch Programming Languages?").Getter(ctx)),
+		btt.Top(),
+		widgets.NavBar(ctx, widgets.NavBarOpts{
+			Brand:     kit.Lit("NEON-3D"),
+			Version:   kit.Lit("98 KiB ELF64"),
+			BrandHref: "#thesis",
+			Sticky:    true,
+			ScrollSpy: true,
+			Links: []widgets.NavLink{
+				{ID: "nav-thesis", Label: kit.Lit("Thesis"), Href: "#thesis"},
+				{ID: "nav-precedence", Label: kit.Lit("Precedence DAG"), Href: "#precedence"},
+				{ID: "nav-benchmarks", Label: kit.Lit("Benchmarks"), Href: "#benchmarks"},
+				{ID: "nav-gallery", Label: kit.Lit("Gallery"), Href: "#gallery"},
+				{ID: "nav-warstories", Label: kit.Lit("War Stories"), Href: "#warstories"},
+			},
+			Trailing: func(ctx context.Context) h.Node {
+				return mode.Node(ctx)
+			},
+		}),
+		widgets.Container(ctx, widgets.ContainerOpts{
+			Tag: "main",
+			Fit: widgets.FitWide,
+			Body: func(ctx context.Context) h.Node {
+				return widgets.Stack(ctx, widgets.StackOpts{
+					Gap: widgets.GapXL,
+					Items: []func(context.Context) h.Node{
+						heroSection,
+						statsStripSection,
+						thesisSection,
+						func(ctx context.Context) h.Node {
+							return precedenceSection(ctx, selectedNode, tableRows, activeTab)
+						},
+						benchmarksSection,
+						gallerySection,
+						warStoriesSection,
+						reproSection,
+					},
+				})
+			},
+		}),
+		footerSection(ctx),
+		btt.Node(ctx),
+		h.Div(h.ID("modal-root")),
+	)
+}
+
+func heroSection(ctx context.Context) h.Node {
+	return h.Section(
+		h.ID("thesis"),
+		sectionPadStyle.Sheet(),
+		widgets.Hero(ctx, widgets.HeroOpts{
+			Layout: widgets.HeroVisualEnd,
+			Title:  kit.Lit("Are We Ready to Ditch Programming Languages Altogether?"),
+			Lead:   kit.Lit("An empirical test: building a full 18-core AAA PBR 3D engine, Jolt rigid-body physics solver, skeletal skinning pipeline, and 24-register Lua JIT in 98,032 bytes of formally checked AArch64 machine code — with zero C compiler, zero LLVM, zero assembler, zero linker, zero libc, and zero GPU."),
+			Copy: func(ctx context.Context) h.Node {
+				return widgets.Stack(ctx, widgets.StackOpts{
+					Row:  true,
+					Wrap: true,
+					Gap:  widgets.GapXS,
+					Items: []func(context.Context) h.Node{
+						func(ctx context.Context) h.Node {
+							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("98,032 B ELF64"), Tone: widgets.ToneInfo})
+						},
+						func(ctx context.Context) h.Node {
+							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("0 Undefined Insns"), Tone: widgets.ToneSuccess})
+						},
+						func(ctx context.Context) h.Node {
+							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("462–527 FPS 720p"), Tone: widgets.ToneSuccess})
+						},
+						func(ctx context.Context) h.Node {
+							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("66–72 FPS Native 4K"), Tone: widgets.ToneWarning})
+						},
+						func(ctx context.Context) h.Node {
+							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("39.0x AArch64 Lua JIT"), Tone: widgets.ToneInfo})
+						},
+					},
+				})
+			},
+			Controls: func(ctx context.Context) h.Node {
+				return widgets.Stack(ctx, widgets.StackOpts{
+					Row:  true,
+					Wrap: true,
+					Gap:  widgets.GapSM,
+					Items: []func(context.Context) h.Node{
+						func(ctx context.Context) h.Node {
+							return widgets.Card(ctx, widgets.CardOpts{
+								Flat: true,
+								Actions: []widgets.Action{
+									{ID: "go-dag", Label: kit.Lit("Explore Precedence DAG"), Href: "#precedence", Variant: kit.Primary},
+									{ID: "go-gallery", Label: kit.Lit("Inspect 4K/1080p Renders"), Href: "#gallery", Variant: kit.Outline},
+								},
+							})
+						},
+					},
+				})
+			},
+			Visual: func(_ context.Context) h.Node {
+				return h.Figure(
+					h.Img(
+						heroImgStyle.Sheet(),
+						h.Src("images/shoothouse_hero.png"),
+						h.Alt("NEON-3D Shoothouse rendered at 1920x1080 on CPU with full PBR, TAA, GTAO, HDR Bloom, CAS, and skeletal pistol"),
+						h.Attr("width", "1920"),
+						h.Attr("height", "1080"),
+					),
+					h.Figcaption(mutedNoteStyle.Sheet(), h.T("Captured directly from the 98,032 B zerolang binary (1920x1080 --fx-ultra, CPU-only Qualcomm Oryon).")),
+				)
+			},
+		}),
+	)
+}
+
+func statsStripSection(ctx context.Context) h.Node {
+	return widgets.StatGrid(ctx, widgets.StatGridOpts{
+		Label:   kit.Lit("Key empirical measurements"),
+		Columns: 4,
+		Strip:   true,
+		Items: []widgets.StatItem{
+			{Kind: kit.Lit("BINARY"), Label: kit.Lit("Complete AAA Engine ELF64"), Value: kit.Lit("98.0"), Unit: kit.Lit("KiB"), Note: kit.Lit("23,514 verified AArch64 insns · zero libc/GPU")},
+			{Kind: kit.Lit("THROUGHPUT"), Label: kit.Lit("720p Full --fx-ultra"), Value: kit.Lit("462–527"), Unit: kit.Lit("FPS"), Note: kit.Lit("66–72 FPS Native 4K · 597 Mpix/s")},
+			{Kind: kit.Lit("PHYSICS"), Label: kit.Lit("NEON Jolt Solver Speedup"), Value: kit.Lit("46.0–71.3"), Unit: kit.Lit("x"), Note: kit.Lit("8.9 us chaos · 4.9 us settled (120 bodies)")},
+			{Kind: kit.Lit("SCRIPTING"), Label: kit.Lit("Pure-zerolang AArch64 Lua JIT"), Value: kit.Lit("39.0"), Unit: kit.Lit("x"), Note: kit.Lit("2.50 us/frame · 3.08 ns/particle · 24 FP regs")},
+		},
+	})
+}
+
+func thesisSection(ctx context.Context) h.Node {
+	return h.Section(
+		sectionPadStyle.Sheet(),
+		widgets.Stack(ctx, widgets.StackOpts{
+			Gap: widgets.GapLG,
+			Items: []func(context.Context) h.Node{
+				func(ctx context.Context) h.Node {
+					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
+						Eyebrow:      kit.Lit("THE THESIS"),
+						Title:        kit.Lit("What Happens When You Delete the Entire Compiler Stack?"),
+						Lead:         kit.Lit("Every layer of abstraction between human intent and silicon carries a tax — binary bloat, opaque register allocation, hidden synchronization, and toolchain friction. NEON-3D tested the extreme limit: emitting raw AArch64 ELF64 machine code directly via zerolang and formally checking layout invariants with zero prove."),
+						HeadingLevel: 2,
+					})
+				},
+				func(ctx context.Context) h.Node {
+					return widgets.FeatureGrid(ctx, widgets.FeatureGridOpts{
+						Label:   kit.Lit("Thesis findings"),
+						Columns: 3,
+						Ruled:   true,
+						Items: []widgets.CardOpts{
+							{
+								Eyebrow: kit.Lit("01 · WHERE DIRECT SILICON WINS"),
+								Title:   kit.Lit("Zero Abstraction Tax, Total Microarchitecture Control"),
+								Tone:    widgets.ToneSuccess,
+								Text:    kit.Lit("In 98 KiB we fit a 10-phase TBDR rasterizer, Cook-Torrance PBR, TAA, GTAO, 5-stage HDR Bloom, CAS, 180-deg motion blur, 2.5D tiled lights, Jolt physics, skeletal skinning, Wayland client, and a 24-register Lua JIT. Direct machine code let us pin exact registers (s8..s31, x24), enable FPCR.AH=1, align 64B bone slabs, and drop SME after proving 18-core NEON beat it by 6x."),
+							},
+							{
+								Eyebrow: kit.Lit("02 · WHERE LANGUAGES STILL MATTER"),
+								Title:   kit.Lit("ABI Discipline, Portability & Human Ergonomics"),
+								Tone:    widgets.ToneWarning,
+								Text:    kit.Lit("Raw ISA emission has zero safety net. One wrong encoding — like AArch64 ADD (shifted register) treating register 31 as XZR instead of SP — silently corrupts state. Without a type system, debugger symbols, or portable IR, multi-engineer teams and cross-architecture targets pay a steep maintenance cost unless guarded by automated proofs."),
+							},
+							{
+								Eyebrow: kit.Lit("03 · THE HONEST VERDICT"),
+								Title:   kit.Lit("Not 'No Languages' — Verified Meta-Emitters + Embedded JITs"),
+								Tone:    widgets.ToneInfo,
+								Text:    kit.Lit("We are NOT ready to hand-type raw hex for general software. We ARE ready to collapse the 20-layer compiler/runtime stack: high-level intent + AI/Python meta-emitters + formal machine-code verifiers (zero prove) for the hot 98 KiB core, paired with a tiny self-hosted JIT (NLUA -> AArch64) for ergonomic gameplay."),
+							},
+						},
+					})
+				},
+				func(ctx context.Context) h.Node {
+					return widgets.Callout(ctx, widgets.CalloutOpts{
+						Tone:  widgets.ToneInfo,
+						Title: kit.Lit("Key Architectural Lesson: Separate the 98 KiB Silicon Kernel from Gameplay"),
+						Text:  kit.Lit("Once the engine core embedded a 1.1 KiB AArch64 Lua JIT (3.08 ns/particle, 100% bit-exact), gameplay authors stopped touching machine code altogether — writing readable Lua scripts that compile straight to zero-spill 24-register ARM64 at startup."),
+					})
+				},
+			},
+		}),
+	)
+}
+
+func precedenceSection(
+	ctx context.Context,
+	selectedNode *rx.Signal[string],
+	tableRows *rx.Signal[[]PrecedenceRow],
+	activeTab *rx.Signal[string],
+) h.Node {
+	nodes := buildPrecedenceNodes()
+	return h.Section(
+		h.ID("precedence"),
+		sectionPadStyle.Sheet(),
+		widgets.Stack(ctx, widgets.StackOpts{
+			Gap: widgets.GapLG,
+			Items: []func(context.Context) h.Node{
+				func(ctx context.Context) h.Node {
+					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
+						Eyebrow:      kit.Lit("CAUSAL PRECEDENCE TIMELINE"),
+						Title:        kit.Lit("Optimization Order by Precedence — Not Calendar Time"),
+						Lead:         kit.Lit("Performance breakthroughs are not isolated points on a wall-clock timeline; they form a strict dependency graph. Click any node in the precedence DAG to inspect its prerequisites, what it unlocked, and its measured impact."),
+						HeadingLevel: 2,
+					})
+				},
+				func(ctx context.Context) h.Node {
+					return widgets.Tabs(ctx, widgets.TabsOpts{
+						Label: kit.Lit("Precedence views"),
+						Value: activeTab,
+						Tabs: []widgets.Tab{
+							{
+								ID:    "dag",
+								Label: kit.Lit("Interactive Precedence DAG"),
+								Badge: kit.Lit("15 Nodes · 24 Edges"),
+								Body: func(ctx context.Context) h.Node {
+									return widgets.Stack(ctx, widgets.StackOpts{
+										Gap: widgets.GapMD,
+										Items: []func(context.Context) h.Node{
+											func(_ context.Context) h.Node {
+												return h.P(mutedNoteStyle.Sheet(), h.T("Directed edges flow strictly from prerequisite -> unlocked optimization (Tier 0 on the left to Tier 4 Triple-A release on the right). Click any node to open its telemetry inspector."))
+											},
+											func(ctx context.Context) h.Node {
+												return widgets.NodeEditor(ctx, widgets.NodeEditorOpts{
+													Label:    kit.Lit("NEON-3D Optimization Causal Precedence DAG"),
+													Nodes:    nodes,
+													Edges:    precedenceEdges,
+													Selected: selectedNode,
+													Lines:    widgets.EditorLinesDrawn,
+													ReadOnly: func(*rx.Track) bool { return true },
+													MinZoom:  55,
+													MaxZoom:  140,
+												})
+											},
+										},
+									})
+								},
+							},
+							{
+								ID:    "table",
+								Label: kit.Lit("Full Precedence Ledger"),
+								Badge: kit.Lit("Search & Filter"),
+								Body: func(ctx context.Context) h.Node {
+									return widgets.DataTable(ctx, widgets.DataTableOpts[PrecedenceRow]{
+										Title:      kit.Lit("Optimization Milestones Ordered by Causal Precedence Tier"),
+										Rows:       tableRows,
+										Key:        func(r PrecedenceRow) string { return r.ID },
+										Searchable: true,
+										Striped:    true,
+										SortBy:     "order",
+										Columns: []widgets.Column[PrecedenceRow]{
+											{
+												ID:       "order",
+												Title:    kit.Lit("#"),
+												Numeric:  true,
+												Sortable: true,
+												Value:    func(r PrecedenceRow) string { return fmt.Sprintf("%02d", r.Order) },
+												Less:     func(a, b PrecedenceRow) int { return a.Order - b.Order },
+											},
+											{
+												ID:       "tier",
+												Title:    kit.Lit("Precedence Tier"),
+												Sortable: true,
+												Facet:    true,
+												Value:    func(r PrecedenceRow) string { return r.Tier },
+											},
+											{
+												ID:        "stage",
+												Title:     kit.Lit("Optimization Milestone"),
+												RowHeader: true,
+												Sortable:  true,
+												Value:     func(r PrecedenceRow) string { return r.Stage },
+											},
+											{
+												ID:       "subsystem",
+												Title:    kit.Lit("Subsystem"),
+												Sortable: true,
+												Facet:    true,
+												Value:    func(r PrecedenceRow) string { return r.Subsystem },
+											},
+											{
+												ID:    "prereq",
+												Title: kit.Lit("Requires"),
+												Value: func(r PrecedenceRow) string { return r.Prerequisites },
+											},
+											{
+												ID:    "delta",
+												Title: kit.Lit("Before -> After"),
+												Value: func(r PrecedenceRow) string { return r.BeforeAfter },
+											},
+											{
+												ID:       "speedup",
+												Title:    kit.Lit("Impact"),
+												Sortable: true,
+												Value:    func(r PrecedenceRow) string { return r.Speedup },
+												Cell: func(ctx context.Context, r PrecedenceRow) h.Node {
+													return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit(r.Speedup), Tone: widgets.ToneSuccess})
+												},
+											},
+											{
+												ID:      "size",
+												Title:   kit.Lit("ELF Size"),
+												Numeric: true,
+												Value:   func(r PrecedenceRow) string { return r.BinaryKB },
+											},
+										},
+									})
+								},
+							},
+							{
+								ID:    "pipeline",
+								Label: kit.Lit("10-Phase Frame Pipeline"),
+								Badge: kit.Lit("18-Core Flow"),
+								Body: func(ctx context.Context) h.Node {
+									return widgets.FlowSteps(ctx, widgets.FlowStepsOpts{
+										Label: kit.Lit("10-Phase 18-Core TBDR Frame Execution Flow"),
+										Steps: pipelineFlowSteps,
+									})
+								},
+							},
+						},
+					})
+				},
+			},
+		}),
+	)
+}
+
+func benchmarksSection(ctx context.Context) h.Node {
+	return h.Section(
+		h.ID("benchmarks"),
+		sectionPadStyle.Sheet(),
+		widgets.Stack(ctx, widgets.StackOpts{
+			Gap: widgets.GapLG,
+			Items: []func(context.Context) h.Node{
+				func(ctx context.Context) h.Node {
+					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
+						Eyebrow:      kit.Lit("MEASURED TELEMETRY · QUALCOMM ORYON 18-CORE AARCH64"),
+						Title:        kit.Lit("Throughput Progression, 4K Scaling & Subsystem Speedups"),
+						Lead:         kit.Lit("All figures measured on idle hardware via --bench medians with deterministic CRC/PSNR verification against reference scalar builds. Toggle 'Show data' on any chart to inspect the exact underlying table."),
+						HeadingLevel: 2,
+					})
+				},
+				func(ctx context.Context) h.Node {
+					return charts.Line(ctx, charts.LineOpts{
+						Title:      kit.Lit("720p Full --fx-ultra Frame Rate Across Precedence Stages"),
+						Series:     func(*rx.Track) []charts.Series { return ultraFPSSeries },
+						Curve:      charts.CurveSmooth,
+						Markers:    true,
+						DataToggle: true,
+						Legend:     charts.LegendBottom,
+						XTitle:     kit.Lit("Precedence Stage"),
+						YTitle:     kit.Lit("Frames per Second (FPS)"),
+						Styles:     []charts.LineStyle{{Palette: 1, Fill: 1, FillFade: true}},
+						FormatX: func(v float64) string {
+							idx := int(v + 0.5)
+							if idx >= 0 && idx < len(stageLabels) {
+								return stageLabels[idx]
+							}
+							return fmt.Sprintf("P%d", idx)
+						},
+						FormatY: func(v float64) string {
+							return fmt.Sprintf("%.0f FPS", v)
+						},
+					})
+				},
+				func(ctx context.Context) h.Node {
+					return widgets.Stack(ctx, widgets.StackOpts{
+						Grid:    true,
+						Columns: 2,
+						Gap:     widgets.GapLG,
+						Items: []func(context.Context) h.Node{
+							func(ctx context.Context) h.Node {
+								return charts.Bar(ctx, charts.BarOpts{
+									Title:         kit.Lit("Resolution Scaling: 360p -> Native 4K UHD (17T --fx-ultra)"),
+									Labels:        func(*rx.Track) []kit.Text { return resLabels },
+									Series:        func(*rx.Track) []charts.Values { return resBarValues },
+									ShowValues:    true,
+									DataToggle:    true,
+									Legend:        charts.LegendBottom,
+									CategoryTitle: kit.Lit("Resolution"),
+									ValueTitle:    kit.Lit("FPS / Mpix/s"),
+									FormatValue: func(v float64) string {
+										return fmt.Sprintf("%.0f", v)
+									},
+								})
+							},
+							func(ctx context.Context) h.Node {
+								return charts.Bar(ctx, charts.BarOpts{
+									Title:         kit.Lit("Subsystem Optimization Speedups (Measured Multiplier)"),
+									Labels:        func(*rx.Track) []kit.Text { return speedupLabels },
+									Series:        func(*rx.Track) []charts.Values { return speedupBarValues },
+									Horizontal:    true,
+									ShowValues:    true,
+									DataToggle:    true,
+									Legend:        charts.LegendNone,
+									ValueTitle:    kit.Lit("Speedup Factor (x)"),
+									FormatValue: func(v float64) string {
+										return fmt.Sprintf("%.1fx", v)
+									},
+								})
+							},
+						},
+					})
+				},
+			},
+		}),
+	)
+}
+
+func gallerySection(ctx context.Context) h.Node {
+	return h.Section(
+		h.ID("gallery"),
+		sectionPadStyle.Sheet(),
+		widgets.Stack(ctx, widgets.StackOpts{
+			Gap: widgets.GapLG,
+			Items: []func(context.Context) h.Node{
+				func(ctx context.Context) h.Node {
+					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
+						Eyebrow:      kit.Lit("VERIFIED CPU-ONLY RENDERS"),
+						Title:        kit.Lit("Visual Showcase — 100% Pure Machine Code, Zero GPU"),
+						Lead:         kit.Lit("Every frame below was rasterized, shaded, shadowed, anti-aliased, bloomed, and tonemapped solely by the 98,032-byte ELF64 binary on Linux AArch64. Click any image to inspect full-resolution detail in the lightbox."),
+						HeadingLevel: 2,
+					})
+				},
+				func(ctx context.Context) h.Node {
+					return widgets.ImageGallery(ctx, widgets.ImageGalleryOpts{
+						Label:   kit.Lit("NEON-3D verified render showcase"),
+						Images:  galleryImages,
+						Columns: widgets.GalleryColumnsRoomy,
+						Gap:     widgets.GapMD,
+					})
+				},
+			},
+		}),
+	)
+}
+
+func warStoriesSection(ctx context.Context) h.Node {
+	return h.Section(
+		h.ID("warstories"),
+		sectionPadStyle.Sheet(),
+		widgets.Stack(ctx, widgets.StackOpts{
+			Gap: widgets.GapLG,
+			Items: []func(context.Context) h.Node{
+				func(ctx context.Context) h.Node {
+					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
+						Eyebrow:      kit.Lit("FIELD NOTES FROM BARE SILICON"),
+						Title:        kit.Lit("Five Moments Direct Machine Code Forced Real Understanding"),
+						Lead:         kit.Lit("When there is no compiler hiding the hardware, every microarchitectural quirk becomes an immediate empirical discovery."),
+						HeadingLevel: 2,
+					})
+				},
+				func(ctx context.Context) h.Node {
+					return widgets.Accordion(ctx, widgets.AccordionOpts{
+						Multiple: true,
+						Open:     []int{0, 1},
+						Sections: []widgets.Section{
+							{
+								ID:    "ws-sme",
+								Title: kit.Lit("1. Why We Dropped SME After Benchmarking All 18 Oryon Cores"),
+								Badge: kit.Lit("6x Cluster Reality"),
+								Body: func(_ context.Context) h.Node {
+									return h.P(h.T("On paper, 512-bit Streaming SVE / SME looks like a free 4x win over 128-bit NEON. Microbenchmarking proved the opposite on Qualcomm Oryon: the SME unit is shared across an entire 6-core cluster (~15 FP32 FMA lanes/cycle cluster-wide vs 96 lanes/cycle across 6 NEON cores) and SMSTART/SMSTOP costs ~65 cycles. Dropping SME for 18-core NEON unlocked 6x real shading throughput."))
+								},
+							},
+							{
+								ID:    "ws-barrier",
+								Title: kit.Lit("2. The Preemption Deadlock & Single-Word 64-Bit Ticket Barrier"),
+								Badge: kit.Lit("0/93 Hangs"),
+								Body: func(_ context.Context) h.Node {
+									return h.P(h.T("Under OS preemption, separating epoch and work-count reads allowed a late worker to pair one phase's epoch with the next phase's item count, causing silent hangs in 7/43 stress runs. Packing (epoch | phase | total) into one atomic 64-bit word and pinning workers to clusters instead of rigid single cores eliminated the deadlock completely (0/93 stress runs)."))
+								},
+							},
+							{
+								ID:    "ws-sp-xzr",
+								Title: kit.Lit("3. The AArch64 ADD (Shifted Register) SP=XZR Hazard"),
+								Badge: kit.Lit("ISA Trap"),
+								Body: func(_ context.Context) h.Node {
+									return h.P(h.T("In ARM64, ADD Xd, Xn, Xm, LSL #4 encodes register 31 as XZR — never SP! Using SP as the base in a shifted-register ADD silently computes 0 + offset and dereferences a near-null address. Catching this reinforced our thesis: bare-metal emission requires automated formal lints (zero prove + custom encoder assertions) to replace compiler type safety."))
+								},
+							},
+							{
+								ID:    "ws-fpcr",
+								Title: kit.Lit("4. Free Precision: One MSR FPCR.AH=1 Instruction"),
+								Badge: kit.Lit("16.9 -> 22.5 bits"),
+								Body: func(_ context.Context) h.Node {
+									return h.P(h.T("Without FPCR.AH=1 (RPRES), one Newton-Raphson step on FRECPE/FRSQRTE delivered only 16.9 / 15.9 bits of mantissa precision. Flipping one control-register bit per worker thread at startup jumped accuracy to 22.5 / 22.2 bits at zero per-pixel cycle cost."))
+								},
+							},
+							{
+								ID:    "ws-jit",
+								Title: kit.Lit("5. A 1.1 KiB Self-Hosted AArch64 Lua JIT Beating Interpreters by 39x"),
+								Badge: kit.Lit("3.08 ns/particle"),
+								Body: func(_ context.Context) h.Node {
+									return h.P(h.T("Instead of shipping LuaJIT or writing gameplay in raw hex, we emitted a 1.1 KiB compiler directly inside our zerolang binary. It maps 24 live Lua FP locals directly to s8..s31 with zero stack spills, pins the particle array pointer in x24, flushes I-cache via DC CVAU/IC IVAU/DSB/ISB, and runs 640 particles + 32 script calls in 2.50 us — 100% bit-exact with the bytecode interpreter."))
+								},
+							},
+						},
+					})
+				},
+			},
+		}),
+	)
+}
+
+func reproSection(ctx context.Context) h.Node {
+	cmds := strings.Join([]string{
+		"# 1. Emit & verify the 98,032 B pure-zerolang ELF64 binary (zero C/LLVM/libc)",
+		"python3 scripts/emit_m1_hex.py && ./bin/zero lint-offsets --file src/aarch64/neon3d_m1_obj.hex",
+		"",
+		"# 2. Launch the Triple-A Shoothouse live in Wayland (1280x720, 12 threads)",
+		"./build/neon3d_m1_obj assets/pistol_fps.obj --fps \\",
+		"  --tex assets/pistol_albedo.ppm --orm assets/pistol_orm.ppm \\",
+		"  --normal assets/pistol_normal.ppm --anim assets/pistol.skl \\",
+		"  --ecs assets/pistol_range.ecs --lua assets/range_game.nlua \\",
+		"  --fx-ultra --res 1280x720 -j 12",
+		"",
+		"# 3. Benchmark Native 4K UHD (--fx-ultra, 17 threads)",
+		"./build/neon3d_m1_obj assets/pistol_fps.obj --fps \\",
+		"  --tex assets/pistol_albedo.ppm --orm assets/pistol_orm.ppm \\",
+		"  --normal assets/pistol_normal.ppm --anim assets/pistol.skl \\",
+		"  --ecs assets/pistol_range.ecs --lua assets/range_game.nlua \\",
+		"  --fx-ultra --res 3840x2160 -j 17 --bench 120",
+	}, "\n")
+
+	return h.Section(
+		sectionPadStyle.Sheet(),
+		widgets.CodeBlock(ctx, widgets.CodeBlockOpts{
+			Title:       kit.Lit("Reproduce Locally on Linux AArch64"),
+			Language:    "bash",
+			Code:        cmds,
+			LineNumbers: true,
+		}),
+	)
+}
+
+func footerSection(ctx context.Context) h.Node {
+	return widgets.Footer(ctx, widgets.FooterOpts{
+		Label: kit.Lit("NEON-3D Project Metadata"),
+		Note:  kit.Lit("Built with GoWebFrameWerks v1.19.0 & GoWebFrameWidgets v0.21.0 · Engine binary verified at 98,032 bytes with 0 undefined AArch64 instructions."),
+		Cells: []widgets.FooterCell{
+			{
+				Label: kit.Lit("ENGINE BINARY"),
+				Value: kit.Lit("98,032 B ELF64 · AArch64"),
+				Wide:  true,
+			},
+			{
+				Label: kit.Lit("TOOLCHAIN"),
+				Value: kit.Lit("zerolang + zero prove"),
+			},
+			{
+				Label: kit.Lit("SECTIONS"),
+				Links: []widgets.FooterLink{
+					{Label: kit.Lit("Thesis"), Href: "#thesis"},
+					{Label: kit.Lit("Precedence DAG"), Href: "#precedence"},
+					{Label: kit.Lit("Benchmarks"), Href: "#benchmarks"},
+					{Label: kit.Lit("Gallery"), Href: "#gallery"},
+				},
+			},
+		},
+	})
+}

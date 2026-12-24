@@ -1,6 +1,18 @@
 # Temporary uncompressed PPM frame dumps & debug intermediates
 build/*.ppm
 build/dbg_*
+*.tmp
+*.log
+
+# Python bytecode caches
 __pycache__/
 *.pyc
+*.pyo
+
+# Intermediate object files
 *.o
+
+# GoWebFrameWerks local build outputs (deployed static bundle lives in docs/)
+site/dist/
+site/dist-pages/
+site/.fw/
