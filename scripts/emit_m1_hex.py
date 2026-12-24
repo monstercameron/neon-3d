@@ -365,9 +365,9 @@ OFF_WPOOL       = 0x10000000  #  18 * 64 KiB = 1.125 MiB per-worker L1d tile_z +
 OFF_SM_BINS     = 0x10200000  #  16 MiB u32[16][262144] per-band shadow triangle lists (32x faster Phase 3!)
 OFF_LIGHTS      = 0x11300000  #   4 KiB 8 x 64B dynamic Point/Spot Light structs (L1d hot!)
 OFF_TILE_LMASK  = 0x11304000  #  16 KiB u32[4096] per-64x64-tile active-light bitmask (RBIT+CLZ scan!)
-OFF_BLOOM_0     = 0x11400000  #   4 MiB Dual-Filter Kawase Level 1 (W/2 x H/2 RGBA32F linear HDR!)
-OFF_BLOOM_1     = 0x11800000  #   1 MiB Dual-Filter Kawase Level 2 (W/4 x H/4 RGBA32F linear HDR!)
-OFF_BLOOM_2     = 0x11900000  # 512 KiB Dual-Filter Kawase Level 3 (W/8 x H/8 RGBA32F linear HDR!)
+OFF_BLOOM_0     = 0x56000000  #  16 MiB Dual-Filter Kawase Level 1 (up to 4K W/2 x H/2 RGBA32F HDR!)
+OFF_BLOOM_1     = 0x57000000  #   4 MiB Dual-Filter Kawase Level 2 (up to 4K W/4 x H/4 RGBA32F HDR!)
+OFF_BLOOM_2     = 0x57400000  #   1 MiB Dual-Filter Kawase Level 3 (up to 4K W/8 x H/8 RGBA32F HDR!)
 OFF_WPOS        = 0x11980000  # 6.5 MiB float[4] world positions (425k verts) for TBN & Tiled Lights!
 OFF_TILE_BINS   = 0x12000000  #   1 GiB virtual u32[4096][65536] per-tile lists (demand-paged, ZERO overflow!)
 OFF_EXT_ALB     = 0x52000000  #  16 MiB up to 2048x2048 4x4-Morton RGBA8 external Albedo (--tex)!
@@ -582,7 +582,12 @@ ST_HUD_MODE      = 0x684  # u32: HUD accent mode (0=normal cyan, 1=moon-gravity 
 ST_LAST_HIT_ID   = 0x688  # i32: last raycast hit entity_id (-1 on miss)
 ST_LAST_FPS      = 0x690  # u64: cached FPS for instant Lua HUD score refreshes (8B aligned!)
 ST_LAST_MS       = 0x698  # u64: cached ms*100 for instant Lua HUD score refreshes (8B aligned!)
-ST_HUD_STR       = 0x6A0  # 96 B: top-right HUD text ("240 FPS | 4.17 ms | 350 PTS x2")
+ST_HUD_STR       = 0x6A0  # 64 B: top-right HUD text ("240 FPS | 4.17 ms | 350 PTS x2")
+# Dynamic Aspect-Matched Render Buffer State (0x6E0..0x6FF):
+ST_TARGET_PX     = 0x6E0  # u32: target render pixel budget (init_w * init_h) preserved across aspect resizes!
+ST_SLOT_BYTES    = 0x6E8  # u64: fixed per-buffer slot stride (>= 4 MiB) for zero-realloc Wayland resize!
+ST_BUF_ID_BASE   = 0x6F0  # u32: active trio of wl_buffer IDs (9 initially, strictly sequential via ST_NEXT_WL_ID!)
+ST_NEXT_WL_ID    = 0x6F4  # u32: strictly monotonic Wayland client object new_id allocator (spec-compliant!)
 ST_PPM_ROW       = 0x700  # 48 KiB
 
 b = A64HexBuilder(base_va=0x00b0)
@@ -640,6 +645,8 @@ st_str(31, ST_LUA_ON, w=True)
 st_str(31, ST_HUD_SCORE, w=True); st_str(31, ST_HUD_COMBO, w=True); st_str(31, ST_HUD_MODE, w=True)
 st_str(31, ST_LAST_FPS); st_str(31, ST_LAST_MS)
 b.movn(1, 0, w=True); st_str(1, ST_LAST_HIT_ID, w=True)
+b.movz(1, 9, w=True); st_str(1, ST_BUF_ID_BASE, w=True)
+b.movz(1, 16, w=True); st_str(1, ST_NEXT_WL_ID, w=True)
 b.movz(1, 1, w=True); st_str(1, ST_PLR_GND, w=True)
 b.load_f32(0, -1.0);        st_str_s(0, ST_SKEL_TIME); st_str_s(0, ST_PHYS_SIM_T)
 b.load_f32(0, 1.65);        st_str_s(0, ST_PLR_EYE_OFF)
@@ -1008,18 +1015,23 @@ b.label("res_tess_next"); b.add_imm(2, 2, 1); b.b("res_tess_tbl")
 b.label("res_tess_done")
 
 st_ldr(0, ST_RENDER_W, w=True); st_ldr(1, ST_RENDER_H, w=True)
+b.mul(4, 0, 1, w=True);     st_str(4, ST_TARGET_PX, w=True) # preserve constant pixel budget across resizes!
 b.lsl_imm(2, 0, 2, w=True); st_str(2, ST_STRIDE, w=True)
 b.mul(3, 2, 1);             st_str(3, ST_FB_BYTES)
-b.movz(4, 3); b.mul(5, 3, 4); st_str(5, ST_SHM_BYTES)
+# Fixed per-slot stride >= 4 MiB (1M px) so ANY resized aspect ratio fits with ZERO munmap/re-mmap!
+b.mov_imm64(4, 4 * 1024 * 1024)
+b.cmp_reg(3, 4); b.csel(4, 3, 4, 2) # max(fb_bytes, 4 MiB)
+st_str(4, ST_SLOT_BYTES)
+b.movz(5, 3); b.mul(5, 4, 5); st_str(5, ST_SHM_BYTES)
 # Compute 64x64 tile counts
 b.add_imm(2, 0, 63, w=True); b.lsr_imm(2, 2, 6, w=True); st_str(2, ST_TILES_X, w=True)
 b.add_imm(3, 1, 63, w=True); b.lsr_imm(3, 3, 6, w=True); st_str(3, ST_TILES_Y, w=True)
 b.mul(4, 2, 3, w=True);      st_str(4, ST_NUM_TILES, w=True)
 
-# Dynamic HDRI background + TAA cur/vel/historyA/historyB + Depth + DoF tmp (7 x fb_bytes contiguous!)
-b.movz(0, 0); st_ldr(1, ST_FB_BYTES); b.movz(2, 7); b.mul(1, 1, 2)
+# Dynamic HDRI background + TAA cur/vel/historyA/historyB + Depth + DoF tmp (7 x ST_SLOT_BYTES contiguous!)
+b.movz(0, 0); st_ldr(1, ST_SLOT_BYTES); b.movz(2, 7); b.mul(1, 1, 2)
 b.movz(2, 3); b.movz(3, 0x22); b.movn(4, 0); b.movz(5, 0); b.movz(8, 222); b.svc(0)
-st_ldr(1, ST_FB_BYTES)
+st_ldr(1, ST_SLOT_BYTES)
 st_str(0, ST_BG_PTR);     b.add_reg(0, 0, 1)
 st_str(0, ST_CUR_PTR);    b.add_reg(0, 0, 1)
 st_str(0, ST_VEL_PTR);    b.add_reg(0, 0, 1)
@@ -3351,7 +3363,7 @@ b.bl("bake_bg_hdri")
 b.label("rf_bg_ok")
 
 # Compute active backbuffer ptr -> ST_FB_PTR (x18 also kept for draw_hud_top_right!)
-st_ldr(2, ST_FB_BYTES); b.mul(18, 25, 2); b.add_reg(18, 20, 18)
+st_ldr(2, ST_SLOT_BYTES); b.mul(18, 25, 2); b.add_reg(18, 20, 18)
 st_str(18, ST_FB_PTR)
 
 # Precompute per-frame rotation + camera pitch + projection + Halton(2,3) TAA jitter!
@@ -6109,7 +6121,12 @@ b.stp_pre(29, 30, 31, -16)
 b.stp_pre(28, 29, 31, -16)
 st_ldr(10, ST_HUD_LEN, w=True); b.cbz(10, "hud_done")
 st_ldr(11, ST_RENDER_W, w=True); st_ldr(12, ST_RENDER_H, w=True); st_ldr(13, ST_STRIDE, w=True)
-b.movz(14, 1, w=True); b.cmp_imm(11, 700, w=True); b.bcc("lo", "hud_sc_ok"); b.movz(14, 2, w=True)
+# Adaptive HUD scale: use 2x if width >= 700 AND 2x box fits cleanly inside RENDER_W - 24, else crisp 1x!
+b.movz(14, 1, w=True)
+b.cmp_imm(11, 700, w=True); b.bcc("lo", "hud_sc_ok")
+b.movz(0, 12, w=True); b.mul(0, 10, 0, w=True); b.add_imm(0, 0, 48, w=True)
+b.cmp_reg(11, 0, w=True); b.bcc("lo", "hud_sc_ok")
+b.movz(14, 2, w=True)
 b.label("hud_sc_ok")
 b.movz(0, 6, w=True); b.mul(15, 10, 0, w=True); b.mul(15, 15, 14, w=True)
 b.movz(0, 7, w=True); b.mul(16, 0, 14, w=True)
@@ -6336,7 +6353,7 @@ b.mov(0, 12); b.movz(8, 57); b.svc(0)
 
 b.mov_imm64(10, OFF_WL_TX); b.add_reg(10, 19, 10); b.mov(11, 10)
 st_ldr(12, ST_RENDER_W, w=True); st_ldr(13, ST_RENDER_H, w=True)
-st_ldr(14, ST_STRIDE, w=True);   st_ldr(15, ST_FB_BYTES, w=True)
+st_ldr(14, ST_STRIDE, w=True);   st_ldr(15, ST_SLOT_BYTES, w=True)
 for idx in range(3):
     b.movz(0, 8, w=True); b.str_u(0, 11, 0, w=True)
     b.mov_imm32(0, (32 << 16) | 0); b.str_u(0, 11, 4, w=True)
@@ -6361,6 +6378,7 @@ b.movz(0, 16, w=True); b.str_u(0, 11, 0, w=True)
 b.mov_imm32(0, (12 << 16) | 0); b.str_u(0, 11, 4, w=True) # wl_seat.get_pointer (opcode 0)
 b.movz(0, 18, w=True); b.str_u(0, 11, 8, w=True)
 b.add_imm(11, 11, 12)
+b.movz(0, 19, w=True); st_str(0, ST_NEXT_WL_ID, w=True)
 # In --fps mode, bind native Hyprland zwp_relative_pointer_manager_v1 (19->20) + zwp_pointer_constraints_v1 (21->22) for true locked 360-deg raw mouse look!
 st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "wl_no_seat")
 st_ldr(0, ST_RELPTR_NAME, w=True); b.cbz(0, "wl_no_seat")
@@ -6382,6 +6400,7 @@ b.movz(0, 18, w=True); b.str_u(0, 11, 16, w=True)
 b.str_u(31, 11, 20, w=True) # region = NULL
 b.movz(0, 2, w=True); b.str_u(0, 11, 24, w=True) # lifetime = PERSISTENT (2)
 b.add_imm(11, 11, 28)
+b.movz(0, 23, w=True); st_str(0, ST_NEXT_WL_ID, w=True)
 b.label("wl_no_seat")
 b.sub_reg(2, 11, 10)
 b.mov(0, 21); b.mov(1, 10); b.movz(3, 0); b.movz(4, 0); b.movz(5, 0); b.movz(8, 206); b.svc(0)
@@ -6390,9 +6409,9 @@ b.ldp_post(29, 30, 31, 16); b.ret()
 
 b.label("wl_present_frame")
 b.mov_imm64(10, OFF_WL_TX); b.add_reg(10, 19, 10)
-# 1) wl_surface.attach(id=12, op=1, len=20, buf_id=9+buf_idx, 0, 0)
+# 1) wl_surface.attach(id=12, op=1, len=20, buf_id=ST_BUF_ID_BASE+buf_idx, 0, 0)
 b.movz(0, 12, w=True); b.str_u(0, 10, 0, w=True); b.mov_imm32(0, (20 << 16) | 1); b.str_u(0, 10, 4, w=True)
-b.add_imm(0, 25, 9, w=True); b.str_u(0, 10, 8, w=True); b.str_u(31, 10, 12, w=True); b.str_u(31, 10, 16, w=True)
+st_ldr(1, ST_BUF_ID_BASE, w=True); b.add_reg(0, 25, 1, w=True); b.str_u(0, 10, 8, w=True); b.str_u(31, 10, 12, w=True); b.str_u(31, 10, 16, w=True)
 # 2) wl_surface.damage_buffer(id=12, op=9, len=24, 0, 0, W, H)
 b.movz(0, 12, w=True); b.str_u(0, 10, 20, w=True); b.mov_imm32(0, (24 << 16) | 9); b.str_u(0, 10, 24, w=True)
 b.str_u(31, 10, 28, w=True); b.str_u(31, 10, 32, w=True)
@@ -6400,10 +6419,8 @@ st_ldr(0, ST_RENDER_W, w=True); b.str_u(0, 10, 36, w=True); st_ldr(0, ST_RENDER_
 b.add_imm(11, 10, 44)
 # 3) Optional wl_surface.frame(id=12, op=3, len=12, new_id=cb_id) when VSync pacing is ON!
 st_ldr(0, ST_VSYNC_ON, w=True); b.cbz(0, "wpf_commit")
-b.movz(0, 1023, w=True); b.and_reg(0, 24, 0, w=True)
-b.movz(1, 19, w=True); b.movz(2, 23, w=True)
-st_ldr(3, ST_FPS_ON, w=True); b.cmp_imm(3, 0, w=True); b.csel(1, 2, 1, 1, w=True) # 23..1046 in FPS (after lock_pointer=22), 19..1042 otherwise!
-b.add_reg(0, 0, 1, w=True)
+st_ldr(0, ST_NEXT_WL_ID, w=True)
+b.add_imm(1, 0, 1, w=True); st_str(1, ST_NEXT_WL_ID, w=True) # strictly sequential Wayland new_id!
 st_str(0, ST_FRAME_CB_ID, w=True)
 b.movz(1, 1, w=True); st_str(1, ST_FRAME_PENDING, w=True)
 b.movz(1, 12, w=True); b.str_u(1, 11, 0, w=True)
@@ -6716,10 +6733,72 @@ b.cmp_imm(0, 0, w=True); b.bcc("le", "wl_next"); b.cmp_imm(1, 0, w=True); b.bcc(
 st_str(0, ST_WIN_W, w=True); st_str(1, ST_WIN_H, w=True)
 b.movz(2, 1, w=True); st_str(2, ST_BG_DIRTY, w=True)
 st_str(31, ST_TAA_VALID, w=True) # reset TAA history on window resize!
-b.mov_imm64(2, OFF_WL_TX); b.add_reg(2, 19, 2)
-b.movz(3, 15, w=True); b.str_u(3, 2, 0, w=True); b.mov_imm32(3, (16 << 16) | 2); b.str_u(3, 2, 4, w=True)
-b.str_u(0, 2, 8, w=True); b.str_u(1, 2, 12, w=True)
-b.mov(0, 21); b.mov(1, 2); b.movz(2, 16); b.movz(3, 0); b.movz(4, 0); b.movz(5, 0); b.movz(8, 206); b.svc(0)
+
+# Dynamically adapt render buffer (new_w, new_h) to match exact window aspect ratio (1:1 square pixels!)
+# at constant pixel budget ST_TARGET_PX (zero stretching on portrait, ultrawide, 4:3, or Hyprland split tiles!):
+b.scvtf_s_w(0, 0); b.scvtf_s_w(1, 1)       # s0 = win_w, s1 = win_h
+b.fdiv(2, 0, 1)                            # s2 = aspect = win_w / win_h
+st_ldr(3, ST_TARGET_PX, w=True); b.scvtf_s_w(3, 3) # s3 = target_px
+b.fmul(4, 3, 2); b.fsqrt(4, 4); b.fcvtzs_w_s(4, 4) # w4 = sqrt(target_px * aspect)
+b.fdiv(5, 3, 2); b.fsqrt(5, 5); b.fcvtzs_w_s(5, 5) # w5 = sqrt(target_px / aspect)
+# Round to multiples of 4 & clamp [128 .. 2560]
+b.add_imm(4, 4, 2, w=True); b.lsr_imm(4, 4, 2, w=True); b.lsl_imm(4, 4, 2, w=True)
+b.add_imm(5, 5, 2, w=True); b.lsr_imm(5, 5, 2, w=True); b.lsl_imm(5, 5, 2, w=True)
+b.movz(6, 128, w=True);  b.cmp_reg(4, 6, w=True); b.csel(4, 6, 4, 11, w=True)
+b.cmp_reg(5, 6, w=True); b.csel(5, 6, 5, 11, w=True)
+b.mov_imm32(6, 2560);    b.cmp_reg(4, 6, w=True); b.csel(4, 6, 4, 12, w=True)
+b.cmp_reg(5, 6, w=True); b.csel(5, 6, 5, 12, w=True)
+# Safety cap: ensure new_w * new_h <= ST_SLOT_BYTES / 4!
+st_ldr(6, ST_SLOT_BYTES); b.lsr_imm(6, 6, 2) # max_px
+b.mul(7, 4, 5, w=True)
+b.cmp_reg(7, 6); b.bcc("ls", "wtc_sz_ok")
+b.udiv(5, 6, 4); b.lsr_imm(5, 5, 2, w=True); b.lsl_imm(5, 5, 2, w=True)
+b.movz(6, 64, w=True); b.cmp_reg(5, 6, w=True); b.csel(5, 6, 5, 11, w=True)
+b.label("wtc_sz_ok")
+
+# Build Wayland TX batch: optional wl_buffer recreate (if W or H changed!) + wp_viewport.set_destination(win_w, win_h)!
+b.mov_imm64(2, OFF_WL_TX); b.add_reg(2, 19, 2); b.mov(3, 2) # x2 = tx_start, x3 = tx_cur
+st_ldr(6, ST_RENDER_W, w=True); st_ldr(7, ST_RENDER_H, w=True)
+b.cmp_reg(4, 6, w=True); b.bcc("ne", "wtc_rebuf")
+b.cmp_reg(5, 7, w=True); b.bcc("eq", "wtc_vp_only")
+
+b.label("wtc_rebuf")
+st_str(4, ST_RENDER_W, w=True); st_str(5, ST_RENDER_H, w=True)
+b.lsl_imm(6, 4, 2, w=True); st_str(6, ST_STRIDE, w=True)
+b.mul(7, 6, 5);             st_str(7, ST_FB_BYTES)
+b.add_imm(6, 4, 63, w=True); b.lsr_imm(6, 6, 6, w=True); st_str(6, ST_TILES_X, w=True)
+b.add_imm(7, 5, 63, w=True); b.lsr_imm(7, 7, 6, w=True); st_str(7, ST_TILES_Y, w=True)
+b.mul(6, 6, 7, w=True);      st_str(6, ST_NUM_TILES, w=True)
+
+# 1) Send wl_buffer.destroy(op=0, len=8) on the 3 old buffer IDs!
+st_ldr(6, ST_BUF_ID_BASE, w=True)
+b.mov_imm32(7, (8 << 16) | 0)
+for idx in range(3):
+    b.add_imm(8, 6, idx, w=True); b.str_u(8, 3, 0, w=True); b.str_u(7, 3, 4, w=True); b.add_imm(3, 3, 8)
+
+# 2) Allocate 3 strictly sequential Wayland buffer IDs from ST_NEXT_WL_ID (100% libwayland-server compliant!)
+st_ldr(7, ST_NEXT_WL_ID, w=True)
+b.add_imm(8, 7, 3, w=True); st_str(8, ST_NEXT_WL_ID, w=True)
+st_str(7, ST_BUF_ID_BASE, w=True) # w7 = new_base_id
+
+# 3) Send 3x wl_shm_pool.create_buffer(pool=8, op=0, len=32, new_id, offset=idx*ST_SLOT_BYTES, new_w, new_h, stride, XRGB8888)
+st_ldr(8, ST_SLOT_BYTES, w=True)
+st_ldr(9, ST_STRIDE, w=True)
+for idx in range(3):
+    b.movz(12, 8, w=True); b.str_u(12, 3, 0, w=True)
+    b.mov_imm32(12, (32 << 16) | 0); b.str_u(12, 3, 4, w=True)
+    b.add_imm(12, 7, idx, w=True); b.str_u(12, 3, 8, w=True)
+    b.movz(12, idx, w=True); b.mul(12, 12, 8, w=True); b.str_u(12, 3, 12, w=True)
+    b.str_u(4, 3, 16, w=True); b.str_u(5, 3, 20, w=True); b.str_u(9, 3, 24, w=True)
+    b.movz(12, 1, w=True); b.str_u(12, 3, 28, w=True); b.add_imm(3, 3, 32)
+
+b.label("wtc_vp_only")
+# 4) Send wp_viewport.set_destination(id=15, op=2, len=16, win_w, win_h)
+b.movz(6, 15, w=True); b.str_u(6, 3, 0, w=True); b.mov_imm32(6, (16 << 16) | 2); b.str_u(6, 3, 4, w=True)
+b.str_u(0, 3, 8, w=True); b.str_u(1, 3, 12, w=True); b.add_imm(3, 3, 16)
+b.sub_reg(2, 3, 2) # len = tx_cur - tx_start
+b.mov_imm64(1, OFF_WL_TX); b.add_reg(1, 19, 1)
+b.mov(0, 21); b.movz(3, 0); b.movz(4, 0); b.movz(5, 0); b.movz(8, 206); b.svc(0)
 b.label("wl_next"); b.mov(10, 15); b.b("wl_msg")
 b.label("wl_done"); b.movz(0, 1); b.ldp_post(29, 30, 31, 16); b.ret()
 

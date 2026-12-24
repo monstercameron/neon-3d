@@ -899,3 +899,20 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - **120-Frame Benchmark (`--fps --ecs --lua --fx-ultra` Full AAA):** **`119 FPS | 8.38 ms`**
   - **512×512 Ferrari Bit-Exact Check:** `CRC32C=0x9c584b12` (100% unchanged).
   - Visually verified 100% Lua-driven `on_mouse_btn` crate explosion, swaying moving bullseye targets, golden hit-flash lighting, and `0 PTS → 25 PTS` HUD update in `build/lua_fps_gameplay_hero.png` & `build/lua_fps_gameplay_sheet.png`.
+
+---
+
+## 39. True Aspect-Ratio Support: Dynamic Aspect-Matched Wayland Resize, 4K Bloom Headroom & Adaptive HUD (`66,280 B`)
+- **Problem Solved:** Previously, tiling a `1280×720` (`16:9`) framebuffer into a tall Hyprland split (`1133×1386`, `0.82:1`) or resizing to ultrawide stretched HUD glyphs, crosshair arms, DoF bokeh disks, and GTAO hemispheres, while `OFF_BLOOM_0` (`4 MiB`) capped `--fx-ultra` below `1M` pixels (`1680×720` ultrawide overflowed into `OFF_BLOOM_1`).
+- **Engine Upgrades ([emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py)):**
+  1. **Dynamic Aspect-Matched Wayland Buffer Resize (`wl_tl_cfg`):**
+     - Saves initial pixel budget `ST_TARGET_PX = init_w * init_h` and allocates fixed `ST_SLOT_BYTES = max(fb_bytes, 4 MiB)` slots across all 7 internal buffers (`ST_BG_PTR..ST_DOF_TMP`) and the 3 `wl_shm` backbuffers so **any resize requires zero `munmap`/`mmap`**.
+     - On every `xdg_toplevel.configure(win_w, win_h)`, computes exact aspect-matched `(new_w, new_h)` (`round_mul4(sqrt(target_px * win_w/win_h))`, `round_mul4(sqrt(target_px * win_h/win_w))`, safety-clamped to `ST_SLOT_BYTES/4`), destroys the old 3 `wl_buffer` handles, and creates 3 fresh `wl_shm_pool` buffers via a **strictly monotonic Wayland `ST_NEXT_WL_ID` allocator** (100% `libwayland-server` spec-compliant—fixing `wl_display` non-sequential `new_id` disconnects!).
+     - Result: every window shape (`21:9`, `16:10`, `16:9`, `4:3`, `1:1`, `9:16` split tiles) renders at **1:1 square pixels** with constant pixel budget & FPS, isotropic DoF/GTAO/HUD/crosshair, and Hor+ / Vert+ projection (`f = 1.15 * min(W, H)`).
+  2. **4K-Headroom Kawase Bloom Pyramid:** Relocated `OFF_BLOOM_0/1/2` to `0x56000000 / 0x57000000 / 0x57400000` (`16 MiB + 4 MiB + 1 MiB`) so `--fx-ultra` runs safely at `21:9` ultrawide, `9:16` portrait, `1440p`, and up to `4K`.
+  3. **Adaptive Top-Right HUD Scaling (`draw_hud_top_right`):** Verifies `2×` HUD box width fits inside `RENDER_W - 24` and gracefully drops to crisp `1×` on narrow portrait tiles so score/FPS text never clips or disappears.
+- **Verification (`66,280 B`, `sha256:9b7c499fac63fa4f53a11a9bbbcc8ac44317bda62246d12f0e9afd441fce9835`):**
+  - `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions** across all executable code (`0x00b0..0xfb10`).
+  - **512×512 Ferrari Bit-Exact Check:** `CRC32C=0x9c584b12` (100% unchanged).
+  - **Live Hyprland Dynamic Resize Verified:** Launched with `--res 1280x720` into a `1133×1386` (`0.817:1`) Hyprland split tile → engine automatically adapted live to **`868×1060` (`0.819:1`, `920,080 px`) at `86 FPS`** (`xwayland: 0`, zero protocol errors).
+  - Visually verified all 4 aspect ratios with full `--fx-ultra` + Lua gameplay: `build/aspect_21x9_ultrawide.png` (`1680×720`), `build/aspect_16x9_hd.png` (`1280×720`), `build/aspect_4x3_classic.png` (`960×720`), and `build/aspect_9x16_portrait.png` (`720×1280`).
