@@ -916,3 +916,14 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - **512×512 Ferrari Bit-Exact Check:** `CRC32C=0x9c584b12` (100% unchanged).
   - **Live Hyprland Dynamic Resize Verified:** Launched with `--res 1280x720` into a `1133×1386` (`0.817:1`) Hyprland split tile → engine automatically adapted live to **`868×1060` (`0.819:1`, `920,080 px`) at `86 FPS`** (`xwayland: 0`, zero protocol errors).
   - Visually verified all 4 aspect ratios with full `--fx-ultra` + Lua gameplay: `build/aspect_21x9_ultrawide.png` (`1680×720`), `build/aspect_16x9_hd.png` (`1280×720`), `build/aspect_4x3_classic.png` (`960×720`), and `build/aspect_9x16_portrait.png` (`720×1280`).
+
+---
+
+## 40. Wide AAA FPS Camera FOV (`--fov <deg>`, `75° vFOV / 108° hFOV`) + Dedicated Viewmodel FOV (`66,488 B`)
+- **Upgrade ([emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py)):**
+  - Replaced hardcoded `1.15` focal scale (`47°` narrow telephoto vFOV) with configurable `ST_FOV_SCALE` (`0.5 / tan(fov/2)`), shared identically by both `render_frame` (`ST_FOCAL_X/Y`) and `bake_bg_hdri` (exact sky/horizon lock across any FOV and aspect ratio).
+  - Default in `--fps` mode automatically sets `ST_FOV_SCALE = 0.65` → **`75.1°` vFOV / `107.6°` hFOV on `16:9`**, **`122.4°` hFOV on `21:9` Ultrawide**, **`92.2°` hFOV on `4:3`**, and **`75.1°` hFOV / `107.6°` vFOV on `9:16` Portrait** (with `--fov <deg>` CLI override `[25..135]`), while non-FPS showroom mode keeps `1.15` (`Ferrari 512×512 CRC32C=0x9c584b12` bit-exact).
+  - Added a dedicated **`1.50×` viewmodel focal multiplier** in `p1_fps_vtx` (both current and prev-frame projection for exact viewmodel motion blur) so the SIG P320 and Oakley gloves keep crisp, natural `~54°` proportions inside the wide `108°` world FOV without fish-eye distortion.
+- **Verification (`66,488 B`, `sha256:ee5cb353c66235a1c3de51b9644b00e098c4099762d22e527558bd860ea37c69`):**
+  - `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions** across all executable code (`0x00b0..0xfb10`), Ferrari bit-exact `CRC32C=0x9c584b12`.
+  - Visually verified all 4 aspect ratios (`16:9`, `21:9` ultrawide, `4:3`, `9:16` portrait) in `build/aspect_*.png`.
