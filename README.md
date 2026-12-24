@@ -15,10 +15,12 @@
 
 **Live GitHub Pages Report:** [https://monstercameron.github.io/neon-3d/](https://monstercameron.github.io/neon-3d/)
 
-This repository includes a 3-page interactive **Thesis, Oryon uArch & Engine Microarchitecture Report** built with **GoWebFrameWerks** and **GoWebFrameWidgets** and exported as a static GitHub Pages bundle in [`docs/`](docs/):
+This repository includes a 5-page interactive **Thesis, Cross-Silicon uArch (Oryon + N1X), Windowing & Engine Microarchitecture Report** built with **GoWebFrameWerks** and **GoWebFrameWidgets** and exported as a static GitHub Pages bundle in [`docs/`](docs/):
 
 - **[Thesis & Causal Precedence (`/#/`)](https://monstercameron.github.io/neon-3d/):** Interactive `widgets.NodeEditor` Precedence DAG (`T0 → T4`, not calendar dates), searchable `widgets.DataTable`, 720p/4K/speedup charts, and full-res `widgets.ImageGallery` Lightbox.
-- **[Qualcomm Oryon 18-Core CPU uArch (`/#/uarch`)](https://monstercameron.github.io/neon-3d/#/uarch):** Hardware PMU charts for Prime vs Perf 2× core asymmetry, Sattolo 64B cache latency cliffs (`256 KiB` vs `64 KiB` L1d), `DC ZVA` / `STNP Q` bandwidth, 6-core SME vs NEON contention, `FDIV.4S` vs `v_rcp` latency, hot-path ISA replacement speedups, and a searchable 24-instruction PMU matrix.
+- **[Qualcomm Oryon 18-Core CPU uArch (`/#/uarch`)](https://monstercameron.github.io/neon-3d/#/uarch):** Interactive 18-core hardware PMU flamegraph (`425k` samples), Prime vs Perf 2× core asymmetry, Sattolo 64B cache latency cliffs (`256 KiB` vs `64 KiB` L1d), `DC ZVA` / `STNP Q` bandwidth, 6-core SME vs NEON contention, `FDIV.4S` vs `v_rcp` latency, hot-path ISA replacement speedups, and a searchable 24-instruction PMU matrix.
+- **[NVIDIA RTX Spark N1X 20-Core CPU uArch (`/#/n1x`)](https://monstercameron.github.io/neon-3d/#/n1x):** Interactive 20-core PC-sampled flamegraph (`307k` samples across 4 DSU clusters), `10× Cortex-X925` + `10× Cortex-A725` 3× SIMD asymmetry, asymmetric `8 MiB` / `16 MiB` L3 cache cliffs, `20×20` inter-cluster bounce heatmap (`71.6 ns` vs `220.1 ns`), 102-instruction ISA matrix, Tasks B–H study, and `--target n1x` Waves 1–8b optimization ledger (`319 FPS` 720p / `57 FPS` 4K).
+- **[Hyprland Wayland vs Windows 11 Win32 Hooks (`/#/windowing`)](https://monstercameron.github.io/neon-3d/#/windowing):** Side-by-side visual blueprints, 14-subsystem comparison ledger, and real code comparing zero-library Hyprland Wayland IPC (`AF_UNIX`, `SCM_RIGHTS` `memfd`, `wp_viewporter`, `zwp_relative_pointer`) against Windows 11 ARM64's 800-byte `x18` TEB trampoline, Per-Monitor V2 DPI, `StretchDIBits`, `DwmFlush`, and `WM_INPUT`.
 - **[Core Engine uArch Infographic (`/#/architecture`)](https://monstercameron.github.io/neon-3d/#/architecture):** Visual SVG blueprints walking through the 10-phase TBDR pipeline, per-phase microsecond budget, `95.7 KiB` ELF64 binary anatomy, 18-core cluster pinning & single-word 64-bit ticket barrier, flat zero-`malloc` `mmap` slabs, and 32-register SIMD pinning.
 
 The source Go/Wasm app lives in [`site/`](site/) and deploys from `main` / `/docs`.
@@ -183,7 +185,8 @@ touch ../docs/.nojekyll
 | [`scripts/emit_lua_vm.py`](scripts/emit_lua_vm.py) | NLUA bytecode VM + `1.1 KiB` `24-reg` zero-spill native AArch64 Lua JIT emitter |
 | [`scripts/luac_nlua.py`](scripts/luac_nlua.py) | Optimizing NLUA v2 bytecode compiler (`scripts/range_game.lua → assets/range_game.nlua`) |
 | [`scripts/build_shoothouse_v2.py`](scripts/build_shoothouse_v2.py) | Procedural PBR Shoothouse range + prop/texture/ECS scene builder |
-| [`docs/`](docs/) | Static **GitHub Pages** report (`GoWebFrameWerks` + `GoWebFrameWidgets`), showcase images, and [`oryon_isa_matrix.md`](docs/oryon_isa_matrix.md) |
+| [`docs/`](docs/) | Static **GitHub Pages** report (`GoWebFrameWerks` + `GoWebFrameWidgets`), showcase images, [`oryon_isa_matrix.md`](docs/oryon_isa_matrix.md), and [`n1x_uarch_matrix.md`](docs/n1x_uarch_matrix.md) |
+| [`win32/`](win32/) | Native **Windows 11 ARM64** syscall/Win32 display bridge (`neon3d_win32.c`, `syscall_tramp.S`) + N1X silicon uArch & 102-instruction ISA probes (`n1x_uarch_probe.c`, `n1x_isa_matrix_probe.c`) |
 | [`site/`](site/) | Go source for the interactive GitHub Pages thesis & precedence report |
 | [`proofs/`](proofs/) & [`catalog/`](catalog/) | `zero prove` formal verification proofs & verified AArch64 ISA micro-kernels |
 | [`devlog.md`](devlog.md) | Complete 55-section engineering log documenting every experiment, bug, and benchmark |

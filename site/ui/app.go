@@ -67,11 +67,15 @@ func newBundle() *i18n.Bundle {
 // NewApp constructs the multi-page GoWebFrameWerks + GoWebFrameWidgets report:
 //   - /             Thesis, Causal Optimization Precedence DAG, Benchmarks & Gallery
 //   - /uarch        Qualcomm Oryon 18-Core CPU Microarchitecture & PMU ISA Exploration
+//   - /n1x          NVIDIA RTX Spark N1X 20-Core CPU uArch, Flamegraph & ISA Matrix
+//   - /windowing    Hyprland Wayland vs Windows 11 Win32 Windowing & Input Hooks
 //   - /architecture NEON-3D Core Engine Microarchitecture Infographic Walkthrough
 func NewApp(opts ...router.MuxOption) *app.App {
 	mux := router.New(opts...)
 	mux.HandleIndex(reportPage)
 	mux.Handle("/uarch", uarchPage)
+	mux.Handle("/n1x", n1xUarchPage)
+	mux.Handle("/windowing", windowingPage)
 	mux.Handle("/architecture", engineArchPage)
 	mux.Handle("/precedence", reportPage)
 	mux.Handle("/benchmarks", reportPage)
@@ -112,7 +116,9 @@ func pageShell(ctx context.Context, _ *router.Context, activePage, pageTitle str
 			Sticky:    true,
 			Links: []widgets.NavLink{
 				{ID: "nav-home", Label: kit.Lit("Thesis & Precedence"), Href: "/", Current: isPage("home")},
-				{ID: "nav-uarch", Label: kit.Lit("Oryon CPU uArch"), Href: "/uarch", Current: isPage("uarch")},
+				{ID: "nav-uarch", Label: kit.Lit("Oryon uArch"), Href: "/uarch", Current: isPage("uarch")},
+				{ID: "nav-n1x", Label: kit.Lit("N1X uArch"), Href: "/n1x", Current: isPage("n1x")},
+				{ID: "nav-win", Label: kit.Lit("Hyprland vs Win32"), Href: "/windowing", Current: isPage("windowing")},
 				{ID: "nav-arch", Label: kit.Lit("Engine Infographic"), Href: "/architecture", Current: isPage("architecture")},
 			},
 			Trailing: func(ctx context.Context) h.Node {
@@ -164,10 +170,24 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 		Items: []widgets.CardOpts{
 			{
 				Eyebrow: kit.Lit("DEDICATED PAGE · HARDWARE PMU RESEARCH"),
-				Title:   kit.Lit("Qualcomm Oryon 18-Core CPU uArch Exploration ->"),
+				Title:   kit.Lit("Qualcomm Oryon 18-Core CPU uArch ->"),
 				Tone:    widgets.ToneInfo,
 				Href:    "#/uarch",
 				Text:    kit.Lit("Interactive 18-core hardware PMU flamegraph (720p & Native 4K, 425k cycle samples) & per-core stacked compute breakdown, Prime vs Perf 2x pipe asymmetry, 256 KiB vs 64 KiB L1d cliffs, SME 6x contention, FDIV.4S vs 1-NR bombshell, and 24-instruction PMU matrix."),
+			},
+			{
+				Eyebrow: kit.Lit("DEDICATED PAGE · CROSS-SILICON PROBE"),
+				Title:   kit.Lit("NVIDIA RTX Spark N1X 20-Core CPU uArch ->"),
+				Tone:    widgets.ToneWarning,
+				Href:    "#/n1x",
+				Text:    kit.Lit("Interactive 20-core PC-sampled flamegraph (307k samples, 4-mode DSU scheduler), 10x X925 + 10x A725 3x SIMD asymmetry, asymmetric 8/16 MiB L3 cliffs, 20x20 inter-cluster 220 ns bounce heatmap, 102-instruction ISA matrix, Tasks B–H, and Waves 1–8b (+35.7% 4K)."),
+			},
+			{
+				Eyebrow: kit.Lit("DEDICATED PAGE · OS DISPLAY & INPUT HOOKS"),
+				Title:   kit.Lit("Hyprland Wayland vs Windows 11 Win32 Hooks ->"),
+				Tone:    widgets.ToneInfo,
+				Href:    "#/windowing",
+				Text:    kit.Lit("How one 98 KiB bare-metal AArch64 binary opens native windows on both OSes: AF_UNIX + SCM_RIGHTS memfd + wp_viewporter + zwp_relative_pointer on Hyprland vs the 800B x18 TEB syscall trampoline, Per-Monitor V2 DPI, StretchDIBits, DwmFlush & WM_INPUT on Windows 11."),
 			},
 			{
 				Eyebrow: kit.Lit("DEDICATED PAGE · VISUAL WALKTHROUGH"),
@@ -222,8 +242,10 @@ func heroSection(ctx context.Context) h.Node {
 							return widgets.Card(ctx, widgets.CardOpts{
 								Flat: true,
 								Actions: []widgets.Action{
-									{ID: "go-uarch", Label: kit.Lit("Oryon CPU uArch Graphs"), Href: "/uarch", Variant: kit.Primary},
-									{ID: "go-arch", Label: kit.Lit("Engine uArch Infographic"), Href: "/architecture", Variant: kit.Outline},
+									{ID: "go-uarch", Label: kit.Lit("Oryon uArch"), Href: "/uarch", Variant: kit.Primary},
+									{ID: "go-n1x", Label: kit.Lit("N1X uArch"), Href: "/n1x", Variant: kit.Outline},
+									{ID: "go-win", Label: kit.Lit("Hyprland vs Win32"), Href: "/windowing", Variant: kit.Outline},
+									{ID: "go-arch", Label: kit.Lit("Engine Infographic"), Href: "/architecture", Variant: kit.Outline},
 								},
 							})
 						},
@@ -683,7 +705,9 @@ func footerSection(ctx context.Context) h.Node {
 				Label: kit.Lit("PAGES"),
 				Links: []widgets.FooterLink{
 					{Label: kit.Lit("Thesis & Precedence"), Href: "/"},
-					{Label: kit.Lit("Oryon CPU uArch"), Href: "/uarch"},
+					{Label: kit.Lit("Oryon uArch"), Href: "/uarch"},
+					{Label: kit.Lit("N1X uArch"), Href: "/n1x"},
+					{Label: kit.Lit("Hyprland vs Win32"), Href: "/windowing"},
 					{Label: kit.Lit("Engine Infographic"), Href: "/architecture"},
 					{Label: kit.Lit("GitHub Repo"), Href: "https://github.com/monstercameron/neon-3d", External: true},
 				},
