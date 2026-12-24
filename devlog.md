@@ -1248,3 +1248,33 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - `3840×2160` (Native 4K) Ultra: **`66–67 FPS`** (`14.86–15.02 ms`, **`555.7 Mpix/s`**)
   - Multi-Scene (`-j 12`): Ferrari 458 Ultra **`265 FPS`** (`3.76 ms`, bit-exact `CRC32C=0xc73bd024`), 10-Car Camaro **`1,231 FPS`** (`0.81 ms`), Dual Knots **`1,373 FPS`** (`0.72 ms`).
   - Visually verified both static [shoothouse_hero.png](file:///home/cam/Desktop/neon-3d/build/shoothouse_hero.png) (`CRC32C=0xc1a235fb`) and live `--phys-sim 2.0` (`225 PTS x2`, `CRC32C=0xbdfdad98`, `14.82 µs/step`) with blazing muzzle flash, settled crates, and blasted range props.
+
+---
+
+## 52. Pure-`zerolang` Native AArch64 Lua JIT Compiler + Optimizing NLUA v2 Bytecode Compiler (`30.7×–39.0×` Faster Lua!)
+
+- **Goal:** Crush Lua script execution overhead all the way down to native AArch64 hardware speed while staying 100% pure `zerolang` (zero external JIT libraries, zero C/LLVM/assembler/linker in the engine!).
+- **1) Optimizing NLUA v2 Bytecode Compiler ([luac_nlua.py](file:///home/cam/Desktop/neon-3d/scripts/luac_nlua.py)):**
+  - **3 New Super-Opcodes (100% backward-compatible with v1):** `OP_FMADD (0x19)` (`R[A] += R[B]*R[C]`), `OP_FMSUB (0x1A)` (`R[A] -= R[B]*R[C]`), and `OP_FORLOOP (0x1B)` (single-op fused numeric `for` increment + compare + backward branch).
+  - **Direct-Operand Local Register Codegen & Tight Register Packing:** Eliminated redundant temp `MOV`s when reading local variables, fixed `reg_top` leak across `local` declarations and `for` loop bounds, reused dead LHS expression temps in `parse_add_reg`/`parse_mul_reg` (unlocking automatic `MUL+ADD → FMADD` fusion on `x*x + y*y`), and folded unary negative literals at compile time (`-3.5 → LOADK -3.5`).
+  - **4-Pass Basic-Block-Safe Peephole Optimizer:** Fuses `MUL + ADD/SUB → FMADD/FMSUB`, retargets pure temp ops & 1-arg `math.*` directly into following `MOV` destinations, removes self-`MOV`s, and remaps all relative jumps, `CALL` targets, and function entry PCs cleanly.
+  - Shrunk `assets/range_game.nlua` from `984 → 840` ops (`MOV: 315 → 185`, `FORLOOP=3`) and the 640-particle benchmark from `297 → 166` ops (`-44.1%`, `MOV=9`, `FMADD=5`, `FMSUB=4`, `FORLOOP=4`).
+- **2) Pure-`zerolang` Hand-Encoded Native AArch64 Lua JIT Compiler ([emit_lua_vm.py](file:///home/cam/Desktop/neon-3d/scripts/emit_lua_vm.py), [emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py)):**
+  - **One-Time `256 KiB` Executable JIT Buffer (`mmap(PROT_READ|PROT_WRITE|PROT_EXEC)`):** Allocated once into `LM_JIT_BUF` and reused across live `F5` script hot-reloads; flushes EL0 hardware I-cache cleanly via `DC CVAU → DSB ISH → IC IVAU → DSB ISH → ISB` (`11` machine-verified AArch64 encodings added to `A64HexBuilder`).
+  - **24-Register Hardware FP Allocation (`s8..s31`) + Pinned `x24` Array Base:** Lua registers `R[0..23]` live directly in AArch64 `s8..s31` (`R[24..63]` seamlessly spill to `[x23 + r*4]`), eliminating **100% of register spills and store-to-load forwarding stalls** in hot loops! `x24` stays permanently pinned to `OFF_LUA_VM + 0x400` (`LUA_ARRAYS`), dropping `add x1, x20, #0x400` from every array load/store (`GETARR`/`SETARR` = `3–4` native instructions!).
+  - **Native 1-to-3 Instruction Lowering:**
+    - `ADD/SUB/MUL/DIV/FMADD/FMSUB/NEG/MOV/LOADK/GETG/SETG/FABS/FRINTM/FMIN/FMAX` → **1 native AArch64 FP instruction!**
+    - `math.sqrt` → `fmov s1, wzr; fmax s0, sB, s1; fsqrt sA, s0` (**3 native instructions**, zero call overhead!).
+    - `math.sin/cos/random` → direct `BLR` to `fast_sincos` / `lua_jit_rand` preserving `s8..s31` & `x24` (zero spills!).
+    - **Auto-Fused Compare + Branch (`EQ/NE/LT/LE + JZ/JNZ`):** Emits **`fcmp + b.cc` (2 instructions!)**, with a lookahead guard preserving short-circuit `and`/`or` semantics when the branch target also tests the same register.
+    - **`OP_FORLOOP`:** Emits **`fadd + fcmp + b.le` (3 native instructions!)**.
+    - **Zero-Dispatch Engine API Calls (`OP_SYS`) & Hardware `ADR + BLR` Lua Calls (`OP_CALL` / `RET`):** `LUA_HELPER_TBL` caches 64-bit runtime `ADR` pointers to `sys_0..sys_33` and trampolines (zero ±128 MiB `BL` range issues, zero binary dispatch tree!). Full v1/v2 interpreter retained as automatic fallback if `RWX mmap` is ever denied.
+- **3) Verified Speedups, Accuracy & Determinism:**
+  - **640-Particle Physics + 32 Function Calls/Frame Stress Test (`10.0s` = `600` steps):**
+    - Baseline Bytecode Interpreter: **`77.16 µs/step`** (`76.82 µs` pure Lua), checksum = **`6674 PTS`** (`2.0s`: `79.79 µs/step`, `5299 PTS`)
+    - 12-Reg Prototype JIT (`s16..s27`): **`8.78 µs/step`** (`8.8×` faster), **`6674 PTS`**
+    - **24-Reg Zero-Spill JIT (`s8..s31`) + Zero-Leak `luac_nlua` + Pinned `x24`:** **`2.84 µs/step`** (`2.50 µs` pure Lua = **`30.7×` faster!**), **100% bit-exact checksum (`6674 PTS` @ 10.0s, `5299 PTS` @ 2.0s)!**
+  - **Extreme 6,400-Particle/Frame Stress Test (`100 × 64` = `3.84M` particle steps in 10.0s — previously impossible under 65k interpreter gas limit!):** **`20.05 µs/step`** (`19.71 µs` pure Lua = **`3.08 ns/particle`**, **`~13.7 cycles/particle`** @ 4.45 GHz, **`325M` particle steps/sec**, **`~13.2B` equivalent bytecode ops/sec** on 1 core — **`39.0×` faster** than interpreter!).
+  - **Shoothouse Gameplay (`assets/range_game.nlua`, `30.0s` = `1,800` steps):** `6.56 µs` → **`5.92 µs/step`** (`225 PTS`, pure Lua gameplay overhead collapsed to **`~80 ns/frame`**!).
+  - **Full Shoothouse AAA Ultra (`1280×720 --fx-ultra`):** **`511 FPS | 1.95 ms`** (`-j 17`), **`439 FPS | 2.27 ms`** (`-j 12`).
+  - **Binary & Verification:** [neon3d_m1_obj](file:///home/cam/Desktop/neon-3d/build/neon3d_m1_obj) — **`95,760 B` (`93.5 KiB`, `+4.3 KiB` for the entire AArch64 JIT compiler!)**, `sha256:1014012700a92f77741971f18424922c474e14f9845920d018055f1321fd43f8`, `zero lint-offsets` `ok: true`, real `objdump -D [0x00b0..0x167c0]` (`22,985` lines) **`0` undefined instructions**, **bit-exact determinism across `-j 1, 6, 12, 17` (`CRC32C=0xa19920a1`, `225 PTS x2`)**.
