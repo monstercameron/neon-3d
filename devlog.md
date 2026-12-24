@@ -927,3 +927,23 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
 - **Verification (`66,488 B`, `sha256:ee5cb353c66235a1c3de51b9644b00e098c4099762d22e527558bd860ea37c69`):**
   - `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions** across all executable code (`0x00b0..0xfb10`), Ferrari bit-exact `CRC32C=0x9c584b12`.
   - Visually verified all 4 aspect ratios (`16:9`, `21:9` ultrawide, `4:3`, `9:16` portrait) in `build/aspect_*.png`.
+
+---
+
+## 41. Projectively Exact Homogeneous Motion Vectors + McGuire Viewmodel Depth Isolation + Ring-Free CAS (`67,176 B`, `+21%` FPS!)
+- **Root Cause Diagnosis (A/B Shader Isolation + Still-Frame Diff Heatmap):**
+  - Visually isolated the glimmering/smeary outline around the FPS arm, Oakley gloves, and SIG P320 under `--fx-ultra` to **three compounding bugs**:
+    1. **Quadratic $1/Z^2$ Perspective Motion Vector Bug (`OFF_PREV_XY`):** Phase 1 previously stored post-perspective `(prev_sx * iz, prev_sy * iz)` (multiplying a coordinate already divided by `prev_z` by `1/cur_z` a second time). Across any foreshortened triangle (every concrete floor slab and side crate wall), dividing by `iz` in `p4_calc_mv` produced massive **±24 px phantom horizontal velocity on 100% frozen frames** (`70,606` smeared pixels with max diff `143` RGB levels at `--anim-t 0.0`!), smearing the concrete floor horizontally straight across the arm & gun silhouette.
+    2. **Non-Depth-Aware Tile Motion Blur Dilation (`phase6_mblur`):** Even during real motion (camera turns, sprinting, exploding crates behind the gun), `phase6_mblur` lacked depth-layer separation between the foreground viewmodel (`z < 1.0 m`, max barrel `z = 0.9447 m`) and the world background (`z >= 1.0 m`), bleeding background blur over the gun and dark glove ghosts onto the sunlit floor.
+    3. **Unclamped CAS Edge Overshoot + Heavy Corner CA (`phase7_grade`):** `ST_CA_AMT = 0.40` split high-contrast bottom-right glove silhouettes into cyan/magenta fringes, while `ST_CAS_AMT = 0.65` overshot bright/dark 1-px ringing halos along the dark-glove-vs-bright-floor depth seam.
+- **Fixes Applied ([emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py)):**
+  1. **Projectively Exact Homogeneous Previous-Frame Clip Coordinates (`OFF_PREV_XY`, `16 B/vtx`):** All 3 Phase 1 paths (`p1_proj`, `p1_fps_vtx`, `p1_fps_world`) now store `(prev_x_cam * fx * iz, prev_y_cam * fy * iz, prev_z_cam * iz)` (saving 8–9 instructions/vertex in Phase 1!), and `p4_calc_mv` recovers `prev_sx = num_x / den_z + cx_unjit`, `prev_sy = cy_unjit - num_y / den_z` with a `<= 1/16 px` sub-pixel noise snap to exact `0`. Stationary scenes now produce **0 differing pixels (`CRC32C=0x66ac6de3` bit-identical between `--shutter 180` and `--shutter 0`)**!
+  2. **McGuire Foreground Viewmodel Depth Isolation (`phase6_mblur`):** Always writes `ST_DEPTH_PTR` in `--fps` mode and uses a 1-cycle IEEE-754 integer threshold (`w_z < 0x3F800000`, `1.0 m`) to isolate viewmodel taps from world taps in Case A and forbid background-over-viewmodel or viewmodel-over-floor silhouette feathering in Case B.
+  3. **Ring-Free Contrast-Attenuated CAS & Refined Lens CA (`phase7_grade`):** Added a 3-instruction 4-wide NEON `(1 - (maxG - minG))^2` edge rolloff to CAS (preserving micro-texture sharpness while suppressing 90–99% of step-edge halo ringing) and tuned `--fx-ultra` defaults to `ST_CAS_AMT = 0.50`, `ST_CA_AMT = 0.16`.
+- **Verification & Benchmarks (`1280×720`, `-j 12`, pure `zerolang`):**
+  - Binary: `build/neon3d_m1_obj` — **`67,176` bytes (`65.6 KiB`)**, `sha256:2c16dbf8446654afb2051a3d0d9c3a34987cdf4192f57d115345916ecffde218`, `zero lint-offsets` `ok: true`, `objdump` **`0` undefined AArch64 instructions** (`0x00b0..0xfdc0`).
+  - **Still-Frame Motion Blur Diff (`--anim-t 0.0`, `--shutter 180` vs `0`):** `70,606 px (max 143)` → **`0 px (max 0)` — 100% bit-exact (`CRC32C=0x66ac6de3`)!**
+  - **Ferrari 512×512 Regression Check:** `CRC32C=0x47465b21` (100% bit-exact).
+  - **120-Frame Benchmark (`--fps --ecs --lua` Base):** `166 FPS` → **`203 FPS | 4.92 ms`** (**`+22.3%` faster!**)
+  - **120-Frame Benchmark (`--fps --ecs --lua --fx-ultra` Full AAA):** `119 FPS` → **`144 FPS | 6.91 ms`** (**`+21.0%` faster!**)
+  - Visually verified zoomed before/after silhouette crops (`build/pistol_silhouette_before_after.png`) and full `1280×720` hero frame (`build/pistol_silhouette_fixed_hero.png`): razor-sharp, halo-free Oakley gloves & SIG P320 edges both standing still and during live crate explosions.

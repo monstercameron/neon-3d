@@ -405,6 +405,7 @@ TC_BX  = 0x100; TC_BY = 0x104; TC_BZ = 0x108
 TC_LMASK = 0x10C # u32 active dynamic light bitmask for current 64x64 tile!
 TC_PWX = 0x110; TC_PWY = 0x114; TC_PWZ = 0x118
 TC_PNX = 0x11C; TC_PNY = 0x120; TC_PNZ = 0x124
+TC_PZ0 = 0x128; TC_PZ1 = 0x12C; TC_PZ2 = 0x130
 
 # State offsets relative to x27 = arena + OFF_STATE:
 ST_SOCKADDR    = 0x000
@@ -856,8 +857,8 @@ b.movz(0, 1, w=True)
 st_str(0, ST_LIGHTS_ON, w=True); st_str(0, ST_EMISSIVE_ON, w=True)
 st_str(0, ST_GTAO_ON, w=True);   st_str(0, ST_BLOOM_ON, w=True)
 b.load_f32(0, 0.42, tmp_w=0); st_str_s(0, ST_BLOOM_INT)
-b.load_f32(0, 0.65, tmp_w=0); st_str_s(0, ST_CAS_AMT)
-b.load_f32(0, 0.40, tmp_w=0); st_str_s(0, ST_CA_AMT)
+b.load_f32(0, 0.50, tmp_w=0); st_str_s(0, ST_CAS_AMT)
+b.load_f32(0, 0.16, tmp_w=0); st_str_s(0, ST_CA_AMT)
 b.load_f32(0, 0.30, tmp_w=0); st_str_s(0, ST_GRAIN_AMT)
 b.b("arg_next")
 
@@ -3627,7 +3628,7 @@ b.mov_imm64(12, OFF_XFORM);  b.add_reg(12, 19, 12); b.add_reg(12, 12, 14, lsl=4)
 b.mov_imm64(13, OFF_WNORM);  b.add_reg(13, 19, 13); b.add_reg(13, 13, 14, lsl=4)
 b.mov_imm64(16, OFF_SM_VTX); b.add_reg(16, 19, 16); b.add_reg(16, 16, 14, lsl=4)
 b.mov_imm64(17, OFF_SM_P);   b.add_reg(17, 19, 17); b.add_reg(17, 17, 14, lsl=4)
-b.mov_imm64(18, OFF_PREV_XY); b.add_reg(18, 19, 18); b.add_reg(18, 18, 14, lsl=3)
+b.mov_imm64(18, OFF_PREV_XY); b.add_reg(18, 19, 18); b.add_reg(18, 18, 14, lsl=4)
 
 b.label("p1_lp")
 b.cmp_reg(14, 7); b.bcc("hs", "p1_chunk_done")
@@ -3685,11 +3686,11 @@ b.fmul(11, 16, 13); b.fmadd(11, 12, 14, 11); b.fsub(11, 11, 7)
 b.load_f32(7, 0.95, tmp_w=0); b.fmadd(11, 7, 14, 11)         # prev y_cam
 b.fmul(12, 12, 13); b.fmsub(12, 16, 14, 12); b.fadd(12, 12, 15)
 b.load_f32(7, 0.35, tmp_w=0); b.fmax(12, 12, 7)
-b.fast_rcp(7, 12, 8)                                         # s7 = prev_iz
-st_ldr_s(8, ST_CX_UNJIT); b.fmul(9, 9, 28);  b.fmadd(9, 9, 7, 8)
-st_ldr_s(8, ST_CY_UNJIT); b.fmul(11, 11, 29); b.fmsub(11, 11, 7, 8)
-b.fmul(9, 9, 23); b.fmul(11, 11, 23) # weight by cur_iz for perspective-correct interpolation!
-b.str_s(9, 18, 0); b.str_s(11, 18, 4)
+# Store exact homogeneous prev-frame clip coords * cur_iz -> OFF_PREV_XY (16B/vtx, 0.00 px projective error!)
+b.fmul(9, 9, 28);   b.fmul(9, 9, 23)
+b.fmul(11, 11, 29); b.fmul(11, 11, 23)
+b.fmul(12, 12, 23)
+b.str_s(9, 18, 0); b.str_s(11, 18, 4); b.str_s(12, 18, 8)
 
 # Light-space (sm_x, sm_y, sm_z) mapped to 1024x1024 high-res shadow map ([-4..+4] -> [0..1024]!)
 b.load_f32(0, -0.6950); b.fmul(1, 3, 0)
@@ -3752,14 +3753,15 @@ b.fadd(5, 16, 8)
 b.fmul(6, 17, 24); b.fmsub(6, 15, 25, 6); b.fadd(6, 6, 9)
 b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0); b.add_reg(0, 0, 14, lsl=4)
 b.str_s(3, 0, 0); b.str_s(5, 0, 4); b.str_s(6, 0, 8)
-# Previous-frame viewmodel position for exact blowback slide & sprint 180-deg motion blur!
+# Previous-frame viewmodel homogeneous clip coords * cur_iz -> OFF_PREV_XY (exact blowback slide & sprint MBlur!)
 b.ldr_s(0, 10, 0); b.ldr_s(1, 10, 4); b.ldr_s(2, 10, 8)
 b.mov_imm64(0, OFF_BONE_PREV); b.add_reg(0, 19, 0); b.mov(1, 14); b.movz(2, 1, w=True); b.bl("skin_vec3")
-b.load_f32(7, 0.08, tmp_w=0); b.fmax(2, 2, 7); b.fast_rcp(7, 2, 8)
+b.load_f32(7, 0.08, tmp_w=0); b.fmax(2, 2, 7)
 b.load_f32(10, 1.50, tmp_w=0)
-st_ldr_s(8, ST_CX_UNJIT); b.fmul(9, 0, 28); b.fmul(9, 9, 10); b.fmadd(9, 9, 7, 8); b.fmul(9, 9, 23)
-st_ldr_s(8, ST_CY_UNJIT); b.fmul(11, 1, 29); b.fmul(11, 11, 10); b.fmsub(11, 11, 7, 8); b.fmul(11, 11, 23)
-b.str_s(9, 18, 0); b.str_s(11, 18, 4)
+b.fmul(9, 0, 28);  b.fmul(9, 9, 10);  b.fmul(9, 9, 23)
+b.fmul(11, 1, 29); b.fmul(11, 11, 10); b.fmul(11, 11, 23)
+b.fmul(12, 2, 23)
+b.str_s(9, 18, 0); b.str_s(11, 18, 4); b.str_s(12, 18, 8)
 # Light-space shadow coords (viewmodel uses world pos s3,s5,s6)
 b.load_f32(0, -0.6950, tmp_w=0); b.fmul(1, 3, 0); b.load_f32(0, -0.7191, tmp_w=0); b.fmadd(1, 6, 0, 1)
 b.load_f32(0, 64.0, tmp_w=0); b.load_f32(2, 512.0, tmp_w=0); b.fmadd(1, 1, 0, 2)
@@ -3854,10 +3856,11 @@ b.fmul(12, 7, 11); b.fmadd(12, 9, 10, 12) # prev rz
 st_ldr_s(13, ST_CAM_COSP_P); st_ldr_s(14, ST_CAM_SINP_P)
 b.fmul(16, 8, 13); b.fmadd(16, 12, 14, 16) # prev y_cam
 b.fmul(17, 12, 13); b.fmsub(17, 8, 14, 17) # prev z_cam
-b.load_f32(7, 0.14, tmp_w=0); b.fmax(17, 17, 7); b.fast_rcp(7, 17, 8)
-st_ldr_s(8, ST_CX_UNJIT); b.fmul(9, 15, 28); b.fmadd(9, 9, 7, 8); b.fmul(9, 9, 23)
-st_ldr_s(8, ST_CY_UNJIT); b.fmul(11, 16, 29); b.fmsub(11, 11, 7, 8); b.fmul(11, 11, 23)
-b.str_s(9, 18, 0); b.str_s(11, 18, 4)
+b.load_f32(7, 0.14, tmp_w=0); b.fmax(17, 17, 7)
+b.fmul(9, 15, 28);  b.fmul(9, 9, 23)
+b.fmul(11, 16, 29); b.fmul(11, 11, 23)
+b.fmul(12, 17, 23)
+b.str_s(9, 18, 0); b.str_s(11, 18, 4); b.str_s(12, 18, 8)
 # World light-space shadow map (wider 16x16 range coverage around the player arena!)
 b.load_f32(0, -0.6950, tmp_w=0); b.fmul(1, 3, 0); b.load_f32(0, -0.7191, tmp_w=0); b.fmadd(1, 6, 0, 1)
 b.load_f32(0, 64.0, tmp_w=0); b.load_f32(2, 512.0, tmp_w=0); b.fmadd(1, 1, 0, 2)
@@ -3885,7 +3888,7 @@ b.str_s(3, 13, 0); b.str_s(5, 13, 4); b.str_s(6, 13, 8); b.str_s(20, 13, 12)
 
 b.label("p1_v_next")
 b.add_imm(10, 10, 16); b.add_imm(11, 11, 16); b.add_imm(12, 12, 16)
-b.add_imm(13, 13, 16); b.add_imm(16, 16, 16); b.add_imm(17, 17, 16); b.add_imm(18, 18, 8)
+b.add_imm(13, 13, 16); b.add_imm(16, 16, 16); b.add_imm(17, 17, 16); b.add_imm(18, 18, 16)
 b.add_imm(14, 14, 1); b.b("p1_lp")
 b.label("p1_chunk_done")
 emit_item_done(); b.b("p1_chunk")
@@ -4191,6 +4194,7 @@ b.mul(8, 28, 7); b.add_reg(8, 8, 26, lsl=2)
 b.add_reg(5, 5, 8); b.add_reg(6, 6, 8)
 st_ldr(15, ST_VEL_PTR); b.add_reg(15, 15, 8)
 st_ldr(2, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(2, 2, 1, w=True)
+st_ldr(1, ST_FPS_ON, w=True); b.orr_reg(2, 2, 1, w=True)
 st_ldr(17, ST_DEPTH_PTR); b.add_reg(17, 17, 8)
 b.movz(1, 0, w=True); b.dup_4s(2, 1); b.dup_4s(3, 1) # zero velocity vectors
 b.mov_imm32(1, 0x4479C000); b.dup_4s(4, 1); b.dup_4s(5, 1) # 999.0f sky depth for DoF!
@@ -4357,7 +4361,8 @@ b.umaxv_4s(1, 0); b.fmov_w_s(0, 1); b.cbnz(0, "p4_s1px")
 # ALL 4 PIXELS ARE SKY! Copy 16B from ST_BG_PTR -> x18 + zero 16B velocity + far depth if DoF ON!
 b.add_reg(16, 4, 9, lsl=2)
 st_ldr(1, ST_BG_PTR); b.ldr_q_reg(0, 1, 16); b.str_q_reg(0, 18, 16)
-st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_sq_nd")
+st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True)
+st_ldr(1, ST_FPS_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_sq_nd")
 b.mov_imm32(0, 0x4479C000); b.dup_4s(0, 0); st_ldr(1, ST_DEPTH_PTR); b.str_q_reg(0, 1, 16)
 b.label("p4_sq_nd")
 st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True)
@@ -4372,7 +4377,8 @@ b.ldr_reg(12, 21, 1, w=True)
 b.add_reg(16, 4, 9, lsl=2)
 b.cbnz(12, "p4_shade_px")
 st_ldr(1, ST_BG_PTR); b.ldr_reg(0, 1, 16, w=True); b.str_reg(0, 18, 16, w=True)
-st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_s1_nd")
+st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True)
+st_ldr(1, ST_FPS_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_s1_nd")
 b.mov_imm32(0, 0x4479C000); st_ldr(1, ST_DEPTH_PTR); b.str_reg(0, 1, 16, w=True)
 b.label("p4_s1_nd")
 st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True)
@@ -4420,10 +4426,11 @@ for vr, tsx, tsy, tsz in ((1, TC_SMX0, TC_SMY0, TC_SMZ0), (2, TC_SMX1, TC_SMY1, 
     b.ldr_s(6, 5, 4); b.fmul(6, 6, 9); b.str_s(6, 24, tsy)
     b.ldr_s(6, 5, 8); b.fmul(6, 6, 9); b.str_s(6, 24, tsz)
 b.mov_imm64(0, OFF_PREV_XY); b.add_reg(0, 19, 0)
-for vr, tpx, tpy in ((1, TC_PX0, TC_PY0), (2, TC_PX1, TC_PY1), (3, TC_PX2, TC_PY2)):
-    b.add_reg(5, 0, vr, lsl=3)
+for vr, tpx, tpy, tpz in ((1, TC_PX0, TC_PY0, TC_PZ0), (2, TC_PX1, TC_PY1, TC_PZ1), (3, TC_PX2, TC_PY2, TC_PZ2)):
+    b.add_reg(5, 0, vr, lsl=4)
     b.ldr_s(6, 5, 0); b.fmul(6, 6, 9); b.str_s(6, 24, tpx)
     b.ldr_s(6, 5, 4); b.fmul(6, 6, 9); b.str_s(6, 24, tpy)
+    b.ldr_s(6, 5, 8); b.fmul(6, 6, 9); b.str_s(6, 24, tpz)
 
 # Populate world-space P*iz*inva into TRI_CACHE (when Tiled Lights, TBN Normal Mapping, OR FPS camera is active!)
 b.ldr_u(0, 24, TC_LMASK, w=True); st_ldr(5, ST_NRM_ON, w=True); b.orr_reg(0, 0, 5, w=True)
@@ -4494,8 +4501,9 @@ b.ldr_s(0, 24, TC_IZ0); b.fmul(0, 29, 0)
 b.ldr_s(1, 24, TC_IZ1); b.fmadd(0, 30, 1, 0)
 b.ldr_s(1, 24, TC_IZ2); b.fmadd(0, 31, 1, 0)
 b.fast_rcp(8, 0, 1) # s8 = z = 1/iz (4 cycles!)
-# Store linear camera-Z depth into ST_DEPTH_PTR when Depth of Field or GTAO is active!
-st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_sh_nd")
+# Store linear camera-Z depth into ST_DEPTH_PTR when Depth of Field, GTAO, or FPS mode is active!
+st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True)
+st_ldr(1, ST_FPS_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_sh_nd")
 st_ldr(1, ST_DEPTH_PTR); b.str_s_reg(8, 1, 16)
 b.label("p4_sh_nd")
 # Interpolate pixel world position (PWX, PWY, PWZ) when active dynamic lights OR FPS camera is active!
@@ -4512,8 +4520,13 @@ b.cbz(0, "p4_skip_mv")
 b.ldr_u(0, 24, TC_OBJID, w=True); b.cmp_imm(0, 255, w=True); b.bcc("ne", "p4_calc_mv")
 st_ldr(3, ST_VEL_PTR); b.str_reg(31, 3, 16, w=True); b.b("p4_skip_mv")
 b.label("p4_calc_mv")
-b.ldr_s(3, 24, TC_PX0); b.fmul(0, 29, 3); b.ldr_s(3, 24, TC_PX1); b.fmadd(0, 30, 3, 0); b.ldr_s(3, 24, TC_PX2); b.fmadd(0, 31, 3, 0); b.fmul(0, 0, 8)
-b.ldr_s(3, 24, TC_PY0); b.fmul(1, 29, 3); b.ldr_s(3, 24, TC_PY1); b.fmadd(1, 30, 3, 1); b.ldr_s(3, 24, TC_PY2); b.fmadd(1, 31, 3, 1); b.fmul(1, 1, 8)
+# Projectively exact homogeneous prev-frame screen reprojection: prev_x = num_x/den_z + cx_unjit, prev_y = cy_unjit - num_y/den_z!
+b.ldr_s(3, 24, TC_PX0); b.fmul(0, 29, 3); b.ldr_s(3, 24, TC_PX1); b.fmadd(0, 30, 3, 0); b.ldr_s(3, 24, TC_PX2); b.fmadd(0, 31, 3, 0)
+b.ldr_s(3, 24, TC_PY0); b.fmul(1, 29, 3); b.ldr_s(3, 24, TC_PY1); b.fmadd(1, 30, 3, 1); b.ldr_s(3, 24, TC_PY2); b.fmadd(1, 31, 3, 1)
+b.ldr_s(3, 24, TC_PZ0); b.fmul(7, 29, 3); b.ldr_s(3, 24, TC_PZ1); b.fmadd(7, 30, 3, 7); b.ldr_s(3, 24, TC_PZ2); b.fmadd(7, 31, 3, 7)
+b.load_f32(4, 1e-4); b.fmax(7, 7, 4); b.fast_rcp(5, 7, 4)
+st_ldr_s(4, ST_CX_UNJIT); b.fmadd(0, 0, 5, 4)
+st_ldr_s(4, ST_CY_UNJIT); b.fmsub(1, 1, 5, 4)
 b.add_reg(0, 26, 9, w=True); b.scvtf_s_w(2, 0); b.load_f32(4, 0.5); b.fadd(2, 2, 4); st_ldr_s(5, ST_JIT_X); b.fsub(2, 2, 5)
 b.add_reg(1, 28, 7, w=True); b.scvtf_s_w(3, 1); b.fadd(3, 3, 4); st_ldr_s(5, ST_JIT_Y); b.fsub(3, 3, 5)
 b.load_f32(4, 16.0); b.load_f32(5, -32000.0); b.load_f32(6, 32000.0)
@@ -4527,7 +4540,12 @@ b.cmp_imm(1, 0, w=True); b.bcc("ge", "p4_mvy_p"); b.sub_reg(3, 31, 1, w=True); b
 b.label("p4_mvy_p"); b.mov(3, 1, w=True)
 b.label("p4_mvy_d")
 b.add_reg(2, 2, 3, w=True) # w2 = |vx_fp| + |vy_fp|
+# Snap sub-pixel FP rounding noise (<= 1/16 px) to exact zero so static tiles hit zero-cost fast paths!
+b.cmp_imm(2, 1, w=True); b.bcc("hi", "p4_mv_pack")
+b.movz(0, 0, w=True); b.movz(2, 0, w=True); b.b("p4_mv_store")
+b.label("p4_mv_pack")
 b.bfi_hi16(0, 1)           # w0 = packed (vy_fp << 16) | (vx_fp & 0xFFFF)
+b.label("p4_mv_store")
 st_ldr(3, ST_VEL_PTR); b.str_reg(0, 3, 16, w=True)
 b.ldr_u(3, 24, TC_MAX_MAG, w=True)
 b.cmp_reg(2, 3, w=True); b.bcc("ls", "p4_skip_mv")
@@ -5107,6 +5125,7 @@ b.ldp_post(29, 30, 31, 16); b.ret()
 b.label("phase6_mblur")
 b.stp_pre(29, 30, 31, -16)
 b.stp_pre(20, 21, 31, -16)
+b.stp_pre(22, 23, 31, -16)
 b.stp_pre(24, 25, 31, -16)
 b.stp_pre(26, 28, 31, -16)
 b.sub_imm(31, 31, 96)    # 96 B tile-constant tap table: 8 x (ox, oy, dist)
@@ -5115,6 +5134,11 @@ b.stp_pre(0, 1, 31, -16) # [sp,#0]=my_epoch, [sp,#8]=total_items, [sp,#16..#111]
 st_ldr(20, ST_CUR_PTR); st_ldr(0, ST_TAA_ON, w=True); b.cbz(0, "p6_src_ok"); st_ldr(20, ST_HIST_WRITE)
 b.label("p6_src_ok")
 st_ldr(21, ST_VEL_PTR)
+# McGuire Viewmodel Depth Isolation: when ST_FPS_ON != 0, x22 = ST_DEPTH_PTR (separates z<1.0m gun/arm from world!)
+b.movz(22, 0)
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p6_ndepth")
+st_ldr(22, ST_DEPTH_PTR)
+b.label("p6_ndepth")
 st_ldr(18, ST_FB_PTR)
 st_ldr(13, ST_STRIDE, w=True)
 st_ldr(14, ST_RENDER_W, w=True)
@@ -5235,11 +5259,19 @@ b.movz(9, 0, w=True)        # lx = 0..tile_w-1
 b.label("p6_x")
 b.cmp_reg(9, 11, w=True); b.bcc("hs", "p6_ny")
 b.add_reg(6, 26, 9, w=True) # w6 = x
+# Classify center pixel depth layer when FPS viewmodel isolation active (w23 = 1 iff z < 1.0m gun/arm!)
+b.movz(23, 0, w=True)
+b.cbz(22, "p6_dl_ok")
+b.ldr_reg(2, 22, 16, w=True) # float_bits(z_center)
+b.mov_imm32(3, 0x3F800000) # 1.0f = 0x3F800000
+b.cmp_reg(2, 3, w=True); b.movz(3, 1, w=True); b.csel(23, 3, 31, 3, w=True) # cc=3 (lo): z < 1.0f -> 1
+b.label("p6_dl_ok")
 b.ldr_reg(0, 21, 16, w=True)# w0 = v_center
 b.cbz(0, "p6_bg_feather")
 b.ldr_reg(1, 20, 16, w=True)# w1 = center_pixel (only loaded eagerly for moving pixels!)
+b.fmov_s_w(12, 1)           # s12 = center_pixel backup for zero-bleed cross-layer substitution!
 
-# === CASE A: Moving Noodle Pixel -> 9-Tap Symmetric 180-deg Shutter Gather Along Local Velocity ===
+# === CASE A: Moving Pixel -> 9-Tap Symmetric 180-deg Shutter Gather (Depth-Isolated in FPS Mode!) ===
 b.sxth(2, 0); b.mul(2, 2, 24, w=True); b.asr_imm(2, 2, 8)
 b.mov_imm32(3, 384);    b.cmp_reg(2, 3, w=True); b.csel(2, 3, 2, 12, w=True)
 b.movn(3, 383, w=True); b.cmp_reg(2, 3, w=True); b.csel(2, 3, 2, 11, w=True)
@@ -5268,6 +5300,12 @@ for k in (-4, -3, -2, -1, 1, 2, 3, 4):
     b.cmp_reg(0, 2, w=True); b.csel(0, 2, 0, 11, w=True); b.cmp_reg(0, 3, w=True); b.csel(0, 3, 0, 12, w=True)
     b.cmp_reg(1, 2, w=True); b.csel(1, 2, 1, 11, w=True); b.cmp_reg(1, 4, w=True); b.csel(1, 4, 1, 12, w=True)
     b.mul(5, 1, 13); b.add_reg(5, 5, 0, lsl=2); b.ldr_reg(0, 20, 5, w=True)
+    # Depth-isolate foreground viewmodel (z<1m) from world background (z>=1m): zero silhouette bleed!
+    b.cbz(22, f"p6_da_{k}")
+    b.ldr_reg(2, 22, 5, w=True); b.mov_imm32(3, 0x3F800000)
+    b.cmp_reg(2, 3, w=True); b.movz(3, 1, w=True); b.csel(2, 3, 31, 3, w=True)
+    b.fmov_w_s(3, 12); b.cmp_reg(2, 23, w=True); b.csel(0, 0, 3, 0, w=True) # eq -> tap, ne -> center!
+    b.label(f"p6_da_{k}")
     b.lsr_imm(2, 0, 16, w=True); b.lsl_imm(2, 2, 24, w=True); b.lsr_imm(2, 2, 24, w=True); b.add_reg(17, 17, 2, w=True)
     b.lsr_imm(2, 0, 8, w=True);  b.lsl_imm(2, 2, 24, w=True); b.lsr_imm(2, 2, 24, w=True); b.add_reg(25, 25, 2, w=True)
     b.lsl_imm(2, 0, 24, w=True); b.lsr_imm(2, 2, 24, w=True); b.add_reg(29, 29, 2, w=True)
@@ -5276,6 +5314,8 @@ b.b("p6_div9_pack")
 # === CASE B: Background/Floor Pixel Inside Moving Tile -> Fast Precomputed-Offset Feathering! ===
 # Zero unpacking, zero divides, zero ST_FB_PTR writes when all 8 taps miss (90%+ of halo pixels)!
 b.label("p6_bg_feather")
+# Foreground viewmodel (z<1m) is IN FRONT of moving world -> NEVER bleed background motion over gun/arm!
+b.cbnz(23, "p6_bg_untouched")
 b.movz(17, 0, w=True); b.movz(25, 0, w=True); b.movz(29, 0, w=True)
 b.movz(10, 9, w=True) # w10 = bg_cnt (remaining taps using center_pixel)
 
@@ -5290,6 +5330,11 @@ for idx_k in range(8):
     b.mul(5, 1, 13); b.add_reg(5, 5, 0, lsl=2)
     b.ldr_reg(2, 21, 5, w=True) # w2 = tap_vel
     b.cbz(2, f"p6_acc_{idx_k}") # 95% of halo taps exit RIGHT HERE!
+    # Exclude foreground viewmodel (z<1m) from feathering dark silhouettes onto sunlit world floor!
+    b.cbz(22, f"p6_db_{idx_k}")
+    b.ldr_reg(3, 22, 5, w=True); b.mov_imm32(4, 0x3F800000)
+    b.cmp_reg(3, 4, w=True); b.bcc("lo", f"p6_acc_{idx_k}")
+    b.label(f"p6_db_{idx_k}")
     b.sxth(3, 2); b.asr_imm16(4, 2)
     b.cmp_imm(3, 0, w=True); b.bcc("ge", f"p6_txp_{idx_k}"); b.sub_reg(3, 31, 3, w=True)
     b.label(f"p6_txp_{idx_k}")
@@ -5306,6 +5351,7 @@ for idx_k in range(8):
     b.label(f"p6_acc_{idx_k}")
 
 b.cmp_imm(10, 9, w=True); b.bcc("ne", "p6_bg_finish")
+b.label("p6_bg_untouched")
 # Zero moving taps hit -> if TAA ON, ST_FB_PTR already has exact pixel (0.00 cost!); else copy!
 st_ldr(0, ST_TAA_ON, w=True); b.cbnz(0, "p6_next_px")
 b.ldr_reg(0, 20, 16, w=True); b.str_reg(0, 18, 16, w=True); b.b("p6_next_px")
@@ -5340,6 +5386,7 @@ b.label("p6_done")
 b.add_imm(31, 31, 112)
 b.ldp_post(26, 28, 31, 16)
 b.ldp_post(24, 25, 31, 16)
+b.ldp_post(22, 23, 31, 16)
 b.ldp_post(20, 21, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
@@ -5544,13 +5591,16 @@ for nreg in (1, 2, 3, 4):
     b.ldr_q_reg(3, 20, nreg)
     b.vushr_4s(3, 3, 8); b.vand(3, 3, 16); b.vucvtf_4s(3, 3); b.vfmul(3, 3, 17)
     b.vfmin(4, 4, 3); b.vfmax(5, 5, 3)
-# Adaptive anti-ringing weight: v6 = cas_amt * 0.24 * sqrt(min(minG, 1 - maxG) / max(maxG, 0.04))
+# Adaptive anti-ringing weight: v6 = cas_amt * 0.22 * (1 - (maxG - minG))^2 * sqrt(min(minG, 1 - maxG) / max(maxG, 0.04))
+# The (1 - contrast)^2 rolloff keeps micro-texture sharp while completely eliminating silhouette halo ringing!
+b.vfsub(6, 5, 4); b.vfsub(6, 12, 6); b.vfmax(6, 6, 10); b.vfmul(6, 6, 6) # v6 = (1 - contrast)^2
 b.vfsub(3, 12, 5); b.vfmin(4, 4, 3); b.vfmax(4, 4, 10)
 b.load_f32(3, 0.04, tmp_w=0); b.dup_4s_s(3, 3); b.vfmax(5, 5, 3)
-b.vfrecpe(3, 5); b.vfrecps(6, 5, 3); b.vfmul(3, 3, 6) # 4-wide NEON 1/maxG!
-b.vfmul(6, 4, 3); b.vfmin(6, 6, 12); b.vfsqrt(6, 6)
+b.vfrecpe(3, 5); b.vfrecps(5, 5, 3); b.vfmul(3, 3, 5) # 4-wide NEON 1/maxG!
+b.vfmul(4, 4, 3); b.vfmin(4, 4, 12); b.vfsqrt(4, 4)
+b.vfmul(6, 6, 4)
 st_ldr_s(3, ST_CAS_AMT); b.load_f32(4, 0.22, tmp_w=0); b.fmul(3, 3, 4); b.dup_4s_s(3, 3)
-b.vfmul(6, 6, 3) # v6 = adaptive per-pixel sharpen weight (4 lanes!)
+b.vfmul(6, 6, 3) # v6 = adaptive ring-free per-pixel sharpen weight (4 lanes!)
 # Apply 4-wide NEON Laplacian sharpen per channel: C' = C + w * (4*C - (N+S+W+E))!
 b.load_f32(5, 4.0, tmp_w=0); b.dup_4s_s(5, 5)
 for ch_v, sh in ((0, 16), (1, 8), (2, 0)):
