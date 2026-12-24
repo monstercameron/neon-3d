@@ -1070,3 +1070,42 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - **FPS Pistol Range `--fx-ultra` (`-j 12`, quiet re-verify):** **`368 FPS | 2.71 ms`** (`1.41×` faster than `22f48b6`; **`1.97×`** with camera moving!).
   - **Alternating A/B Ratios (`22f48b6` → `78afad15`, `-j 12`):** Core PBR `1.57×` (`1.61 ms`), Base `1.52×` (`2.12 ms`), Ferrari 458 **`2.52×`** (`3.45 ms`, **`104M tris/s`**), Dual Knots `1.95×` (`1.26 ms`), 10-Car Camaro `1.82×` (`1.06 ms`), `-j 17` `--fx-ultra` `1.59×` (`3.13 ms`).
   - Visually verified `/tmp/opus_verify_fps.png` (`CRC32C=0x22c652ce`) — crisp, seamless, artifact-free.
+
+---
+
+## 46. Realistic Enclosed Shoothouse Level, True HDR Indoor Bay Lighting & Randomized HDR Gun Flash Shader (`83,160 B`, `220 FPS` Full `--fx-ultra`!)
+- **Swapped & Polished Realistic Shoothouse Gun Range ([build_pistol_fps_assets.py](file:///home/cam/Desktop/neon-3d/scripts/build_pistol_fps_assets.py), [range_game.lua](file:///home/cam/Desktop/neon-3d/scripts/range_game.lua)):**
+  - Full enclosed `15.2 m × 4.9 m × 30 m` tactical shoothouse bay (`39,562` verts, `54,955` tris, `103` ECS entities: `76` dynamic Jolt rigid bodies + `27` static colliders):
+    - Concrete range floor with expansion joints, oil stains, glinting metallic 9mm brass casings, and a single crisp firing-line safety strip at `z = 2.05 m`.
+    - Enclosed corrugated galvanized zinc roof deck (`z = -4.5..24.5`), riveted structural steel I-beam rafters, 10 overhead glowing HDR LED/fluorescent light fixtures, bullet-pockmarked ballistic concrete walls, timber firing-line stalls, CQB window partition with LIVE FIRE plaques, rubber-tire & burlap sandbag backstop berm, and 4 timber shooting benches.
+    - 3D lathe-turned shootable props: **29 glossy reflective glass bottles** (amber beer, emerald wine, clear soda, cobalt), **6 red explosive propane canisters** (`COMP_EXPLOSIVE` chain-reaction blasts!), **6 rusted 55-gal oil drums**, **aluminum soda cans**, **terracotta pots**, **retro-reflective traffic cones**, **ammo crates**, **cardboard boxes**, **5 swaying IPSC bullseye targets**, and **4 bullet-spattered AR500 steel poppers**.
+- **True HDR Indoor Bay Lighting & Emissive Bloom ([emit_m1_hex.py](file:///home/cam/Desktop/neon-3d/scripts/emit_m1_hex.py)):**
+  - Replaced legacy showroom lights in `utl_fps` with 6 explicitly positioned warm-neutral industrial overhead HDR bay lights (`R = 14.0–16.5 m`, linear HDR `6.8–9.2`) aligned directly under the ceiling LED fixtures (`(0, 2.95, 3.1)`, `(±3.2, 2.95, 8.0)`, `(±3.2, 2.95, 14.5)`, `(0, 2.95, 22.0)`).
+  - Boosted glossy white HDR emissive radiance in `p4q_no_em` (`3.2 → 5.5`) and `--fx-ultra` `ST_BLOOM_INT` (`0.42 → 0.56`) so the overhead LED bay tubes, tritium P320 sights, and muzzle flash bloom smoothly through the 3-level Dual-Filter Kawase HDR pyramid.
+- **3-Part Tasteful Randomized HDR Gun Flash Shader (`ST_MUZZLE_SEED` + `ST_MUZZLE_MAX` + `--muzzle-t` / `--muzzle-seed`):**
+  - `bump_muzzle_seed` advances a Xorshift32 PRNG on every shot (`fps.trigger_muzzle` in [emit_lua_vm.py](file:///home/cam/Desktop/neon-3d/scripts/emit_lua_vm.py) + Wayland fire paths).
+  - **1. Randomized HDR Bounce Light (Light 0):** Varies barrel-tip HDR intensity (`0.72×..1.28×`), incandescent white-gold ↔ deep amber color temperature, and 3D position jitter with nonlinear `env^1.5` decay (`0.058 s`), bathing the P320 slide, Oakley gloves, benches, and glass bottles in unique muzzle light per shot.
+  - **2. Barrel-Anchored Depth-Tested Chebyshev Flash + Sparks (`draw_hdr_muzzle_flash`):** Projects the exact camera-space SIG P320 muzzle crown `(0.155, -0.165, 0.955)` aspect-ratio-invariantly across any resolution; depth-tests against `ST_DEPTH_PTR` (`0.91 m` front-sight occlusion plane); synthesizes zero-trig Chebyshev 4-lobe + 5-lobe + 3-lobe asymmetric gas-jet flame petals rotated by random `theta0`, random scale (`0.76×..1.30×`), white-hot plasma core (`16×` HDR), additive linear ACES tonemap, and 6 flying radial burnt-powder micro-spark embers (`0` cycles when not firing).
+  - **3. Direct Linear HDR Kawase Bloom Splat (`splat_hdr_muzzle_bloom`):** Injects `> 1.0` linear HDR golden-amber flash energy directly into `OFF_BLOOM_0` right after Stage 0 and before Kawase Stages 1–4 for authentic optical halation.
+- **Verification & Benchmarks (`1280×720`, `-j 12`, pure `zerolang`):**
+  - Binary: `build/neon3d_m1_obj` — **`83,160 B` (`81.2 KiB`)**, `sha256:742a66eac0015f3ca2164313b2006d99755b79a9b13563c7f70104564fd9dba2`, `zero lint-offsets` `ok: true`, real `objdump -D` **`0` undefined AArch64 instructions**.
+  - **Full Enclosed Shoothouse `--fx-ultra` (`-j 12`, 100% geometry-covered pixels, 103 ECS entities):** **`220 FPS | 4.54 ms`** (`-j 14`: `216 FPS | 4.61 ms`).
+  - Visually verified [shoothouse_hero.png](file:///home/cam/Desktop/neon-3d/build/shoothouse_hero.png), 3-seed random muzzle-flash comparison strip [shoothouse_muzzle_variance.png](file:///home/cam/Desktop/neon-3d/build/shoothouse_muzzle_variance.png), and live mid-explosion `--phys-sim 0.45` frame (`75 PTS` flying propane canisters & crates with 180° MBlur).
+
+---
+
+## 47. Full Qualcomm Oryon CPU ISA Surface Area & PMU-Calibrated Throughput Matrix ([oryon_isa_matrix.md](file:///home/cam/Desktop/neon-3d/docs/oryon_isa_matrix.md))
+- **Complete Hardware Surface Area Audit (Prime `cpu6` vs Perf `cpu0`):**
+  - **Zero ISA asymmetry:** All 54 `AT_HWCAP`/`AT_HWCAP2` flags (`0x3fffffff` / `0x4000bcbb73ef`) and all EL0 ID registers (`ISAR0..3`, `PFR0..2`, `MMFR0..3`, `ZFR0`, `SMFR0`, `DCZID_EL0=0x4` [64B `DC ZVA`]) are identical across all 18 cores (`SVE2 VL=16B`, `SME v1 SVL=64B`, `FA64=0`, `RPRES=1`, `AFP=1`, `FPCR` writable `0x3080007`; `CSSC=0`, `MOPS=0`, `LUT=0`).
+  - **Microarchitectural Prime vs Perf Ratio:** 6 vs 4 ALU pipes, 2 vs 1 MUL pipes, **4× vs 2× 128-bit NEON/FP/SVE2 pipes** (`16 vs 8 FP32/c`, `32 vs 16 FP16/c`), **4× vs 2× 128-bit L1 load pipes** (`60.9 vs 31.7 B/c`), **~256 KiB vs 64 KiB L1d** (`3.0–3.3c` pointer-chase). Calibrated with hardware PMU `PERF_COUNT_HW_CPU_CYCLES` (immune to DVFS and Oryon's `ADD #imm` rename folding at `0.89 / 0.75 c/op`).
+- **Top Ranked `neon-3d` Hot-Path Instruction Replacement Wins (Head-to-Head Measured in [oryon_isa_matrix.md](file:///home/cam/Desktop/neon-3d/docs/oryon_isa_matrix.md)):**
+  1. **8-Wide FP16 (`.8H`) Post-FX & Shading:** ACES+Gamma **`2.02×` Prime / `2.07×` Perf**, Phase 7 Grade **`2.01×` / `2.14×`**, GTAO **`1.99×` / `2.00×`**, Kawase Bloom (`RGBA16F`) **`1.63×` + half RAM bandwidth (`3.68 → 1.84 MiB`)**.
+  2. **Bit-Exact 3-Instruction TAA 1/8 Blend (`URHADD(h, UHADD(h, UHADD(c, h)))`):** Exhaustively proved **0/255 max error and +0.000 bias** over all 65,536 byte pairs — **`1.21×` Prime / `1.24×` Perf** full TAA speedup replacing 10 widening/narrowing instructions!
+  3. **`DC ZVA` (64B Zero-Line Clear):** **`1.99×` Prime / `2.21×` Perf** on 720p FB/Z clear (`216.5 GB/s` single-core!), **`2.84×`** in DRAM (`156 GB/s`).
+  4. **`FDIV.4S` Beats 1-NR `v_rcp` & 0-NR `FRECPE (AH=1)`:** `FDIV.4S` (`8.00c` lat, `1.02 c/4` Prime, `1.50 c/4` Perf, **0 ULP exact**) strictly beats `FRECPE+FRECPS+FMUL` (`11.00c` lat, `2.00 c/4` Perf, 3 ULP)! And 0-NR `FRECPE (AH=1)` is `3.00c` lat (`11.7-bit`, 99.53% exact for ACES/CAS).
+  5. **4-Pixel Quad-PCF (`EXT`-shifted) + Optional FP16 ShadowMap:** **`1.87×`** (FP32) / **`2.29×` + half RAM** (FP16).
+  6. **1-Round `AESE+AESMC` Film Grain PRNG:** **`1.44×` Prime / `1.42×` Perf** vs Wang hash (`2.04` vs `2.94 c/4px`).
+  7. **`UDOT.4S` + 1-Reg `TBL` 2×2 Bilinear:** **`1.36×` Prime / `1.23×` Perf** (`max_sRGB_err = 1/255`).
+  8. **`STNP Q` Non-Temporal Stores (`1.25×` FB + hot texture re-read, `1.81×` raw DRAM store BW)** & **1-Reg `TBL` XRGB8888 Unpack/Pack (`1.21×` / `1.17×`)**.
+  9. **Empirically Proven Traps to SKIP:** `LD4/ST4.16B` (`0.86–0.90×` slower than `LDR/STR Q`), 3/4-reg `TBL` (`3×` slower than 1/2-reg `TBL`), Streaming SVE (`0.64×` slower than 4-pipe NEON + `64.7c` `SMSTART/SMSTOP`), SVE2 `LD1W` gather (`3.04 c/op`), and `EOR3` grain hash (`0.92×`).
+- **58 Machine-Verified (`as` + `objdump -d`) AArch64 32-Bit Encodings** documented in Section 4 of [oryon_isa_matrix.md](file:///home/cam/Desktop/neon-3d/docs/oryon_isa_matrix.md), ready to drop straight into `A64HexBuilder`.

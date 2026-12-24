@@ -63,6 +63,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     ST_CAM_YAW     = ST["ST_CAM_YAW"]
     ST_CAM_PITCH   = ST["ST_CAM_PITCH"]
     ST_MUZZLE_T    = ST["ST_MUZZLE_T"]
+    ST_MUZZLE_MAX  = ST["ST_MUZZLE_MAX"]
     ST_ACTION_CLIP = ST["ST_ACTION_CLIP"]
     ST_ACTION_T    = ST["ST_ACTION_T"]
     ST_SKEL_CLIP   = ST["ST_SKEL_CLIP"]
@@ -593,7 +594,8 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
 
     # 21: fps.trigger_muzzle(dur)
     b.label("sys_21")
-    b.ldr_s(0, 12, 0); st_str_s(0, ST_MUZZLE_T)
+    b.ldr_s(0, 12, 0); st_str_s(0, ST_MUZZLE_T); st_str_s(0, ST_MUZZLE_MAX)
+    b.bl("bump_muzzle_seed")
     b.movz(0, 3, w=True); st_str(0, ST_ACTION_CLIP, w=True)
     b.load_f32(0, 0.0, tmp_w=0); st_str_s(0, ST_ACTION_T); b.b("lvm_loop")
 

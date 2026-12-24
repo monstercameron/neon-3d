@@ -227,16 +227,13 @@ seam[seam_mask] = 0.50
 # Subtle soot & rubber traffic smudges
 oil_mask = np.clip((nc_stain - 0.58) * 2.4, 0.0, 0.36)
 base_c = (78.0 + nc * 48.0) * seam * (1.0 - oil_mask)
+# Subtle concrete surface variation (no repeating lane stripe on every 2m tile!)
 fl_alb = np.stack([base_c * 1.01, base_c * 0.99, base_c * 0.96], axis=-1)
 fl_ao  = np.clip(228.0 * seam - (1.0 - nc) * 36.0 - oil_mask * 35.0, 82, 255)
 # Slightly polished traffic sheen where oil/wear sits so overhead HDR lights glint realistically!
 fl_rgh = np.clip(182.0 + (1.0 - nc) * 46.0 - oil_mask * 55.0, 128, 240)
 fl_met = np.full((512, 512), 6.0, dtype=np.float32)
 fl_hgt = (nc * 0.65 + 0.35) * seam
-# Subtle worn safety-yellow range bay stripe along x=18..30
-lane_stripe = (xx >= 18) & (xx <= 30) & (nc > 0.26)
-fl_alb[lane_stripe] = np.stack([182.0 + nc[lane_stripe]*30, 146.0 + nc[lane_stripe]*22, 34.0 + nc[lane_stripe]*12], axis=-1)
-fl_rgh[lane_stripe] = 165.0
 # Scattered glinting metallic 9mm spent brass casings!
 rng_b = np.random.default_rng(909)
 for _ in range(36):
@@ -402,10 +399,10 @@ put_tile(1536, 1280, cb_alb, np.stack([cb_ao, cb_rgh, cb_met], axis=-1), cb_hgt)
 
 # 4D (1792, 1280, 256x256): Left=Riveted Structural Steel I-Beam | Right=BLAZING HDR OVERHEAD LED STRIP!
 nst = value_noise_2d(256, 256, [(24, 0.45), (6, 0.35), (2, 0.20)], seed=404)
-st_alb = np.stack([46.0 + nst * 24.0, 50.0 + nst * 24.0, 56.0 + nst * 26.0], axis=-1)
+st_alb = np.stack([52.0 + nst * 24.0, 56.0 + nst * 24.0, 62.0 + nst * 26.0], axis=-1)
 st_ao  = np.clip(218.0 - (1.0 - nst) * 32.0, 120, 255)
-st_rgh = np.clip(78.0 + (1.0 - nst) * 52.0, 48, 145)
-st_met = np.full((256, 256), 218.0, dtype=np.float32)
+st_rgh = np.clip(104.0 + (1.0 - nst) * 48.0, 74, 168)
+st_met = np.full((256, 256), 116.0, dtype=np.float32)
 st_hgt = 0.50 + nst * 0.25
 # Rivets on left half (x=0..127)
 for ry in range(16, 256, 32):
@@ -1091,11 +1088,12 @@ for sx in (-7.20, 7.20):
         add_box(sx, GY + BAY_H*0.5, cz, 0.55, BAY_H, 0.55, UV_STEEL, dynamic=False, collider=False)
 
 # 2) Corrugated Galvanized Steel Ceiling Deck + Steel I-Beam Gantry Trusses + GLOWING HDR LED FIXTURES!
-for cz in (0.5, 5.5, 10.5, 15.5, 20.5, 24.5):
+for cz in (-4.5, 0.5, 5.5, 10.5, 15.5, 20.5, 24.5):
     for cx in (-5.0, 0.0, 5.0):
-        add_box(cx, GY + BAY_H + 0.10, cz, 5.2, 0.16, 5.0, UV_CORRUG, dynamic=False, collider=False)
+        add_box(cx, GY + BAY_H + 0.10, cz, 5.2, 0.16, 5.2, UV_CORRUG, dynamic=False, collider=False)
     # Transverse dark riveted steel I-beam rafter
-    add_box(0.0, GY + BAY_H - 0.22, cz, 15.0, 0.36, 0.28, UV_STEEL, dynamic=False, collider=False)
+    if cz >= 0.0:
+        add_box(0.0, GY + BAY_H - 0.22, cz, 15.0, 0.36, 0.28, UV_STEEL, dynamic=False, collider=False)
 
 # Overhead Industrial HDR LED/Fluorescent Tube Bay Lights (bright emissive diffuser -> Kawase HDR Bloom!)
 for cz in (3.2, 8.0, 13.0, 18.0, 22.8):
@@ -1114,9 +1112,11 @@ for bx, bz, sx, sy in ((-5.4, 23.8, 3.6, 1.15), (5.4, 23.8, 3.6, 1.15), (-5.2, 1
     add_box(bx, GY + sy*0.5, bz, sx, sy, 0.82, UV_SANDBAG, dynamic=False, collider=True)
 
 # 4) Tactical Shoothouse Firing Line Booth Dividers & CQB Plywood Partitions!
-# Left & Right shooting lane partitions near player (creates authentic gun-range stall framing!)
-add_box(-2.85, GY + 1.35, 1.55, 0.14, 2.70, 1.35, UV_WOOD, dynamic=False, collider=True)
-add_box( 2.85, GY + 1.35, 1.55, 0.14, 2.70, 1.35, UV_WOOD, dynamic=False, collider=True)
+# Left & Right shooting lane partitions near player (wide enough to catch warm overhead light cleanly!)
+add_box(-3.65, GY + 1.35, 1.55, 0.16, 2.70, 1.40, UV_WOOD, dynamic=False, collider=True)
+add_box( 3.65, GY + 1.35, 1.55, 0.16, 2.70, 1.40, UV_WOOD, dynamic=False, collider=True)
+# Single crisp tactical safety firing-line strip painted across the range floor at z = 2.05!
+add_box( 0.00, GY + 0.018, 2.05, 14.4, 0.012, 0.14, UV_CINDER, dynamic=False, collider=False)
 # Tactical "LIVE FIRE / RANGE" metal safety plaques mounted on side walls & CQB partition!
 add_box(-7.38, GY + 2.35, 5.20, 0.06, 0.85, 0.85, UV_SIGN, dynamic=False, collider=False)
 add_box( 7.38, GY + 2.35, 5.20, 0.06, 0.85, 0.85, UV_SIGN, dynamic=False, collider=False)

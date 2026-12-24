@@ -199,20 +199,20 @@ function on_update(dt, elapsed)
     -- Realistic warm industrial overhead HDR bay lighting + reactive hit/explosion flare!
     if expl_flash > 0 then
         expl_flash = expl_flash - dt
-        light.set_color(1, 9.5, 4.6, 1.2)
-        light.set_color(4, 7.8, 3.8, 0.9)
+        light.set_color(1, 14.5, 6.8, 1.6)
+        light.set_color(4, 12.0, 5.4, 1.2)
     elseif hit_flash > 0 then
         hit_flash = hit_flash - dt
-        light.set_color(1, 3.6, 3.2, 2.5)
-        light.set_color(4, 4.4, 3.6, 2.2)
+        light.set_color(1, 8.2, 7.6, 6.4)
+        light.set_color(4, 8.4, 7.4, 6.0)
     elseif moon_grav == 1 then
-        local pulse = 2.6 + 1.0 * math.sin(range_time * 3.5)
-        light.set_color(1, 0.9, pulse, 4.8)
-        light.set_color(4, 1.4, 2.2, 4.4)
+        local pulse = 4.6 + 1.4 * math.sin(range_time * 3.5)
+        light.set_color(1, 1.6, pulse, 8.2)
+        light.set_color(4, 2.2, 3.8, 7.6)
     else
         -- Clean realistic warm-neutral tungsten/LED indoor range overhead fixtures!
-        light.set_color(1, 3.4, 3.1, 2.6)
-        light.set_color(4, 3.2, 2.9, 2.4)
+        light.set_color(1, 7.2, 6.8, 6.2)
+        light.set_color(4, 7.0, 6.6, 6.0)
     end
 
     -- Update swaying bullseye targets & auto-respawn knocked targets

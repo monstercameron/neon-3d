@@ -659,6 +659,9 @@ ST_BUF_ID_BASE   = 0x6F0  # u32: active trio of wl_buffer IDs (9 initially, stri
 ST_NEXT_WL_ID    = 0x6F4  # u32: strictly monotonic Wayland client object new_id allocator (spec-compliant!)
 ST_FOV_SCALE     = 0x6F8  # f32: focal_len / min(W,H) = 0.5/tan(fov/2) (1.15 showroom, 0.65 wide FPS = 75v/108h!)
 ST_FOV_SET       = 0x6FC  # u32: 1 if user passed explicit --fov <deg>
+ST_MUZZLE_SEED   = 0x750  # u32: Xorshift32 per-shot muzzle flash PRNG seed (random shape/scale/hue/sparks!)
+ST_MUZZLE_MAX    = 0x754  # f32: initial muzzle flash duration (s) for normalized temporal envelope
+ST_MUZZLE_LOCK   = 0x758  # u32: 1 if CLI --muzzle-t locked timer for deterministic headless capture
 ST_PPM_ROW       = 0x780  # 48 KiB (0x700 = ST_ITEMS_DONE line, 0x740 = ST_SLEEPERS/IDLE/MAIN_WAIT line)
 
 b = A64HexBuilder(base_va=0x00b0)
@@ -726,6 +729,9 @@ b.load_f32(0, 1.65);        st_str_s(0, ST_PLR_EYE_OFF)
 b.load_f32(0, 0.0);         st_str_s(0, ST_PLR_VY); st_str_s(0, ST_HIT_SPARK_T)
 b.load_f32(0, 0.0);         st_str_s(0, ST_BLOOM_INT); st_str_s(0, ST_CAS_AMT); st_str_s(0, ST_CA_AMT); st_str_s(0, ST_GRAIN_AMT)
 b.load_f32(0, 0.0);         st_str_s(0, ST_PLR_X); st_str_s(0, ST_PLR_X_P); st_str_s(0, ST_ACTION_T); st_str_s(0, ST_MUZZLE_T)
+b.mov_imm32(0, 0xA341316C); st_str(0, ST_MUZZLE_SEED, w=True)
+b.load_f32(0, 0.058, tmp_w=0); st_str_s(0, ST_MUZZLE_MAX)
+st_str(31, ST_MUZZLE_LOCK, w=True)
 b.load_f32(0, 0.40);        st_str_s(0, ST_PLR_Y); st_str_s(0, ST_PLR_Y_P) # standing eye height 1.65m above floor (-1.25)
 b.load_f32(0, -1.2);        st_str_s(0, ST_PLR_Z); st_str_s(0, ST_PLR_Z_P)
 b.load_f32(0, 0.85);        st_str_s(0, ST_GTAO_STR)
@@ -772,6 +778,7 @@ b.cmp_imm(2, ord('y'), w=True); b.bcc("eq", "arg_yaw")
 b.cmp_imm(2, ord('d'), w=True); b.bcc("eq", "arg_chk_d")
 b.cmp_imm(2, ord('f'), w=True); b.bcc("eq", "arg_chk_f")
 b.cmp_imm(2, ord('l'), w=True); b.bcc("eq", "arg_chk_l")
+b.cmp_imm(2, ord('m'), w=True); b.bcc("eq", "arg_chk_m")
 b.cmp_imm(2, ord('a'), w=True); b.bcc("eq", "arg_chk_a")
 b.cmp_imm(2, ord('t'), w=True); b.bcc("ne", "arg_next")
 b.ldrb_u(3, 10, 3)
@@ -920,14 +927,35 @@ b.label("arg_grain")
 b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
 b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
 b.bl("parse_f32"); st_str_s(0, ST_GRAIN_AMT); b.b("arg_next")
+b.label("arg_chk_m")
+b.ldrb_u(3, 10, 9); b.cmp_imm(3, ord('s'), w=True); b.bcc("eq", "arg_muzzle_seed")
+b.b("arg_muzzle_t")
+
+b.label("arg_muzzle_t")
+b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
+b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
+b.bl("parse_f32"); st_str_s(0, ST_MUZZLE_T)
+b.load_f32(1, 0.058, tmp_w=0); b.fmax(1, 0, 1); st_str_s(1, ST_MUZZLE_MAX)
+b.movz(0, 1, w=True); st_str(0, ST_MUZZLE_LOCK, w=True)
+b.movz(0, 3, w=True); st_str(0, ST_ACTION_CLIP, w=True) # show P320 blowback fire pose!
+b.load_f32(0, 0.025, tmp_w=0); st_str_s(0, ST_ACTION_T)
+b.b("arg_next")
+
+b.label("arg_muzzle_seed")
+b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
+b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
+b.bl("parse_f32"); b.fcvtzs_w_s(0, 0)
+b.mov_imm32(1, 0x9E3779B9); b.mul(0, 0, 1, w=True); b.add_imm(0, 0, 137, w=True)
+st_str(0, ST_MUZZLE_SEED, w=True); b.b("arg_next")
+
 b.label("arg_fx_ultra")
 b.movz(0, 1, w=True)
 st_str(0, ST_LIGHTS_ON, w=True); st_str(0, ST_EMISSIVE_ON, w=True)
 st_str(0, ST_GTAO_ON, w=True);   st_str(0, ST_BLOOM_ON, w=True)
-b.load_f32(0, 0.42, tmp_w=0); st_str_s(0, ST_BLOOM_INT)
+b.load_f32(0, 0.56, tmp_w=0); st_str_s(0, ST_BLOOM_INT)
 b.load_f32(0, 0.50, tmp_w=0); st_str_s(0, ST_CAS_AMT)
 b.load_f32(0, 0.16, tmp_w=0); st_str_s(0, ST_CA_AMT)
-b.load_f32(0, 0.30, tmp_w=0); st_str_s(0, ST_GRAIN_AMT)
+b.load_f32(0, 0.28, tmp_w=0); st_str_s(0, ST_GRAIN_AMT)
 b.b("arg_next")
 
 b.label("arg_fps")
@@ -1361,7 +1389,10 @@ b.b("keys_done")
 # --- FIRST-PERSON PLAYER CONTROLLER (--fps): WASD Move, Shift Sprint, Ctrl Crouch, Space Jump, Arrows Aim, Fire/Reload! ---
 b.label("fps_ctrl_upd")
 # 1) Decay muzzle flash + impact spark timers & advance one-shot Fire/Reload animation timer (dt in s0!)
+st_ldr(6, ST_MUZZLE_LOCK, w=True); b.cbnz(6, "fps_muz_locked")
 st_ldr_s(3, ST_MUZZLE_T); b.fsub(3, 3, 0); b.load_f32(4, 0.0, tmp_w=6); b.fmax(3, 3, 4); st_str_s(3, ST_MUZZLE_T)
+b.label("fps_muz_locked")
+b.load_f32(4, 0.0, tmp_w=6)
 st_ldr_s(3, ST_HIT_SPARK_T); b.fsub(3, 3, 0); b.fmax(3, 3, 4); st_str_s(3, ST_HIT_SPARK_T)
 st_ldr(6, ST_ACTION_CLIP, w=True); b.cbz(6, "fps_no_act")
 st_ldr_s(3, ST_ACTION_T); b.fadd(3, 3, 0); st_str_s(3, ST_ACTION_T)
@@ -2701,7 +2732,7 @@ emit_ecs_jolt_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, {
     "ST_CAM_COSP": ST_CAM_COSP, "ST_CAM_SINP": ST_CAM_SINP,
     "ST_SINY": ST_SINY, "ST_COSY": ST_COSY,
     "ST_HIT_SPARK_T": ST_HIT_SPARK_T, "ST_HIT_X": ST_HIT_X, "ST_HIT_Y": ST_HIT_Y, "ST_HIT_Z": ST_HIT_Z,
-    "ST_MUZZLE_T": ST_MUZZLE_T, "ST_ACTION_CLIP": ST_ACTION_CLIP, "ST_ACTION_T": ST_ACTION_T,
+    "ST_MUZZLE_T": ST_MUZZLE_T, "ST_MUZZLE_MAX": ST_MUZZLE_MAX, "ST_ACTION_CLIP": ST_ACTION_CLIP, "ST_ACTION_T": ST_ACTION_T,
     "ST_NOODLE_VERTS": ST_NOODLE_VERTS, "ST_LAST_HIT_ID": ST_LAST_HIT_ID, "ST_LUA_ON": ST_LUA_ON,
 }, OFF_VERTS)
 
@@ -2716,7 +2747,7 @@ emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, {
     "ST_PLR_X": ST_PLR_X, "ST_PLR_Y": ST_PLR_Y, "ST_PLR_Z": ST_PLR_Z,
     "ST_PLR_VY": ST_PLR_VY, "ST_PLR_GND": ST_PLR_GND,
     "ST_CAM_YAW": ST_CAM_YAW, "ST_CAM_PITCH": ST_CAM_PITCH,
-    "ST_MUZZLE_T": ST_MUZZLE_T, "ST_ACTION_CLIP": ST_ACTION_CLIP, "ST_ACTION_T": ST_ACTION_T,
+    "ST_MUZZLE_T": ST_MUZZLE_T, "ST_MUZZLE_MAX": ST_MUZZLE_MAX, "ST_ACTION_CLIP": ST_ACTION_CLIP, "ST_ACTION_T": ST_ACTION_T,
     "ST_SKEL_CLIP": ST_SKEL_CLIP, "ST_KEY_MASK": ST_KEY_MASK,
     "ST_HIT_SPARK_T": ST_HIT_SPARK_T, "ST_HIT_X": ST_HIT_X, "ST_HIT_Y": ST_HIT_Y, "ST_HIT_Z": ST_HIT_Z,
 })
@@ -2826,53 +2857,79 @@ b.load_f32(2, 0.0, tmp_w=0); b.str_s(2, 11, 40)
 b.load_f32(2, 4.5, tmp_w=0); b.str_s(2, 11, 44)
 
 # 3) Project each light's 3D bounding sphere into 64x64 screen tiles -> set bit (1<<k) in OFF_TILE_LMASK!
-# In --fps mode, place dramatic shooting-range lighting + blazing HDR Muzzle Flash on Light 0 when firing!
+# In --fps mode, place realistic indoor overhead shoothouse HDR bay lighting + randomized HDR Muzzle Flash on Light 0!
 st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "utl_proj_start")
 st_ldr_s(0, ST_MUZZLE_T); b.fcmp_zero(0); b.bcc("le", "utl_fps_nomuz")
-# Blazing HDR Muzzle Flash right in front of the P320 barrel!
+# Blazing Randomized HDR Muzzle Bounce Light right in front of the P320 barrel!
+st_ldr_s(7, ST_MUZZLE_MAX); b.load_f32(8, 0.001, tmp_w=0); b.fmax(7, 7, 8)
+b.fdiv(7, 0, 7); b.load_f32(8, 1.0, tmp_w=0); b.fmin(7, 7, 8) # s7 = env [0..1]
+b.fsqrt(8, 7); b.fmul(7, 7, 8)                                # s7 = env^1.5 crisp nonlinear flash decay!
+# Extract 3 deterministic per-shot random floats [0..1) from ST_MUZZLE_SEED -> s8(int), s9(hue), s10(jit)
+st_ldr(2, ST_MUZZLE_SEED, w=True)
+b.movz(3, 0xFFFF, w=True); b.load_f32(11, 1.0/65536.0, tmp_w=0)
+b.and_reg(4, 2, 3, w=True); b.scvtf_s_w(8, 4); b.fmul(8, 8, 11)               # r_int0 [0..1)
+b.lsr_imm(4, 2, 16, w=True); b.scvtf_s_w(9, 4); b.fmul(9, 9, 11)              # r_hue  [0..1)
+b.lsl_imm(4, 2, 7, w=True); b.eor_reg(4, 4, 2, w=True); b.and_reg(4, 4, 3, w=True); b.scvtf_s_w(10, 4); b.fmul(10, 10, 11) # r_jit
+b.load_f32(5, 0.56, tmp_w=0); b.load_f32(6, 0.72, tmp_w=0); b.fmadd(8, 8, 5, 6) # s8 = int_mul [0.72..1.28]
+b.fmul(8, 8, 7)                                                                 # s8 = env^1.5 * int_mul
+b.load_f32(5, 0.14, tmp_w=0); b.load_f32(6, -0.07, tmp_w=0); b.fmadd(10, 10, 5, 6) # s10 = jit [-0.07..+0.07]
 st_ldr_s(0, ST_PLR_X); st_ldr_s(1, ST_PLR_Y); st_ldr_s(2, ST_PLR_Z)
 st_ldr_s(3, ST_SINY);  st_ldr_s(4, ST_COSY)
-b.load_f32(5, 0.95, tmp_w=0); b.fmadd(0, 3, 5, 0); b.fmadd(2, 4, 5, 2)
-b.load_f32(5, -0.14, tmp_w=0); b.fadd(1, 1, 5)
+b.load_f32(5, 0.92, tmp_w=0); b.fadd(5, 5, 10); b.fmadd(0, 3, 5, 0); b.fmadd(2, 4, 5, 2)
+b.load_f32(5, -0.14, tmp_w=0); b.fadd(1, 1, 5); b.fadd(1, 1, 10)
 b.str_s(0, 10, 0); b.str_s(1, 10, 4); b.str_s(2, 10, 8)
-b.load_f32(5, 8.0, tmp_w=0); b.load_f32(6, 1.0/64.0, tmp_w=0); b.str_s(5, 10, 48); b.str_s(6, 10, 12)
-b.load_f32(5, 22.0, tmp_w=0); b.str_s(5, 10, 16)
-b.load_f32(5, 13.0, tmp_w=0); b.str_s(5, 10, 20)
-b.load_f32(5, 4.0, tmp_w=0);  b.str_s(5, 10, 24)
+b.load_f32(5, 10.5, tmp_w=0); b.load_f32(6, 1.0/(10.5*10.5), tmp_w=0); b.str_s(5, 10, 48); b.str_s(6, 10, 12)
+# HDR Muzzle RGB: incandescent white-gold <-> fiery amber-orange variance per shot!
+b.load_f32(5, 32.0, tmp_w=0); b.fmul(5, 5, 8); b.str_s(5, 10, 16)
+b.load_f32(5, 14.5, tmp_w=0); b.load_f32(6, 8.5, tmp_w=0); b.fmadd(5, 9, 6, 5); b.fmul(5, 5, 8); b.str_s(5, 10, 20)
+b.load_f32(5, 3.0,  tmp_w=0); b.load_f32(6, 5.5, tmp_w=0); b.fmadd(5, 9, 6, 5); b.fmul(5, 5, 8); b.str_s(5, 10, 24)
 b.load_f32(5, -2.0, tmp_w=0); b.str_s(5, 10, 28)
 b.label("utl_fps_nomuz")
-# Balanced tactical overhead bay lighting downrange (never blasting into player's face!)
+# Realistic overhead industrial shoothouse HDR bay lights (aligned cleanly under all 10 ceiling LED tubes!)
 st_ldr_s(0, ST_MUZZLE_T); b.fcmp_zero(0); b.bcc("gt", "utl_fps_l1")
-# If bullet just hit an ECS target/crate, place blazing golden-white impact spark flash at P_hit!
+# If bullet just hit an ECS target/bottle/propane, place blazing golden-white impact spark flash at P_hit!
 st_ldr_s(0, ST_HIT_SPARK_T); b.fcmp_zero(0); b.bcc("le", "utl_fps_l0std")
 st_ldr_s(0, ST_HIT_X); b.str_s(0, 10, 0)
 st_ldr_s(0, ST_HIT_Y); b.str_s(0, 10, 4)
 st_ldr_s(0, ST_HIT_Z); b.str_s(0, 10, 8)
-b.load_f32(0, 5.5, tmp_w=0); b.load_f32(1, 1.0/30.25, tmp_w=0); b.str_s(0, 10, 48); b.str_s(1, 10, 12)
-b.load_f32(0, 24.0, tmp_w=0); b.str_s(0, 10, 16)
+b.load_f32(0, 7.5, tmp_w=0); b.load_f32(1, 1.0/56.25, tmp_w=0); b.str_s(0, 10, 48); b.str_s(1, 10, 12)
+b.load_f32(0, 26.0, tmp_w=0); b.str_s(0, 10, 16)
 b.load_f32(0, 16.0, tmp_w=0); b.str_s(0, 10, 20)
 b.load_f32(0, 5.0,  tmp_w=0); b.str_s(0, 10, 24)
 b.load_f32(0, -2.0, tmp_w=0); b.str_s(0, 10, 28)
 b.b("utl_fps_l1")
 b.label("utl_fps_l0std")
-b.load_f32(0, 0.0, tmp_w=0);  b.str_s(0, 10, 0)
-b.load_f32(0, 3.6, tmp_w=0);  b.str_s(0, 10, 4)
-b.load_f32(0, 5.5, tmp_w=0);  b.str_s(0, 10, 8)
-b.load_f32(0, 2.8, tmp_w=0);  b.str_s(0, 10, 16)
-b.load_f32(0, 2.4, tmp_w=0);  b.str_s(0, 10, 20)
-b.load_f32(0, 1.9, tmp_w=0);  b.str_s(0, 10, 24)
-b.load_f32(0, -2.0, tmp_w=0); b.str_s(0, 10, 28)
+# Light 0: Foreground Firing-Line Overhead HDR Bay Light (bathes benches, glass bottles, wood stalls & P320!)
+for off_l, lx, ly, lz, lrad, lr, lg, lb in (
+    (  0,  0.0, 2.95,  3.1, 14.0,  9.2, 8.4, 7.2),
+):
+    b.load_f32(0, lx, tmp_w=0);   b.str_s(0, 10, off_l + 0)
+    b.load_f32(0, ly, tmp_w=0);   b.str_s(0, 10, off_l + 4)
+    b.load_f32(0, lz, tmp_w=0);   b.str_s(0, 10, off_l + 8)
+    b.load_f32(0, lrad, tmp_w=0); b.str_s(0, 10, off_l + 48)
+    b.load_f32(0, 1.0/(lrad*lrad), tmp_w=0); b.str_s(0, 10, off_l + 12)
+    b.load_f32(0, lr, tmp_w=0);   b.str_s(0, 10, off_l + 16)
+    b.load_f32(0, lg, tmp_w=0);   b.str_s(0, 10, off_l + 20)
+    b.load_f32(0, lb, tmp_w=0);   b.str_s(0, 10, off_l + 24)
+    b.load_f32(0, -2.0, tmp_w=0); b.str_s(0, 10, off_l + 28)
 b.label("utl_fps_l1")
-b.load_f32(0, 3.2, tmp_w=0);  b.str_s(0, 10, 64 + 4);  b.load_f32(0, 9.0, tmp_w=0);  b.str_s(0, 10, 64 + 8)
-b.load_f32(0, 1.2, tmp_w=0);  b.str_s(0, 10, 64 + 16); b.load_f32(0, 2.4, tmp_w=0);  b.str_s(0, 10, 64 + 20); b.load_f32(0, 3.4, tmp_w=0); b.str_s(0, 10, 64 + 24)
-b.load_f32(0, 3.0, tmp_w=0);  b.str_s(0, 10, 128 + 4); b.load_f32(0, 14.5, tmp_w=0); b.str_s(0, 10, 128 + 8)
-b.load_f32(0, 3.2, tmp_w=0);  b.str_s(0, 10, 128 + 16); b.load_f32(0, 1.5, tmp_w=0); b.str_s(0, 10, 128 + 20); b.load_f32(0, 0.9, tmp_w=0); b.str_s(0, 10, 128 + 24)
-b.load_f32(0, 3.4, tmp_w=0);  b.str_s(0, 10, 192 + 4); b.load_f32(0, 19.0, tmp_w=0); b.str_s(0, 10, 192 + 8)
-b.load_f32(0, 2.2, tmp_w=0);  b.str_s(0, 10, 192 + 16); b.load_f32(0, 1.4, tmp_w=0); b.str_s(0, 10, 192 + 20); b.load_f32(0, 2.8, tmp_w=0); b.str_s(0, 10, 192 + 24)
-b.load_f32(0, 3.1, tmp_w=0);  b.str_s(0, 10, 256 + 4); b.load_f32(0, 4.5, tmp_w=0);  b.str_s(0, 10, 256 + 8)
-b.load_f32(0, 1.0, tmp_w=0);  b.str_s(0, 10, 256 + 16); b.load_f32(0, 2.0, tmp_w=0); b.str_s(0, 10, 256 + 20); b.load_f32(0, 1.6, tmp_w=0); b.str_s(0, 10, 256 + 24)
-b.load_f32(0, 3.8, tmp_w=0);  b.str_s(0, 10, 320 + 4); b.load_f32(0, 12.0, tmp_w=0); b.str_s(0, 10, 320 + 8)
-b.load_f32(0, 2.8, tmp_w=0);  b.str_s(0, 10, 320 + 16); b.load_f32(0, 2.8, tmp_w=0); b.str_s(0, 10, 320 + 20); b.load_f32(0, 3.0, tmp_w=0); b.str_s(0, 10, 320 + 24)
+# Lights 1..5: Warm-neutral industrial indoor shoothouse ceiling bay lights (zero purple/disco tint!)
+for off_l, lx, ly, lz, lrad, lr, lg, lb in (
+    ( 64, -3.2, 2.95,  8.0, 14.5,  7.2, 6.8, 6.2),
+    (128,  3.2, 2.95,  8.0, 14.5,  7.6, 6.9, 5.9),
+    (192, -3.2, 2.95, 14.5, 15.0,  6.8, 6.5, 6.0),
+    (256,  3.2, 2.95, 14.5, 15.0,  7.0, 6.6, 6.0),
+    (320,  0.0, 2.95, 22.0, 16.5,  8.2, 7.5, 6.5),
+):
+    b.load_f32(0, lx, tmp_w=0);   b.str_s(0, 10, off_l + 0)
+    b.load_f32(0, ly, tmp_w=0);   b.str_s(0, 10, off_l + 4)
+    b.load_f32(0, lz, tmp_w=0);   b.str_s(0, 10, off_l + 8)
+    b.load_f32(0, lrad, tmp_w=0); b.str_s(0, 10, off_l + 48)
+    b.load_f32(0, 1.0/(lrad*lrad), tmp_w=0); b.str_s(0, 10, off_l + 12)
+    b.load_f32(0, lr, tmp_w=0);   b.str_s(0, 10, off_l + 16)
+    b.load_f32(0, lg, tmp_w=0);   b.str_s(0, 10, off_l + 20)
+    b.load_f32(0, lb, tmp_w=0);   b.str_s(0, 10, off_l + 24)
+    b.load_f32(0, -2.0, tmp_w=0); b.str_s(0, 10, off_l + 28)
 b.label("utl_proj_start")
 # Apply live Lua dynamic light overrides (light.set_pos / light.set_color) when ST_LUA_ON != 0!
 st_ldr(0, ST_LUA_ON, w=True); b.cbz(0, "utl_no_lua_ov")
@@ -3598,12 +3655,17 @@ st_ldr(1, ST_NUM_TILES, w=True)
 b.movz(0, 8, w=True); b.bl("dispatch_phase")
 b.label("rf_skip_dof")
 
+# Barrel-Anchored Randomized HDR Muzzle Flash Shader (runs right before Kawase HDR Bloom Stage 0!)
+b.bl("draw_hdr_muzzle_flash")
+
 # Phase 10: Parallel 3-Level 4-Wide NEON Dual-Filter Kawase HDR Bloom Pyramid (4-row strips = 4x fewer atomics!)
 st_ldr(0, ST_BLOOM_ON, w=True); b.cbz(0, "rf_skip_bloom")
 # Stage 0: Extract + 2x2 downsample -> OFF_BLOOM_0 (ceil((H/2)/4) 4-row chunks!)
 b.movz(0, 0, w=True); st_str(0, ST_BLOOM_STAGE, w=True)
 st_ldr(2, ST_RENDER_H, w=True); b.lsr_imm(1, 2, 1, w=True); b.add_imm(1, 1, 3, w=True); b.lsr_imm(1, 1, 2, w=True)
 b.movz(0, 10, w=True); b.bl("dispatch_phase")
+# Inject true >1.0 linear HDR muzzle flash energy directly into OFF_BLOOM_0 before Stages 1..4 Kawase blur!
+b.bl("splat_hdr_muzzle_bloom")
 # Stage 1: Kawase 5-tap downsample OFF_BLOOM_0 -> OFF_BLOOM_1 (ceil((H/4)/4) chunks)
 b.movz(0, 1, w=True); st_str(0, ST_BLOOM_STAGE, w=True)
 st_ldr(2, ST_RENDER_H, w=True); b.lsr_imm(1, 2, 2, w=True); b.add_imm(1, 1, 3, w=True); b.lsr_imm(1, 1, 2, w=True)
@@ -5316,7 +5378,7 @@ KI(2, 0)                                                                # v2 = l
 K(0, 0.18); b.vfcmge(0, 0, 24); b.umaxv_4s(1, 0); b.fmov_w_s(1, 1); b.cbz(1, "p4q_em_visor")
 b.vfadd(1, 20, 21); b.vfadd(1, 1, 22); K(2, 2.0); b.vfcmge(1, 1, 2); b.vand(1, 1, 0) # rule 1
 K(2, 0.55); b.vfcmge(2, 20, 2); K(3, 0.035); b.vfcmge(3, 3, 21); b.vand(2, 2, 3); b.vand(2, 2, 0); b.vbic(2, 2, 1) # rule 2
-K(3, 3.2); b.vand(3, 3, 1); K(7, 1.35); b.vand(7, 7, 2); b.vorr(3, 3, 7); b.vorr(2, 2, 1)
+K(3, 5.5); b.vand(3, 3, 1); K(7, 1.35); b.vand(7, 7, 2); b.vorr(3, 3, 7); b.vorr(2, 2, 1)
 b.vfmla(4, 20, 3); b.vfmla(5, 21, 3); b.vfmla(6, 22, 3)
 b.label("p4q_em_visor")
 st_ldr(1, ST_FPS_ON, w=True); b.cbnz(1, "p4q_no_em"); st_ldr(1, ST_SKEL_ON, w=True); b.cbz(1, "p4q_no_em")
@@ -7442,7 +7504,8 @@ st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "wl_next")
 # Left-click Fire P320: trigger Clip 3 (Fire blowback) + HDR Muzzle Flash + subtle pitch recoil + Jolt Ballistic Raycast!
 b.movz(2, 3, w=True); st_str(2, ST_ACTION_CLIP, w=True)
 b.load_f32(0, 0.0, tmp_w=2);   st_str_s(0, ST_ACTION_T)
-b.load_f32(0, 0.065, tmp_w=2); st_str_s(0, ST_MUZZLE_T)
+b.load_f32(0, 0.058, tmp_w=2); st_str_s(0, ST_MUZZLE_T); st_str_s(0, ST_MUZZLE_MAX)
+b.bl("bump_muzzle_seed")
 b.stp_pre(10, 11, 31, -16); b.stp_pre(14, 15, 31, -16)
 b.load_f32(0, 22.0, tmp_w=2); b.bl("ecs_fire_raycast")
 b.ldp_post(14, 15, 31, 16); b.ldp_post(10, 11, 31, 16)
@@ -7506,7 +7569,8 @@ st_str(31, ST_PLR_GND, w=True); b.b("wl_next")
 b.label("wl_k_sp_fire")
 b.movz(2, 3, w=True); st_str(2, ST_ACTION_CLIP, w=True)
 b.load_f32(0, 0.0, tmp_w=2);   st_str_s(0, ST_ACTION_T)
-b.load_f32(0, 0.065, tmp_w=2); st_str_s(0, ST_MUZZLE_T)
+b.load_f32(0, 0.058, tmp_w=2); st_str_s(0, ST_MUZZLE_T); st_str_s(0, ST_MUZZLE_MAX)
+b.bl("bump_muzzle_seed")
 st_ldr_s(0, ST_CAM_PITCH); b.load_f32(1, 0.028, tmp_w=2); b.fsub(0, 0, 1); st_str_s(0, ST_CAM_PITCH)
 b.b("wl_next")
 # F5 (63) -> Hot-Reload Lua! | X (45) / Backspace (14) / T (20) -> forward to Lua when active, else built-in!
@@ -7703,6 +7767,350 @@ b.ldrb_u(6, 4, 0); b.ldrb_u(7, 5, 0); b.cmp_reg(6, 7, w=True); b.bcc("ne", "seq_
 b.cbz(6, "seq_yes"); b.add_imm(4, 4, 1); b.add_imm(5, 5, 1); b.b("seq_lp")
 b.label("seq_yes"); b.movz(3, 1, w=True); b.ret()
 b.label("seq_no");  b.movz(3, 0, w=True); b.ret()
+
+# =========================================================================
+# Randomized Tasteful HDR Gun Muzzle Flash Shader (pure AArch64, zero-cost when idle!)
+#   1) bump_muzzle_seed: Xorshift32 per-shot PRNG advance
+#   2) draw_hdr_muzzle_flash: Barrel-crown projected, depth-tested Chebyshev flame petals
+#      + incandescent white-gold core + 6 flying radial powder-spark embers (before Bloom!)
+#   3) splat_hdr_muzzle_bloom: Direct >1.0 linear HDR energy splat into OFF_BLOOM_0
+#      right before Kawase Stages 1..4 for photographic optical lens halation!
+# =========================================================================
+b.label("bump_muzzle_seed")
+st_ldr(0, ST_MUZZLE_SEED, w=True)
+b.cbnz(0, "bms_ok")
+b.mov_imm32(0, 0xA341316C)
+b.label("bms_ok")
+b.lsl_imm(1, 0, 13, w=True); b.eor_reg(0, 0, 1, w=True)
+b.lsr_imm(1, 0, 17, w=True); b.eor_reg(0, 0, 1, w=True)
+b.lsl_imm(1, 0, 5, w=True);  b.eor_reg(0, 0, 1, w=True)
+st_str(0, ST_MUZZLE_SEED, w=True)
+b.ret()
+
+def emit_xorshift_f32(w_seed, s_dst, w_tmp=16):
+    """Advance Xorshift32 in w_seed and produce uniform float in [0, 1) -> s_dst."""
+    b.lsl_imm(w_tmp, w_seed, 13, w=True); b.eor_reg(w_seed, w_seed, w_tmp, w=True)
+    b.lsr_imm(w_tmp, w_seed, 17, w=True); b.eor_reg(w_seed, w_seed, w_tmp, w=True)
+    b.lsl_imm(w_tmp, w_seed, 5, w=True);  b.eor_reg(w_seed, w_seed, w_tmp, w=True)
+    b.lsr_imm(w_tmp, w_seed, 16, w=True)
+    b.scvtf_s_w(s_dst, w_tmp)
+    b.load_f32(15, 1.0 / 65536.0, tmp_w=w_tmp)
+    b.fmul(s_dst, s_dst, 15)
+
+b.label("draw_hdr_muzzle_flash")
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "dmf_fast_ret")
+st_ldr_s(0, ST_MUZZLE_T); b.fcmp_zero(0); b.bcc("gt", "dmf_go")
+b.label("dmf_fast_ret")
+b.ret()
+
+b.label("dmf_go")
+b.stp_pre(29, 30, 31, -16)
+b.stp_pre(20, 21, 31, -16)
+b.stp_pre(22, 23, 31, -16)
+b.stp_pre(24, 25, 31, -16)
+b.stp_pre(26, 28, 31, -16)
+
+# Normalized temporal envelope env = clamp(ST_MUZZLE_T / ST_MUZZLE_MAX, 0, 1) -> s14
+st_ldr_s(1, ST_MUZZLE_MAX); b.load_f32(2, 0.001, tmp_w=0); b.fmax(1, 1, 2)
+b.fdiv(14, 0, 1); b.load_f32(30, 1.0, tmp_w=0); b.fmin(14, 14, 30)
+b.load_f32(31, 0.0, tmp_w=0)
+
+# Active framebuffer ptr (exact same selection as Phase 10 Stage 0!) -> x20
+st_ldr(20, ST_FB_PTR)
+st_ldr(0, ST_DOF_ON, w=True); b.cbnz(0, "dmf_fb_tmp")
+st_ldr(0, ST_GTAO_ON, w=True); b.cbz(0, "dmf_fb_ok")
+st_ldr(0, ST_CAS_AMT, w=True); st_ldr(1, ST_CA_AMT, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "dmf_fb_ok")
+b.label("dmf_fb_tmp")
+st_ldr(20, ST_DOF_TMP)
+b.label("dmf_fb_ok")
+st_ldr(21, ST_DEPTH_PTR)
+st_ldr(22, ST_RENDER_W, w=True)
+st_ldr(23, ST_RENDER_H, w=True)
+st_ldr(24, ST_STRIDE, w=True)
+
+# Pull per-shot PRNG seed into w10 (preserved in x10 across fast_sincos? Save to x12!)
+st_ldr(12, ST_MUZZLE_SEED, w=True)
+b.cbnz(12, "dmf_sd_ok"); b.mov_imm32(12, 0xA341316C)
+b.label("dmf_sd_ok")
+
+# 1) Random star rotation angle theta0 in [0 .. 2*pi) -> cos_t (s19), sin_t (s20)
+emit_xorshift_f32(12, 0)
+b.load_f32(1, 6.2831853, tmp_w=0); b.fmul(0, 0, 1)
+b.stp_pre(12, 13, 31, -16)
+b.bl("fast_sincos") # s0 = sin(theta0), s1 = cos(theta0)
+b.ldp_post(12, 13, 31, 16)
+b.fmov_s_s(20, 0); b.fmov_s_s(19, 1)
+
+# 2) Random scale [0.76..1.30] * 0.145 * H * (0.55 + 0.45*env) -> R_shot (s13), inv_R (s18)
+emit_xorshift_f32(12, 2)
+b.load_f32(3, 0.54, tmp_w=0); b.load_f32(4, 0.76, tmp_w=0); b.fmadd(2, 2, 3, 4) # [0.76..1.30]
+b.load_f32(3, 0.45, tmp_w=0); b.load_f32(4, 0.55, tmp_w=0); b.fmadd(3, 14, 3, 4) # temporal shrink
+b.fmul(2, 2, 3)
+b.scvtf_s_w(3, 23); b.load_f32(4, 0.142, tmp_w=0); b.fmul(3, 3, 4)
+b.fmul(13, 2, 3) # s13 = R_shot (pixels)
+b.load_f32(4, 16.0, tmp_w=0); b.fmax(13, 13, 4)
+b.fdiv(18, 30, 13) # s18 = 1 / R_shot
+
+# 3) Random peak intensity [0.78..1.35] * env^1.25 -> s24
+emit_xorshift_f32(12, 2)
+b.load_f32(3, 0.57, tmp_w=0); b.load_f32(4, 0.78, tmp_w=0); b.fmadd(24, 2, 3, 4)
+b.fsqrt(3, 14); b.fmul(3, 14, 3) # env^1.5 crisp flash pop!
+b.fmul(24, 24, 3)
+
+# 4) Random Chebyshev flame-petal weights: w4 [0.20..0.46] -> s21, w5 [0.10..0.38] -> s22, w3 [0.06..0.24] -> s23
+emit_xorshift_f32(12, 2); b.load_f32(3, 0.26, tmp_w=0); b.load_f32(4, 0.20, tmp_w=0); b.fmadd(21, 2, 3, 4)
+emit_xorshift_f32(12, 2); b.load_f32(3, 0.28, tmp_w=0); b.load_f32(4, 0.10, tmp_w=0); b.fmadd(22, 2, 3, 4)
+emit_xorshift_f32(12, 2); b.load_f32(3, 0.18, tmp_w=0); b.load_f32(4, 0.06, tmp_w=0); b.fmadd(23, 2, 3, 4)
+
+# 5) Random flame color temperature shift [0..1) -> jet_G (s25), jet_B (s26)
+emit_xorshift_f32(12, 2)
+b.load_f32(3, 1.9, tmp_w=0);  b.load_f32(4, 2.5, tmp_w=0);  b.fmadd(25, 2, 3, 4) # [2.5..4.4]
+b.load_f32(3, 0.65, tmp_w=0); b.load_f32(4, 0.32, tmp_w=0); b.fmadd(26, 2, 3, 4) # [0.32..0.97]
+
+# 6) Aspect-ratio-invariant SIG P320 muzzle crown projection + subtle random jitter + recoil kick -> (cx=s16, cy=s17)
+# Measured exact P320 crown in camera space: (0.155, -0.165, 0.955) with 1.50x viewmodel focal!
+emit_xorshift_f32(12, 2); b.load_f32(3, 0.014, tmp_w=0); b.load_f32(4, -0.007, tmp_w=0); b.fmadd(2, 2, 3, 4)
+emit_xorshift_f32(12, 5); b.load_f32(3, 0.014, tmp_w=0); b.load_f32(4, -0.007, tmp_w=0); b.fmadd(5, 5, 3, 4)
+st_ldr_s(6, ST_FOCAL_X); st_ldr_s(7, ST_FOCAL_Y); st_ldr_s(8, ST_CX); st_ldr_s(9, ST_CY)
+b.load_f32(3, 0.24346, tmp_w=0); b.fadd(3, 3, 2); b.fmadd(16, 3, 6, 8)         # cx = CX + (0.2435+jit)*FX
+b.load_f32(3, 0.25200, tmp_w=0); b.fadd(3, 3, 5)
+b.load_f32(4, -0.026, tmp_w=0);  b.fmadd(3, 14, 4, 3); b.fmadd(17, 3, 7, 9)    # cy = CY + (0.252+jit-0.026*env)*FY
+
+# Bounding box [x0..x1) x [y0..y1) clamped to [0..W) x [0..H)
+b.fsub(0, 16, 13); b.fcvtzs_w_s(25, 0); b.cmp_imm(25, 0, w=True); b.csel(25, 31, 25, 11, w=True)
+b.fadd(0, 16, 13); b.fcvtzs_w_s(26, 0); b.add_imm(26, 26, 1, w=True); b.cmp_reg(26, 22, w=True); b.csel(26, 22, 26, 12, w=True)
+b.fsub(0, 17, 13); b.fcvtzs_w_s(14, 0); b.cmp_imm(14, 0, w=True); b.csel(14, 31, 14, 11, w=True)
+b.fadd(0, 17, 13); b.fcvtzs_w_s(28, 0); b.add_imm(28, 28, 1, w=True); b.cmp_reg(28, 23, w=True); b.csel(28, 23, 28, 12, w=True)
+
+b.load_f32(27, 1.0 / 255.0, tmp_w=0)
+b.load_f32(28, 0.91, tmp_w=0) # depth front-sight occlusion plane
+b.load_f32(29, 0.18, tmp_w=0) # subtle glare wrap over foreground sight
+
+# --- Main Barrel-Anchored Chebyshev Gas-Jet & Incandescent Core Pixel Loop ---
+b.label("dmf_y_lp")
+b.cmp_reg(14, 28, w=True); b.bcc("ge", "dmf_sparks")
+b.mul(9, 14, 24) # row byte offset = py * stride
+b.add_reg(10, 20, 9) # x10 = fb row ptr
+b.add_reg(11, 21, 9) # x11 = depth row ptr
+b.scvtf_s_w(0, 14); b.fsub(0, 0, 17) # s0 = dy = py - cy (constant for whole row!)
+b.mov(15, 25, w=True) # px = x0
+
+b.label("dmf_x_lp")
+b.cmp_reg(15, 26, w=True); b.bcc("ge", "dmf_y_next")
+b.scvtf_s_w(1, 15); b.fsub(1, 1, 16) # s1 = dx = px - cx
+# r2_px = dx^2 + dy^2; r_norm = sqrt(r2_px) * inv_R; skip if r_norm >= 1.0
+b.fmul(2, 1, 1); b.fmadd(2, 0, 0, 2)
+b.load_f32(3, 1e-4, tmp_w=0); b.fadd(2, 2, 3)
+b.fsqrt(3, 2) # s3 = r_px
+b.fmul(4, 3, 18) # s4 = r_norm [0..1]
+b.fcmp(4, 30); b.bcc("ge", "dmf_x_next")
+
+# Rotated unit radial direction (u, v) = rot(-theta0) * (dx/r_px, dy/r_px)
+b.fdiv(5, 30, 3) # 1 / r_px
+b.fmul(6, 1, 5); b.fmul(7, 0, 5) # ux, uy
+b.fmul(8, 6, 19); b.fmadd(8, 7, 20, 8) # u = ux*cos + uy*sin
+b.fmul(9, 7, 19); b.fmsub(9, 6, 20, 9) # v = uy*cos - ux*sin
+
+# Chebyshev jagged multi-petal gas-jet profile (ZERO trig calls!)
+# c2 = 2*u^2 - 1; c4 = 2*c2^2 - 1 (4-lobe bore cross!)
+b.fmul(5, 8, 8) # u2
+b.fadd(6, 5, 5); b.fsub(6, 6, 30) # c2
+b.fmul(7, 6, 6); b.fadd(7, 7, 7); b.fsub(7, 7, 30) # c4
+b.fmax(7, 7, 31) # max(0, c4)
+# c5 = u * (16*u^4 - 20*u^2 + 5) (5-lobe supersonic flame spikes!)
+b.fmul(6, 5, 5) # u4
+b.load_f32(10, 16.0, tmp_w=0); b.fmul(6, 6, 10)
+b.load_f32(10, -20.0, tmp_w=0); b.fmadd(6, 5, 10, 6)
+b.load_f32(10, 5.0, tmp_w=0); b.fadd(6, 6, 10); b.fmul(6, 6, 8)
+b.fmax(6, 6, 31) # max(0, c5)
+# s3 = v * (3 - 4*v^2) (asymmetric compensator gas plume!)
+b.fmul(5, 9, 9) # v2
+b.load_f32(10, 3.0, tmp_w=0); b.load_f32(11, 4.0, tmp_w=0); b.fmsub(5, 5, 11, 10); b.fmul(5, 5, 9)
+b.fmax(5, 5, 31) # max(0, s3)
+
+# lobe = clamp(0.32 + w4*c4 + w5*c5 + w3*s3, 0.24, 1.0)
+b.load_f32(10, 0.32, tmp_w=0)
+b.fmadd(10, 21, 7, 10)
+b.fmadd(10, 22, 6, 10)
+b.fmadd(10, 23, 5, 10)
+b.fmin(10, 10, 30)
+
+# jet = max(0, 1 - r_norm / lobe)^2.5 -> sharp fiery star tongues!
+b.fdiv(5, 4, 10); b.fsub(5, 30, 5); b.fmax(5, 5, 31)
+b.fmul(6, 5, 5); b.fsqrt(7, 5); b.fmul(6, 6, 7) # s6 = jet
+
+# core = max(0, 1 - r_norm * 2.9)^3 -> blazing incandescent white-gold bore plasma!
+b.load_f32(7, 2.9, tmp_w=0); b.fmsub(7, 4, 7, 30); b.fmax(7, 7, 31)
+b.fmul(8, 7, 7); b.fmul(7, 8, 7) # s7 = core
+
+# halo = (1 - r_norm)^2 * 0.26 -> soft volumetric powder-gas corona!
+b.fsub(8, 30, 4); b.fmul(8, 8, 8); b.load_f32(9, 0.26, tmp_w=0); b.fmul(8, 8, 9) # s8 = halo
+
+# Depth test vs ST_DEPTH_PTR (respect P320 front sight/slide in front of muzzle crown!)
+b.lsl_imm(0, 15, 2) # byte x offset
+b.ldr_reg(1, 11, 0, w=True); b.fmov_s_w(9, 1) # s9 = z_pixel
+b.fcmp(9, 28); b.fcsel(9, 30, 29, 10) # occ = 1.0 if z >= 0.91 else 0.18
+b.fmul(9, 9, 24) # s9 = occ * hdr_scale
+
+# Additive linear HDR RGB -> (s10=R, s11=G, s12=B)
+b.load_f32(10, 16.0, tmp_w=1); b.fmul(10, 7, 10); b.load_f32(15, 6.8, tmp_w=1); b.fmadd(10, 6, 15, 10)
+b.load_f32(15, 2.2, tmp_w=1);  b.fmadd(10, 8, 15, 10); b.fmul(10, 10, 9)
+
+b.load_f32(11, 13.5, tmp_w=1); b.fmul(11, 7, 11); b.fmadd(11, 6, 25, 11)
+b.load_f32(15, 0.95, tmp_w=1); b.fmadd(11, 8, 15, 11); b.fmul(11, 11, 9)
+
+b.load_f32(12, 7.6, tmp_w=1);  b.fmul(12, 7, 12); b.fmadd(12, 6, 26, 12)
+b.load_f32(15, 0.18, tmp_w=1); b.fmadd(12, 8, 15, 12); b.fmul(12, 12, 9)
+
+# Load existing XRGB8888 pixel, linearize c^2, add HDR flash, ACES Filmic -> sqrt -> store!
+b.ldr_reg(1, 10, 0, w=True) # w1 = XRGB8888
+b.movz(2, 255, w=True)
+# R
+b.lsr_imm(3, 1, 16, w=True); b.and_reg(3, 3, 2, w=True); b.scvtf_s_w(5, 3); b.fmul(5, 5, 27); b.fmul(5, 5, 5); b.fadd(10, 10, 5)
+# G
+b.lsr_imm(3, 1, 8, w=True);  b.and_reg(3, 3, 2, w=True); b.scvtf_s_w(5, 3); b.fmul(5, 5, 27); b.fmul(5, 5, 5); b.fadd(11, 11, 5)
+# B
+b.and_reg(3, 1, 2, w=True);  b.scvtf_s_w(5, 3); b.fmul(5, 5, 27); b.fmul(5, 5, 5); b.fadd(12, 12, 5)
+
+# ACES Filmic + sqrt gamma pack for R(s10), G(s11), B(s12)
+b.mov_imm32(4, 0xFF000000)
+for s_ch, sh in ((10, 16), (11, 8), (12, 0)):
+    b.load_f32(5, 2.51, tmp_w=2); b.load_f32(6, 0.03, tmp_w=2); b.fmadd(5, s_ch, 5, 6); b.fmul(5, s_ch, 5)
+    b.load_f32(6, 2.43, tmp_w=2); b.load_f32(7, 0.59, tmp_w=2); b.fmadd(6, s_ch, 6, 7); b.load_f32(7, 0.14, tmp_w=2); b.fmadd(6, s_ch, 6, 7)
+    b.fdiv(5, 5, 6); b.fmin(5, 5, 30); b.fmax(5, 5, 31); b.fsqrt(5, 5)
+    b.load_f32(6, 255.0, tmp_w=2); b.fmul(5, 5, 6); b.fcvtzs_w_s(3, 5)
+    if sh: b.lsl_imm(3, 3, sh, w=True)
+    b.orr_reg(4, 4, 3, w=True)
+b.str_reg(4, 10, 0, w=True)
+
+b.label("dmf_x_next")
+b.add_imm(15, 15, 1, w=True); b.b("dmf_x_lp")
+b.label("dmf_y_next")
+b.add_imm(14, 14, 1, w=True); b.b("dmf_y_lp")
+
+# --- 6 Randomized Flying Burnt-Powder Radial Micro-Spark Embers! ---
+b.label("dmf_sparks")
+# Reload env -> s14 for outward spark flight!
+st_ldr_s(0, ST_MUZZLE_T); st_ldr_s(1, ST_MUZZLE_MAX); b.load_f32(2, 0.001, tmp_w=0); b.fmax(1, 1, 2)
+b.fdiv(14, 0, 1); b.fmin(14, 14, 30)
+b.movz(15, 0, w=True) # k = 0..5 sparks
+b.label("dmf_sp_lp")
+b.cmp_imm(15, 6, w=True); b.bcc("hs", "dmf_ret")
+emit_xorshift_f32(12, 0); b.load_f32(1, 6.2831853, tmp_w=0); b.fmul(0, 0, 1) # random spark angle
+b.stp_pre(12, 15, 31, -16)
+b.bl("fast_sincos") # s0=sin, s1=cos
+b.ldp_post(12, 15, 31, 16)
+b.fmov_s_s(5, 0); b.fmov_s_s(6, 1)
+emit_xorshift_f32(12, 2) # random radial offset [0..1)
+# dist = R_shot * (0.38 + 0.68*(1 - env) + 0.55*r2)
+b.fsub(3, 30, 14); b.load_f32(4, 0.68, tmp_w=0); b.fmul(3, 3, 4)
+b.load_f32(4, 0.55, tmp_w=0); b.fmadd(3, 2, 4, 3); b.load_f32(4, 0.38, tmp_w=0); b.fadd(3, 3, 4)
+b.fmul(3, 3, 13) # pixel radius
+b.fmadd(7, 6, 3, 16); b.fcvtzs_w_s(0, 7) # sx
+b.fmadd(8, 5, 3, 17); b.fcvtzs_w_s(1, 8) # sy
+# Bounds check [1..W-2] x [1..H-2]
+b.cmp_imm(0, 1, w=True); b.bcc("lt", "dmf_sp_n")
+b.sub_imm(2, 22, 2, w=True); b.cmp_reg(0, 2, w=True); b.bcc("gt", "dmf_sp_n")
+b.cmp_imm(1, 1, w=True); b.bcc("lt", "dmf_sp_n")
+b.sub_imm(2, 23, 2, w=True); b.cmp_reg(1, 2, w=True); b.bcc("gt", "dmf_sp_n")
+# Write crisp 2x2 glowing incandescent amber-gold ember spark (respecting depth!)
+b.mul(3, 1, 24); b.add_reg(3, 3, 0, lsl=2)
+b.ldr_reg(4, 21, 3, w=True); b.fmov_s_w(9, 4); b.fcmp(9, 28); b.bcc("lt", "dmf_sp_n")
+b.mov_imm32(5, 0xFFFFE6A8) # blazing bright gold-white ember core!
+b.mov_imm32(6, 0xFFFF9E38) # warm amber spark tail!
+b.add_reg(7, 20, 3)
+b.str_u(5, 7, 0, w=True); b.str_u(6, 7, 4, w=True)
+b.add_reg(7, 7, 24); b.str_u(6, 7, 0, w=True)
+b.label("dmf_sp_n")
+b.add_imm(15, 15, 1, w=True); b.b("dmf_sp_lp")
+
+b.label("dmf_ret")
+b.ldp_post(26, 28, 31, 16)
+b.ldp_post(24, 25, 31, 16)
+b.ldp_post(22, 23, 31, 16)
+b.ldp_post(20, 21, 31, 16)
+b.ldp_post(29, 30, 31, 16)
+b.ret()
+
+# =========================================================================
+# splat_hdr_muzzle_bloom: Direct >1.0 linear HDR energy splat into OFF_BLOOM_0
+#   (W/2 x H/2 RGBA32F) right after Stage 0, before Stages 1..4 Kawase blur!
+# =========================================================================
+b.label("splat_hdr_muzzle_bloom")
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "smb_fast_ret")
+st_ldr_s(0, ST_MUZZLE_T); b.fcmp_zero(0); b.bcc("gt", "smb_go")
+b.label("smb_fast_ret")
+b.ret()
+
+b.label("smb_go")
+b.stp_pre(29, 30, 31, -16)
+b.stp_pre(20, 21, 31, -16)
+b.stp_pre(22, 23, 31, -16)
+b.stp_pre(24, 25, 31, -16)
+
+st_ldr_s(1, ST_MUZZLE_MAX); b.load_f32(2, 0.001, tmp_w=0); b.fmax(1, 1, 2)
+b.fdiv(14, 0, 1); b.load_f32(30, 1.0, tmp_w=0); b.fmin(14, 14, 30)
+b.fsqrt(2, 14); b.fmul(14, 14, 2) # env^1.5
+
+# Random intensity + hue variance matching draw_hdr_muzzle_flash!
+st_ldr(12, ST_MUZZLE_SEED, w=True)
+b.movz(3, 0xFFFF, w=True); b.load_f32(4, 1.0/65536.0, tmp_w=0)
+b.and_reg(5, 12, 3, w=True); b.scvtf_s_w(5, 5); b.fmul(5, 5, 4) # r_int
+b.lsr_imm(6, 12, 16, w=True); b.scvtf_s_w(6, 6); b.fmul(6, 6, 4) # r_hue
+b.load_f32(7, 0.56, tmp_w=0); b.load_f32(8, 0.72, tmp_w=0); b.fmadd(5, 5, 7, 8)
+b.fmul(14, 14, 5) # s14 = env^1.5 * r_int
+
+# Linear HDR bloom peak color -> (s20=R, s21=G, s22=B)
+b.load_f32(20, 5.4, tmp_w=0); b.fmul(20, 20, 14)
+b.load_f32(21, 2.6, tmp_w=0); b.load_f32(7, 1.4, tmp_w=0); b.fmadd(21, 6, 7, 21); b.fmul(21, 21, 14)
+b.load_f32(22, 0.55, tmp_w=0); b.load_f32(7, 0.65, tmp_w=0); b.fmadd(22, 6, 7, 22); b.fmul(22, 22, 14)
+
+# Half-res bloom center (bx, by) = (cx*0.5, cy*0.5), radius br = 0.072 * (H/2)
+st_ldr_s(6, ST_FOCAL_X); st_ldr_s(7, ST_FOCAL_Y); st_ldr_s(8, ST_CX); st_ldr_s(9, ST_CY)
+b.load_f32(3, 0.24346, tmp_w=0); b.fmadd(16, 3, 6, 8)
+b.load_f32(3, 0.24200, tmp_w=0); b.fmadd(17, 3, 7, 9)
+b.load_f32(3, 0.5, tmp_w=0); b.fmul(16, 16, 3); b.fmul(17, 17, 3) # half-res center!
+
+st_ldr(22, ST_RENDER_W, w=True); b.lsr_imm(22, 22, 1, w=True) # bw = W/2
+st_ldr(23, ST_RENDER_H, w=True); b.lsr_imm(23, 23, 1, w=True) # bh = H/2
+b.lsl_imm(24, 22, 4, w=True)                                  # bstride = (W/2)*16
+b.mov_imm64(20, OFF_BLOOM_0); b.add_reg(20, 19, 20)
+
+b.scvtf_s_w(13, 23); b.load_f32(3, 0.085, tmp_w=0); b.fmul(13, 13, 3) # br (~30 half-res texels)
+b.load_f32(3, 10.0, tmp_w=0); b.fmax(13, 13, 3)
+b.fmul(18, 13, 13); b.fdiv(18, 30, 18) # s18 = 1 / br^2
+
+b.fsub(0, 16, 13); b.fcvtzs_w_s(21, 0); b.cmp_imm(21, 0, w=True); b.csel(21, 31, 21, 11, w=True) # x0
+b.fadd(0, 16, 13); b.fcvtzs_w_s(25, 0); b.add_imm(25, 25, 1, w=True); b.cmp_reg(25, 22, w=True); b.csel(25, 22, 25, 12, w=True) # x1
+b.fsub(0, 17, 13); b.fcvtzs_w_s(10, 0); b.cmp_imm(10, 0, w=True); b.csel(10, 31, 10, 11, w=True) # y0
+b.fadd(0, 17, 13); b.fcvtzs_w_s(11, 0); b.add_imm(11, 11, 1, w=True); b.cmp_reg(11, 23, w=True); b.csel(11, 23, 11, 12, w=True) # y1
+
+b.label("smb_y_lp")
+b.cmp_reg(10, 11, w=True); b.bcc("ge", "smb_ret")
+b.mul(12, 10, 24); b.add_reg(12, 20, 12) # row ptr
+b.scvtf_s_w(0, 10); b.fsub(0, 0, 17); b.fmul(0, 0, 0) # dy^2
+b.mov(13, 21, w=True) # bx = x0
+b.label("smb_x_lp")
+b.cmp_reg(13, 25, w=True); b.bcc("ge", "smb_y_n")
+b.scvtf_s_w(1, 13); b.fsub(1, 1, 16)
+b.fmadd(2, 1, 1, 0); b.fmul(2, 2, 18) # r2_norm = (dx^2+dy^2)/br^2
+b.fcmp(2, 30); b.bcc("ge", "smb_x_n")
+b.fsub(2, 30, 2); b.fmul(3, 2, 2); b.fmul(2, 3, 2) # (1 - r2)^3 smooth optical glow!
+b.add_reg(14, 12, 13, lsl=4) # &OFF_BLOOM_0[by, bx]
+b.ldr_s(3, 14, 0); b.fmadd(3, 20, 2, 3); b.str_s(3, 14, 0)
+b.ldr_s(3, 14, 4); b.fmadd(3, 21, 2, 3); b.str_s(3, 14, 4)
+b.ldr_s(3, 14, 8); b.fmadd(3, 22, 2, 3); b.str_s(3, 14, 8)
+b.label("smb_x_n")
+b.add_imm(13, 13, 1, w=True); b.b("smb_x_lp")
+b.label("smb_y_n")
+b.add_imm(10, 10, 1, w=True); b.b("smb_y_lp")
+
+b.label("smb_ret")
+b.ldp_post(24, 25, 31, 16)
+b.ldp_post(22, 23, 31, 16)
+b.ldp_post(20, 21, 31, 16)
+b.ldp_post(29, 30, 31, 16)
+b.ret()
 
 # =========================================================================
 # Read-only data (.rodata), 16B-aligned NEON constants, Core Pinning Table & Font
