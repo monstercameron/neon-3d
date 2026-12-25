@@ -89,8 +89,9 @@ func newBundle() *i18n.Bundle {
 	return b
 }
 
-// NewApp constructs the 5-page GoWebFrameWerks + GoWebFrameWidgets report:
+// NewApp constructs the 6-page GoWebFrameWerks + GoWebFrameWidgets report:
 //   - /             Thesis, Live Flamegraph, C vs Bare-Metal Evidence, Precedence DAG & Gallery
+//   - /journey      Research Journey & Devlog: "We Built 10 Clever Optimizations and Threw Out 7"
 //   - /uarch        Qualcomm Oryon 18-Core CPU Microarchitecture & PMU ISA Exploration
 //   - /n1x          NVIDIA RTX Spark N1X 20-Core CPU uArch, Flamegraph & ISA Matrix
 //   - /windowing    Hyprland Wayland vs Windows 11 Win32 Windowing & Input Hooks
@@ -98,6 +99,8 @@ func newBundle() *i18n.Bundle {
 func NewApp(opts ...router.MuxOption) *app.App {
 	mux := router.New(opts...)
 	mux.HandleIndex(reportPage)
+	mux.Handle("/journey", journeyPage)
+	mux.Handle("/devlog", journeyPage)
 	mux.Handle("/uarch", uarchPage)
 	mux.Handle("/n1x", n1xUarchPage)
 	mux.Handle("/windowing", windowingPage)
@@ -143,6 +146,7 @@ func pageShell(ctx context.Context, _ *router.Context, activePage, pageTitle str
 			NarrowMode: widgets.NarrowWrap,
 			Links: []widgets.NavLink{
 				{ID: "nav-home", Label: kit.Lit("Thesis & Proof"), Href: "/", Current: isPage("home")},
+				{ID: "nav-journey", Label: kit.Lit("Journey"), Href: "/journey", Current: isPage("journey")},
 				{ID: "nav-uarch", Label: kit.Lit("Oryon uArch"), Href: "/uarch", Current: isPage("uarch")},
 				{ID: "nav-n1x", Label: kit.Lit("N1X uArch"), Href: "/n1x", Current: isPage("n1x")},
 				{ID: "nav-win", Label: kit.Lit("Hyprland vs Win32"), Href: "/windowing", Current: isPage("windowing")},
@@ -232,7 +236,8 @@ func heroSection(ctx context.Context) h.Node {
 				return widgets.Card(ctx, widgets.CardOpts{
 					Flat: true,
 					Actions: []widgets.Action{
-						{ID: "go-uarch", Label: kit.Lit("Oryon uArch"), Href: "/uarch", Variant: kit.Primary},
+						{ID: "go-journey", Label: kit.Lit("Research Journey"), Href: "/journey", Variant: kit.Primary},
+						{ID: "go-uarch", Label: kit.Lit("Oryon uArch"), Href: "/uarch", Variant: kit.Outline},
 						{ID: "go-n1x", Label: kit.Lit("N1X uArch"), Href: "/n1x", Variant: kit.Outline},
 						{ID: "go-win", Label: kit.Lit("Hyprland vs Win32"), Href: "/windowing", Variant: kit.Outline},
 						{ID: "go-arch", Label: kit.Lit("Engine uArch"), Href: "/architecture", Variant: kit.Outline},
@@ -700,9 +705,16 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 		sectionPadStyle.Sheet(),
 		widgets.FeatureGrid(ctx, widgets.FeatureGridOpts{
 			Label:   kit.Lit("Dedicated technical deep-dive pages"),
-			Columns: 4,
+			Columns: 5,
 			Ruled:   true,
 			Items: []widgets.CardOpts{
+				{
+					Eyebrow: kit.Lit("DEVLOG · HONEST AUDIT"),
+					Title:   kit.Lit("10 Built, 7 Thrown Out ->"),
+					Tone:    widgets.ToneSuccess,
+					Href:    "#/journey",
+					Text:    kit.Lit("The 8% speedup reverted 34 minutes later, ABBA drift charts, why barrier removal backfired, and the 3 survivors."),
+				},
 				{
 					Eyebrow: kit.Lit("CPU UARCH · LINUX"),
 					Title:   kit.Lit("Qualcomm Oryon 18-Core ->"),
@@ -715,7 +727,7 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 					Title:   kit.Lit("NVIDIA N1X 20-Core ->"),
 					Tone:    widgets.ToneWarning,
 					Href:    "#/n1x",
-					Text:    kit.Lit("Interactive 20-core DSU topology, 220 ns cluster-bounce heatmap, 102-instruction ISA matrix, and Waves 1–9."),
+					Text:    kit.Lit("Interactive 20-core DSU topology, 220 ns cluster-bounce heatmap, 102-instruction ISA matrix, and Waves 1–11."),
 				},
 				{
 					Eyebrow: kit.Lit("OS HOOKS & AUDIO"),
@@ -884,6 +896,7 @@ func footerSection(ctx context.Context) h.Node {
 				Label: kit.Lit("PAGES"),
 				Links: []widgets.FooterLink{
 					{Label: kit.Lit("Thesis & Proof"), Href: "/"},
+					{Label: kit.Lit("Research Journey"), Href: "/journey"},
 					{Label: kit.Lit("Oryon 18-Core uArch"), Href: "/uarch"},
 					{Label: kit.Lit("N1X 20-Core uArch"), Href: "/n1x"},
 					{Label: kit.Lit("Hyprland vs Win32"), Href: "/windowing"},
