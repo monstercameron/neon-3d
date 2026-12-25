@@ -6,7 +6,7 @@
 
 > **Linux AArch64 ELF64 (`build/neon3d_m1_obj`, `103,864 B` / `101.4 KiB`):** Zero C compiler · Zero LLVM · Zero assembler · Zero linker · Zero libc · Zero `libpthread` · Zero `libwayland` · Zero GPU
 >
-> **Windows 11 ARM64 PE32+ (`build/neon3d_n1x.exe`, `119,808 B` / `117.0 KiB`, [`src/aarch64/neon3d_n1x_pe.hex`](src/aarch64/neon3d_n1x_pe.hex)):** Also **zero C compiler, zero Clang, zero assembler, zero linker, zero CRT** — emitted directly as a standalone `x18`-TEB-pure Windows ARM64 PE32+ binary via [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) with a static 6-DLL Import Table, pure AArch64 Per-Monitor V2 DPI window/Raw Input bridge, VEH crash logger, and live `winmm waveOut` audio (the legacy Clang-compiled diagnostic/probe tools remain in [`win32/`](win32/)).
+> **Windows 11 ARM64 PE32+ (`build/neon3d_n1x.exe`, `129,536 B` / `126.5 KiB`, [`src/aarch64/neon3d_n1x_pe.hex`](src/aarch64/neon3d_n1x_pe.hex)):** Also **zero C compiler, zero Clang, zero assembler, zero linker, zero CRT** — emitted directly as a standalone `x18`-TEB-pure Windows ARM64 PE32+ binary via [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) with a static 6-DLL Import Table, pure AArch64 Per-Monitor V2 DPI window/Raw Input bridge, VEH crash logger, specialized 8-wide FP16 shaders, and live `winmm waveOut` audio (the offline Clang-compiled diagnostic/probe tools remain in [`win32/`](win32/)).
 >
 > **Core Toolchain:** Emitted with [vercel-labs/zerolang](https://github.com/vercel-labs/zerolang) (`zero verify-leaf` + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md) SMT-LIB2 VC generation; shipped receipts have `solver: none`) · Interactive report powered by [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) + [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets) · Code licensed under [MIT](LICENSE) (third-party assets documented in [`ASSETS_LICENSES.md`](ASSETS_LICENSES.md))
 
@@ -23,7 +23,7 @@ This repository includes a 5-page interactive **Thesis, Cross-Silicon uArch (Ory
 
 - **[Thesis & Causal Precedence (`/#/`)](https://monstercameron.github.io/neon-3d/):** Interactive `widgets.NodeEditor` Precedence DAG (`T0 → T4`, not calendar dates), searchable `widgets.DataTable`, 720p/4K/cross-silicon charts, and full-res `widgets.ImageGallery` Lightbox.
 - **[Qualcomm Oryon 18-Core CPU uArch (`/#/uarch`)](https://monstercameron.github.io/neon-3d/#/uarch):** Interactive 18-core silicon die/cache/cluster topology graph (clickable core inspector, cluster hop arcs, and NEON-3D phase overlay), 18-core hardware PMU flamegraph (`425k` samples), Prime vs Perf 2× core asymmetry, Sattolo 64B cache latency cliffs (`256 KiB` vs `64 KiB` L1d), `DC ZVA` / `STNP Q` bandwidth, 6-core SME vs NEON contention, `FDIV.4S` vs `v_rcp` latency, hot-path ISA replacement speedups, and a searchable 24-instruction PMU matrix.
-- **[NVIDIA RTX Spark N1X 20-Core CPU uArch (`/#/n1x`)](https://monstercameron.github.io/neon-3d/#/n1x):** Interactive 20-core silicon die/cache/cluster topology graph (clickable `20×20` hop latency arcs + 4-mode DSU phase overlay), 20-core PC-sampled flamegraph (`288.5k` samples across 4 DSU clusters), `10× Cortex-X925` + `10× Cortex-A725` 3× SIMD asymmetry, asymmetric `8 MiB` / `16 MiB` L3 cache cliffs, `20×20` inter-cluster bounce heatmap (`71.6 ns` vs `220.1 ns`), 102-instruction ISA matrix, Tasks B–H study, and `--target n1x` Waves 1–9 optimization ledger (`862 FPS` 360p / `362 FPS` 720p / `62 FPS` Native 4K UHD).
+- **[NVIDIA RTX Spark N1X 20-Core CPU uArch (`/#/n1x`)](https://monstercameron.github.io/neon-3d/#/n1x):** Interactive 20-core silicon die/cache/cluster topology graph (clickable `20×20` hop latency arcs + 4-mode DSU phase overlay), 20-core PC-sampled flamegraph (`288.5k` samples across 4 DSU clusters), `10× Cortex-X925` + `10× Cortex-A725` 3× SIMD asymmetry, asymmetric `8 MiB` / `16 MiB` L3 cache cliffs, `20×20` inter-cluster bounce heatmap (`71.6 ns` vs `220.1 ns`), 102-instruction ISA matrix, Tasks B–H study, and `--target n1x` Waves 1–11 optimization ledger (`912 FPS` 360p / `393 FPS` 720p / `67 FPS` med / `72.5` peak Native 4K UHD).
 - **[Hyprland Wayland vs Windows 11 Win32 Hooks (`/#/windowing`)](https://monstercameron.github.io/neon-3d/#/windowing):** Side-by-side visual blueprints, 15-subsystem comparison ledger, and real code comparing zero-library Hyprland Wayland IPC (`AF_UNIX`, `SCM_RIGHTS` `memfd`, `wp_viewporter`, `zwp_relative_pointer`) against Windows 11 ARM64's Clang-compiled Win32 C host bridge (`win32/neon3d_win32.c`), `800 B` `Win32RegFrame` `x18` TEB trampoline (`win32/syscall_tramp.S`), Per-Monitor V2 DPI, `StretchDIBits`, `DwmFlush`, `WM_INPUT`, and `winmm waveOut` audio.
 - **[Core Engine uArch Infographic (`/#/architecture`)](https://monstercameron.github.io/neon-3d/#/architecture):** Visual SVG blueprints walking through the 10-phase TBDR pipeline, per-phase microsecond budget, `101.4 KiB` ELF64 binary anatomy, 18-core cluster pinning & single-word 64-bit ticket barrier, flat zero-`malloc` `mmap` slabs, and 32-register SIMD pinning.
 
@@ -59,7 +59,7 @@ NEON-3D is an empirical systems experiment designed to test what happens when yo
 ### 1. Where Direct-to-Silicon Wins — and Where It Ties Hardware-Aware C
 - **Zero abstraction tax:** An entire AAA-featured 3D engine, rigid-body physics engine, skeletal animation system, 16-voice hybrid polyphonic audio mixer, Wayland compositor client, and native Lua JIT fits in **`103,864 bytes`** (`101.4 KiB`, Linux ELF64) — smaller than a single JPEG thumbnail.
 - **Exact microarchitecture co-design (honest attribution):** Direct instruction emission made it trivial to pin `24` live floating-point Lua variables across `s8..s31`, pack `64 B` column-major bones onto single L1 cache lines, flip `FPCR.AH=1` on Oryon (`FEAT_RPRES`, `22.5-bit` `FRECPE`/`FRSQRTE`), and emit a second `--target n1x` (`103,736 B`) profile tuned for Cortex-X925/A725 SVE2 gather and 4-cluster DSU scheduling. However, head-to-head testing against Clang `-O3` C running the **exact same algorithm** ([`win32/bench_c_vs_asm.c`](win32/bench_c_vs_asm.c)) shows a **3% tie** (`6.22 µs` actual `.hex` binary vs `6.04 µs` `<arm_neon.h>` C). The `4.6×–4.7×` kernel speedups come from **knowing the chip and algorithm**, not from avoiding C.
-- **Zero external runtime libraries on BOTH OSes:** On Linux, `build/neon3d_m1_obj` (`101.4 KiB` ELF64) speaks raw Linux syscalls (`mmap`, `clone`, `futex`, `socket`/`sendmsg` for Wayland `wl_shm`, `clock_gettime`). On Windows 11 ARM64, [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) emits a standalone **`119,808 B` (`117.0 KiB`) pure-`.hex` PE32+ `.exe`** ([`src/aarch64/neon3d_n1x_pe.hex`](src/aarch64/neon3d_n1x_pe.hex)) with zero C compiler, zero assembler, zero linker, and `0` writes to Windows's reserved `x18` TEB register — statically importing `KERNEL32`, `USER32`, `GDI32`, `DWMAPI`, `WINMM`, and `API-MS-WIN-CORE-SYNCH-L1-2-0` straight into emitted AArch64 machine code (live speaker playback is wired on Windows `waveOut`; Linux ALSA/PipeWire output is not yet wired).
+- **Zero external runtime libraries on BOTH OSes:** On Linux, `build/neon3d_m1_obj` (`101.4 KiB` ELF64) speaks raw Linux syscalls (`mmap`, `clone`, `futex`, `socket`/`sendmsg` for Wayland `wl_shm`, `clock_gettime`). On Windows 11 ARM64, [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) emits a standalone **`129,536 B` (`126.5 KiB`) pure-`.hex` PE32+ `.exe`** ([`src/aarch64/neon3d_n1x_pe.hex`](src/aarch64/neon3d_n1x_pe.hex)) with zero C compiler, zero assembler, zero linker, and `0` writes to Windows's reserved `x18` TEB register — statically importing `KERNEL32`, `USER32`, `GDI32`, `DWMAPI`, `WINMM`, and `API-MS-WIN-CORE-SYNCH-L1-2-0` straight into emitted AArch64 machine code (live speaker playback is wired on Windows `waveOut`; Linux ALSA/PipeWire output is not yet wired).
 
 ### 2. Where Programming Languages Still Earn Their Keep
 - **No ABI or ISA safety net:** One mistyped encoding — such as AArch64 `ADD Xd, Xn, Xm, LSL #k` interpreting register `31` as `XZR` instead of `SP` — silently corrupts pointers unless the emitter enforces explicit assertions (now guarded in `add_reg`/`sub_reg`).
@@ -96,31 +96,32 @@ Optimizations did not happen independently — each architectural tier strictly 
 | `15` | `T4 · Triple-A Polish` | **Sub-Texel 4×4 NEON PCF + Indoor Warehouse IBL** | `N9–N13` | Smooth penumbra, bay shadows & interior point lights | **AAA @ `462 FPS`** | `95.7 KiB` |
 | `16` | `T4 · Flamegraph & Dual-Silicon` | **FP16 Half-Res Depth Pyramid + Always-Fused Bloom0 + `--target n1x`** | `N14` | Oryon `462 → 506–515 FPS` 720p / `68–72 FPS` 4K; N1X `239 → 362 FPS` / `62 FPS` 4K | **>60 FPS 4K on Both CPUs** | `96.5 KiB` |
 | `17` | `T4 · Hybrid Audio & Lua 3D SFX` | **`4.5 KiB` 16-Voice Hybrid Audio Engine + Lua 3D Casing Physics** | `N15` | `1.46 µs` / `10.67 ms` block (`7,306×` RT); 14 ElevenLabs WAVs + Win32 `waveOut` | **`7,306×` RT DSP** | **`101.4 KiB`** |
+| `18` | `T4 · Wave 11 N1X FP16 + Superopt` | **Specialized 8-Wide `.8H` Shaders + `n1x_superopt.py` 6-ch ACES** | `N16` | N1X 720p `362 → 393 FPS`; 4K `62 → 67 FPS` (`72.5` peak, `+11.4%` ABBA); Oryon `0`-byte diff | **`+11.4%` 4K N1X** | `101.4 KiB` Linux · `126.5 KiB` Win64 |
 
 ---
 
-## Measured Cross-Silicon Benchmarks (Verified on `8dd4859`)
+## Measured Cross-Silicon Benchmarks (Oryon `8dd4859` · N1X Wave 11 Pure-PE)
 
 ### Resolution Scaling (`--fx-ultra`, Full PBR + TAA + GTAO + Bloom + CAS + Physics + Lua JIT)
 
-| Resolution | Pixels / Frame | Qualcomm Oryon 18-Core (`-j 17`, Linux, `8dd4859`) | NVIDIA RTX Spark N1X 20-Core (`-j 20`, Win11 ARM64, `8dd4859`) | Oryon Throughput |
+| Resolution | Pixels / Frame | Qualcomm Oryon 18-Core (`-j 17`, Linux, `8dd4859`) | NVIDIA RTX Spark N1X 20-Core (`-j 20`, Win11 Pure-PE, Wave 11) | Oryon Throughput |
 | :--- | ---: | ---: | ---: | ---: |
-| **640×360 (360p)** | `230,400` | **`1,038 FPS`** med / `1,065` peak (`0.96 ms`) | **`862 FPS`** (`1.15 ms`, `+67.7%` vs Wave 0) | `245 Mpix/s` |
-| **1280×720 (720p)** | `921,600` | **`506 FPS`** med / **`515` peak** (`1.97 ms`) | **`362 FPS`** (`2.75 ms`, `+51.5%` vs Wave 0) | `475 Mpix/s` |
-| **1600×900 (900p)** | `1,440,000` | **`339 FPS`** med / `346` peak (`2.94 ms`) | **`244 FPS`** (`4.09 ms`, `+34.8%` vs Wave 0) | `498 Mpix/s` |
-| **1920×1080 (1080p)** | `2,073,600` | **`249 FPS`** med / `251` peak (`4.00 ms`) | **`193 FPS`** (`5.16 ms`, `+36.9%` vs Wave 0) | `520 Mpix/s` |
-| **2560×1440 (1440p)** | `3,686,400` | **`148 FPS`** med / `150` peak (`6.75 ms`) | **`126 FPS`** (`7.92 ms`, `+37.0%` vs Wave 0) | `553 Mpix/s` |
-| **3840×2160 (Native 4K UHD)** | `8,294,400` | **`68 FPS`** med / **`72` peak** (`14.62 ms`) | **`62 FPS`** (`16.06 ms`, `+47.6%` vs Wave 0) | **`597 Mpix/s`** |
+| **640×360 (360p)** | `230,400` | **`1,038 FPS`** med / `1,065` peak (`0.96 ms`) | **`912 FPS`** (`1.09 ms`, `+77.4%` vs Wave 0) | `245 Mpix/s` |
+| **1280×720 (720p)** | `921,600` | **`506 FPS`** med / **`515` peak** (`1.97 ms`) | **`393 FPS`** (`2.54 ms`, `+64.4%` vs Wave 0) | `475 Mpix/s` |
+| **1600×900 (900p)** | `1,440,000` | **`339 FPS`** med / `346` peak (`2.94 ms`) | **`273 FPS`** (`3.65 ms`, `+50.8%` vs Wave 0) | `498 Mpix/s` |
+| **1920×1080 (1080p)** | `2,073,600` | **`249 FPS`** med / `251` peak (`4.00 ms`) | **`211 FPS`** (`4.73 ms`, `+49.6%` vs Wave 0) | `520 Mpix/s` |
+| **2560×1440 (1440p)** | `3,686,400` | **`148 FPS`** med / `150` peak (`6.75 ms`) | **`140 FPS`** (`7.13 ms`, `+52.2%` vs Wave 0) | `553 Mpix/s` |
+| **3840×2160 (Native 4K UHD)** | `8,294,400` | **`68 FPS`** med / **`72` peak** (`14.62 ms`) | **`67 FPS`** med / **`72.5` peak** (`14.73 ms`, `+59.5%` vs Wave 0) | **`597 Mpix/s`** |
 
-### Secondary Scenes & Cross-Silicon Determinism (`8dd4859`)
+### Secondary Scenes & Cross-Silicon Determinism
 
-| Workload | Qualcomm Oryon 18-Core (Linux) | NVIDIA RTX Spark N1X 20-Core (Win11 ARM64) | Verification |
+| Workload | Qualcomm Oryon 18-Core (Linux) | NVIDIA RTX Spark N1X 20-Core (Win11 Pure-PE) | Verification |
 | :--- | ---: | ---: | :--- |
-| **Ferrari 458 (`240K` tris, `--fx-ultra`)** | **`244 FPS`** 720p · **`64 FPS`** 4K (`15.61 ms`) | **`205 FPS`** 720p · **`57 FPS`** 4K | `62–81 dB` PSNR vs reference scalar |
-| **Vanguard Soldier (`--anim --fx-ultra`)** | **`846 FPS`** med / `887` peak (`1.18 ms`, 720p) | **`503 FPS`** (`1.98 ms`, 720p) | `84.24 dB` PSNR, 64B col-major bones |
+| **Ferrari 458 (`240K` tris, `--fx-ultra`)** | **`244 FPS`** 720p · **`64 FPS`** 4K (`15.61 ms`) | **`212 FPS`** 720p · **`57 FPS`** 4K (`17.44 ms`) | `36.7–81 dB` PSNR (Scaled-64× FP16 GGX) |
+| **Vanguard Soldier (`--anim --fx-ultra`)** | **`846 FPS`** med / `887` peak (`1.18 ms`, 720p) | **`550 FPS`** (`1.81 ms`, 720p) | `84.24 dB` PSNR, 64B col-major bones |
 | **10-Car Camaro Fleet (`720p`)** | **`701 FPS`** med / `738` peak (`1.43 ms`, `-j 12`) | — | Multi-object TBDR binning |
-| **Jolt Physics + Lua JIT (`--phys-sim 2.0`)** | **`225 PTS x2`** (`CRC32C=0xcc863367`) | **`225 PTS x2`** (`CRC32C=0xe6f97097`) | Identical physics & Lua score across OSes |
-| **Thread Determinism (`-j 1 / 12 / 17`)** | **`CRC32C=0xe2f08550`** (exact match) | `zero lint-offsets: ok` (`1,469` labels) | `0` undefined AArch64 insns on both targets |
+| **Jolt Physics + Lua JIT (`--phys-sim 2.0`)** | **`225 PTS x2`** (`CRC32C=0xcc863367`) | **`225 PTS x2`** (exit `0`) | Identical physics & Lua score across OSes |
+| **Thread Determinism (`-j 1 / 12 / 17`)** | **`CRC32C=0xe2f08550`** (exact match) | `-j 1` `CRC32C=0x436f4d27` · `0` `x18` writes | `0` undefined AArch64 insns on both targets |
 
 ### Head-to-Head Evidence: Real `.hex` Binary vs Same-Algorithm Clang `-O3` C ([`win32/bench_c_vs_asm.c`](win32/bench_c_vs_asm.c), [`devlog.md`](devlog.md) §4 & §58)
 
@@ -149,13 +150,13 @@ Optimizations did not happen independently — each architectural tier strictly 
 
 > Requires **Linux AArch64** (NEON required; Wayland compositor for interactive window mode, or `--bench` / `--ppm` for headless operation) or **Windows 11 ARM64** via [`win32/`](win32/). Core engine emitted & checked with [`vercel-labs/zerolang`](https://github.com/vercel-labs/zerolang) + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md); Windows host compiled with Clang (`win32/neon3d_win32.c` + `win32/syscall_tramp.S`).
 
-### 1. Emit the `103,864 B` Linux ELF64 Binary & `119,808 B` Pure-`.hex` Windows ARM64 PE32+ Binary
+### 1. Emit the `103,864 B` Linux ELF64 Binary & `129,536 B` Pure-`.hex` Windows ARM64 PE32+ Binary
 ```bash
-# Re-emit Oryon .hex + byte-identical Linux ELF64 binary (build/neon3d_m1_obj) & N1X .hex (103,816 B)
+# Re-emit Oryon .hex + byte-identical Linux ELF64 binary (build/neon3d_m1_obj) & N1X .hex (113,816 B)
 python3 scripts/emit_m1_hex.py --target oryon   # writes src/aarch64/neon3d_m1_obj.hex + build/neon3d_m1_obj
 python3 scripts/emit_m1_hex.py --target n1x     # writes src/aarch64/neon3d_n1x.hex
 
-# Emit 100% pure-.hex standalone Windows 11 ARM64 PE32+ .exe (119,808 B — ZERO C compiler, ZERO Clang!)
+# Emit 100% pure-.hex standalone Windows 11 ARM64 PE32+ .exe (129,536 B — ZERO C compiler, ZERO Clang!)
 python3 scripts/emit_win32_pe.py                # writes src/aarch64/neon3d_n1x_pe.hex + build/neon3d_n1x.exe
 
 # Optional: rebuild Lua gameplay bytecode after editing scripts/range_game.lua
@@ -217,8 +218,9 @@ touch ../docs/.nojekyll
 | Path | Description |
 | :--- | :--- |
 | [`build/neon3d_m1_obj`](build/neon3d_m1_obj) | Reproducible `103,864 B` (`101.4 KiB`, `sha256:0c6a4937e38b...`) pure-[`zerolang`](https://github.com/vercel-labs/zerolang) Linux AArch64 ELF64 engine binary |
-| [`scripts/emit_m1_hex.py`](scripts/emit_m1_hex.py) | Dual-target AArch64 machine-code emitter (`--target oryon` writes `.hex` + `build/neon3d_m1_obj`; `--target n1x` writes `neon3d_n1x.hex`, `103,816 B`, `x18`-TEB pure) |
-| [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) | Pure-`.hex` Windows 11 ARM64 PE32+ emitter (`src/aarch64/neon3d_n1x_pe.hex` + standalone `119,808 B` `build/neon3d_n1x.exe` — zero C compiler, zero Clang, zero linker, automated `0`-write `x18` verifier!) |
+| [`scripts/emit_m1_hex.py`](scripts/emit_m1_hex.py) | Dual-target AArch64 machine-code emitter (`--target oryon` writes `.hex` + `build/neon3d_m1_obj`; `--target n1x` writes `neon3d_n1x.hex`, `113,816 B`, `x18`-TEB pure, specialized 8-wide FP16 shaders + superoptimized 6-ch ACES) |
+| [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) | Pure-`.hex` Windows 11 ARM64 PE32+ emitter (`src/aarch64/neon3d_n1x_pe.hex` + standalone `129,536 B` `build/neon3d_n1x.exe` — zero C compiler, zero Clang, zero linker, automated `0`-write `x18` verifier!) |
+| [`scripts/n1x_superopt.py`](scripts/n1x_superopt.py) | Real-silicon AArch64 micro-superoptimizer (randomized topological scheduling, 16 FP16 ACES variants, exhaustive `0/65536` TAA proof on pinned X925 & A725) |
 | [`scripts/emit_ecs_jolt.py`](scripts/emit_ecs_jolt.py) | `64 B` SoA ECS + `46×–71×` NEON Jolt rigid-body physics emitter |
 | [`scripts/emit_lua_vm.py`](scripts/emit_lua_vm.py) | NLUA bytecode VM + `1.1 KiB` `24-reg` zero-spill native AArch64 Lua JIT emitter (with lock-free `audio.play` / `audio.play_3d` syscalls) |
 | [`scripts/emit_audio_engine.py`](scripts/emit_audio_engine.py) | `~4.5 KiB` pure-zerolang 16-voice hybrid polyphonic AArch64 sound engine: looping stereo tactical BG music (`--bgm <wav>`), looping warehouse ambience + periodic spatialized room accents, and 10 interactive shoothouse WAV action clips ([`assets/audio/`](assets/audio/), `LD2.8H` + `FMLA.8H` + `48.16` pitch resampler) + zero-asset procedural fallback (`AESE+AESMC` blast noise, `FCMLA` modal synth, `FRECPE.8H` limiter; **`1.46 µs`** / `10.67 ms` block = **`7,306×`** realtime; live playback currently wired on Windows `winmm waveOut` only) |
@@ -228,8 +230,8 @@ touch ../docs/.nojekyll
 | [`scripts/build_shoothouse_v2.py`](scripts/build_shoothouse_v2.py) | Procedural PBR Shoothouse range + prop/texture/ECS scene builder |
 | [`AGENTS.md`](AGENTS.md) | Mandatory multi-agent engineering, full-test, whole-source update, and re-verification contract |
 | [`docs/`](docs/) | Static **GitHub Pages** report ([GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) + [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets)), showcase images, [`oryon_isa_matrix.md`](docs/oryon_isa_matrix.md), and [`n1x_uarch_matrix.md`](docs/n1x_uarch_matrix.md) |
-| [`win32/`](win32/) | Windows 11 ARM64 silicon uArch, 102-instruction ISA, exotic instruction-abuse (`n1x_exotic_isa_probe.c`), real `.hex`-vs-C (`bench_c_vs_asm.c`), and legacy C host/debug tools |
+| [`win32/`](win32/) | Windows 11 ARM64 silicon uArch, 102-instruction ISA, exotic instruction-abuse (`n1x_exotic_isa_probe.c`), `WFE`/`WFET` wakeup/clock (`n1x_wfet_probe.c`), real `.hex`-vs-C (`bench_c_vs_asm.c`), and legacy C host/debug tools |
 | [`site/`](site/) | Go source for the interactive GitHub Pages thesis & precedence report |
 | [`proofs/`](proofs/) & [`catalog/`](catalog/) | [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md) SMT-LIB2 VCs (`solver: none` in receipts; checked via `zero verify-leaf` + oracle tests) & AArch64 ISA micro-kernels |
-| [`devlog.md`](devlog.md) | Complete 59-section engineering log documenting every experiment, bug, and benchmark |
+| [`devlog.md`](devlog.md) | Complete 60-section engineering log documenting every experiment, bug, and benchmark |
 | [`GOALS.md`](GOALS.md), [`API.md`](API.md), [`ISA_MAP.md`](ISA_MAP.md), [`SHADERS_AND_LAYERS.md`](SHADERS_AND_LAYERS.md) | Engine architecture, ISA mapping, shader layout, and public C-ABI/script API docs |

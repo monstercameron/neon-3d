@@ -92,7 +92,7 @@ func n1xHeaderSection(ctx context.Context) h.Node {
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Eyebrow:      kit.Lit("SILICON MICROARCHITECTURE EXPLORATION · WINDOWS 11 ARM64 NATIVE · CNTVCT_EL0 1.000 GHZ"),
 			Title:        kit.Lit("NVIDIA RTX Spark N1X 20-Core (10× X925 + 10× A725) uArch, Flamegraph & ISA Matrix"),
-			Lead:         kit.Lit("Every instruction latency, cache cliff, 20x20 inter-cluster hop, hot-path replacement (Tasks B–H), and 288,520-sample PC flamegraph below was measured directly on bare N1X silicon via 1.000 GHz CNTVCT_EL0 and Win32 thread pinning — driving the parameterized --target n1x meta-emitter (neon3d_n1x.hex: +67.7% 360p, +51.5% 720p, +47.6% 4K UHD at 62 FPS while keeping Oryon's hex at 0-byte diff)."),
+			Lead:         kit.Lit("Every instruction latency, cache cliff, 20x20 inter-cluster hop, hot-path replacement (Tasks B–H), real-silicon superoptimizer search, and 288,520-sample PC flamegraph below was measured directly on bare N1X silicon via 1.000 GHz CNTVCT_EL0 and Win32 thread pinning — driving the parameterized --target n1x meta-emitter (neon3d_n1x.hex: +77.4% 360p, +64.4% 720p at 393 FPS, +59.5% 4K UHD at 67 FPS / 72.5 peak while keeping Oryon's hex at 0-byte diff)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "n1x-to-oryon", Label: kit.Lit("Compare Qualcomm Oryon uArch"), Href: "/uarch", Variant: kit.Primary},
@@ -112,7 +112,7 @@ func n1xStatStrip(ctx context.Context) h.Node {
 			{Kind: kit.Lit("TOPOLOGY"), Label: kit.Lit("10× X925 + 10× A725"), Value: kit.Lit("3.61 / 2.80"), Unit: kit.Lit("GHz"), Note: kit.Lit("3x SIMD width gap · 768 vs 224 ROB · 51.5 MiB total cache")},
 			{Kind: kit.Lit("ASYMMETRIC L3"), Label: kit.Lit("Cluster 0 vs Cluster 1 L3"), Value: kit.Lit("8 vs 16"), Unit: kit.Lit("MiB"), Note: kit.Lit("C1 beats C0 by +18% FPS · 71.6 ns intra vs 220.1 ns cross-hop")},
 			{Kind: kit.Lit("BANDWIDTH"), Label: kit.Lit("DRAM Read & L1 DC ZVA"), Value: kit.Lit("91.7 / 210.5"), Unit: kit.Lit("GB/s"), Note: kit.Lit("49.2 GB/s 1-cluster cap · 64 B/c X925 L1d load width")},
-			{Kind: kit.Lit("N1X META-EMITTER"), Label: kit.Lit("Waves 1–9 Speedup (-j 20)"), Value: kit.Lit("362 / 62"), Unit: kit.Lit("FPS 720p/4K"), Note: kit.Lit("+51.5% 720p · +47.6% 4K (>60 FPS!) · 503 FPS Soldier")},
+			{Kind: kit.Lit("N1X META-EMITTER"), Label: kit.Lit("Waves 1–11 Speedup (-j 20)"), Value: kit.Lit("393 / 67"), Unit: kit.Lit("FPS 720p/4K"), Note: kit.Lit("+64.4% 720p · +59.5% 4K (72.5 pk!) · 550 FPS Soldier · 126.5 KiB PE")},
 		},
 	})
 }
@@ -316,8 +316,8 @@ func n1xReplacementsAndWavesSection(
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("04 · HOT-PATH ISA REPLACEMENTS (TASKS B–H) & META-EMITTER WAVES 1–9"),
-						Title:        kit.Lit("Opposite Silicon Wins vs Oryon: SVE2 Gather (3.02×), FRECPE (5.15×) & +47.6% 4K Gain (62 FPS)"),
+						Eyebrow:      kit.Lit("04 · HOT-PATH ISA REPLACEMENTS (TASKS B–H), SUPEROPTIMIZER & META-EMITTER WAVES 1–11"),
+						Title:        kit.Lit("Opposite Silicon Wins vs Oryon: SVE2 Gather (3.02×), FRECPE (5.15×) & +59.5% 4K Gain (67 FPS)"),
 						Lead:         kit.Lit("N1X flips Oryon's playbook upside down: IEEE FDIV.4S drops to 0.25/c (making FRECPE+1NR 5.15× faster and FRSQRTE+1NR 8.35× faster), while SVE2 LD1W hardware gather surges to 0.81/c (3.02× faster than scalar UMOV+LDR+INS because X925 has a single 1/c V->GPR pipe!)."),
 						HeadingLevel: 2,
 					})

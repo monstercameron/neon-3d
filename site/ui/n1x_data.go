@@ -280,7 +280,7 @@ var n1xResCompareLabels = kit.Lits("360p", "720p", "900p", "1080p", "1440p", "4K
 var n1xResCompareValues = []charts.Values{
 	{Key: "oryon", Name: kit.Lit("Qualcomm Oryon 18-Core (Linux -j 17, 8dd4859)"), Slot: 1, Values: []float64{1038, 506, 339, 249, 148, 68}},
 	{Key: "n1x_base", Name: kit.Lit("N1X 20-Core Baseline (Oryon Hex, Win64)"), Slot: 3, Values: []float64{514, 239, 181, 141, 92, 42}},
-	{Key: "n1x_opt", Name: kit.Lit("N1X 20-Core Optimized (8dd4859, Win64)"), Slot: 2, Values: []float64{862, 362, 244, 193, 126, 62}},
+	{Key: "n1x_opt", Name: kit.Lit("N1X 20-Core Optimized (Wave 11 Pure-PE, Win64)"), Slot: 2, Values: []float64{912, 393, 273, 211, 140, 67}},
 }
 
 // Chart I: Wave-by-Wave N1X Optimization Progression (Shoothouse 720p --fx-ultra, -j 20)
@@ -292,10 +292,11 @@ var n1xWaveLabels = kit.Lits(
 	"Wave 4: Same-Texel PCF",
 	"Wave 5-8: DC ZVA + 1-FMOV",
 	"Wave 9: Merged + Linear p4_vx8",
+	"Wave 11: FP16 Shader + Superopt",
 )
 
 var n1xWaveValues = []charts.Values{
-	{Key: "fps720", Name: kit.Lit("720p --fx-ultra FPS (-j 20)"), Slot: 2, Values: []float64{239, 267, 275, 284, 309, 319, 362}},
+	{Key: "fps720", Name: kit.Lit("720p --fx-ultra FPS (-j 20)"), Slot: 2, Values: []float64{239, 267, 275, 284, 309, 319, 362, 393}},
 }
 
 type N1XOptRow struct {
@@ -314,6 +315,7 @@ var n1xOptRows = []N1XOptRow{
 	{ID: "w4", Wave: "Wave 4", Change: "Same-texel single-load 4x4 PCF (all-lit/shad box reject + in-reg penumbra)", Silicon: "4x 128b SMAP loads fired once instead of 2x-4x per quad", Impact720: "284 -> 309 FPS (+8.8%)", Impact4K: "52 -> 54 FPS (P4 -552 us)"},
 	{ID: "w5", Wave: "Wave 5-8", Change: "Whole-tile DC ZVA Bloom0 + dual-light 6-wide lockstep + 4-texel p10_up4 + P7 hoist + 1-FMOV PCF", Silicon: "210.5 GB/s DC ZVA, 6-wide pipes, single 1/c V->GPR pipe", Impact720: "309 -> 319 FPS (+33.5% tot)", Impact4K: "54 -> 57 FPS (+35.7% tot)"},
 	{ID: "w9", Wave: "Wave 9", Change: "Merged ab28068 + 8dd4859: OFF_DEPTH_HALF L2 FP16 GTAO + separable p5s_x + linear-VFADD p4_vx8 + interleaved p4q8_aces", Silicon: "4x less GTAO depth traffic, 6-pipe FP16 ILP, zero FMA in p4_vx8", Impact720: "319 -> 362 FPS (+51.5% tot)", Impact4K: "57 -> 62 FPS (+47.6% tot!)"},
+	{ID: "w11", Wave: "Wave 11", Change: "Specialized 8-wide .8H FP16 shaders (Scaled-64x GGX + FP32 unit H) + superopt 6ch_16px_par255 ACES (reverted WFE/DAG/Bloom/A725-split)", Silicon: "6-pipe 48 FP16/c on X925, zero frame-constant branches; pure-PE 126.5 KiB", Impact720: "362 -> 393 FPS (+64.4% tot)", Impact4K: "62 -> 67 FPS (72.5 pk, +59.5%!)"},
 }
 
 // N1XTaskRow captures side-by-side neon-3d hot-path replacement benchmarks (Tasks B-H) on X925 & A725.
@@ -342,6 +344,8 @@ var n1xTaskRows = []N1XTaskRow{
 	{ID: "ad", Task: "Audio D: 8-Tap Room FIR", Baseline: "NEON FMLA.4S (92.9 ns X)", Candidate: "FMLA.8H (46.0 ns) / SDOT (57.4 ns)", X925Gain: "2.02x (SDOT 1.62x)", A725Gain: "2.34x (SDOT 2.09x)", Verdict: "ADOPTED — FP16 wins; AI SDOT beats FP32 2.09x on A725"},
 	{ID: "ae", Task: "Audio E: Soft-Clip + int16", Baseline: "FDIV.4S + FCVTZS (271.0 ns X)", Candidate: "FRECPE.8H + FCVTZS + ZIP (72.6 ns)", X925Gain: "3.73x", A725Gain: "1.06x", Verdict: "ADOPTED — 16-voice hyperbolic limiter in 0.56 c/frm"},
 	{ID: "af", Task: "Audio F: Pitch Resample", Baseline: "Scalar Linear (393.2 ns X)", Candidate: "SVE2 LD1SH Gather (163.6 ns X)", X925Gain: "2.40x", A725Gain: "1.51x", Verdict: "ADOPTED — Hardware sign-extending 16b SVE2 gather"},
+	{ID: "so1", Task: "Superopt: 6-Ch FP16 ACES", Baseline: "3-ch emitter (12.13c X / 34.13c A)", Candidate: "6ch_16px_par255 (11.00c X) vs FSQRT.8H (26.25c A!)", X925Gain: "1.10x (+0.94% 4K)", A725Gain: "1.30x (FSQRT!)", Verdict: "ADOPTED (6-ch) — Opposite silicon winner: FSQRT wins A725, loses X925 (0.55x)"},
+	{ID: "so2", Task: "Superopt: Proved TAA 1/8", Baseline: "Naive shift/add", Candidate: "UHADD 2x (0.78c/16B X, 0/65536 proved)", X925Gain: "3.10x", A725Gain: "3.37x", Verdict: "PROVED — Exhaustive 0/65536 bit-exact match"},
 }
 
 // Full 20 x 20 Core-to-Core Cache-Line Bounce Latency Matrix (ns/hop) measured on silicon.

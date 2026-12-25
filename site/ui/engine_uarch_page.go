@@ -411,7 +411,7 @@ func archStatStrip(ctx context.Context) h.Node {
 		Columns: 4,
 		Strip:   true,
 		Items: []widgets.StatItem{
-			{Kind: kit.Lit("FOOTPRINT"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("103,864"), Unit: kit.Lit("bytes"), Note: kit.Lit("101.4 KiB Oryon ELF64 · 103,736 B N1X target (incl. audio)")},
+			{Kind: kit.Lit("FOOTPRINT"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("103,864"), Unit: kit.Lit("bytes"), Note: kit.Lit("101.4 KiB Oryon ELF64 · 113,816 B N1X hex · 126.5 KiB Win64 PE")},
 			{Kind: kit.Lit("PIPELINE"), Label: kit.Lit("Tile-Based Deferred (TBDR)"), Value: kit.Lit("64x64"), Unit: kit.Lit("px tiles"), Note: kit.Lit("32 KiB tile V-Buffer + Z · 100% L1d-resident per core")},
 			{Kind: kit.Lit("CACHE HIT"), Label: kit.Lit("16-Slot L1d Triangle Cache"), Value: kit.Lit("75.1%"), Unit: kit.Lit("hit rate"), Note: kit.Lit("Caches plane eqns (Ax+By+C) · skips 40+ reloads/quad")},
 			{Kind: kit.Lit("JIT CORE"), Label: kit.Lit("Embedded AArch64 Lua JIT"), Value: kit.Lit("1.1"), Unit: kit.Lit("KiB"), Note: kit.Lit("24 live FP regs (s8..s31) · 3.08 ns/particle · 100% exact")},

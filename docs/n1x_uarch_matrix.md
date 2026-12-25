@@ -323,3 +323,35 @@ Measured directly on pinned **Cortex-X925 (`cpu15`, `3.79 GHz`)** and **Cortex-A
 | **Int `0x7EF311C3-bits` `1/x`** | Int subtract | `rel=0.0017` | `0.255c` (`0.99×` vs `FRECPE` `0.253c`) | `0.518c` (`0.96×` vs `FRECPE` `0.498c`) | **No win** vs hardware `FRECPE` |
 
 - **Pure-`.hex` Windows 11 ARM64 PE32+ Executable (`scripts/emit_win32_pe.py` → `build/neon3d_n1x.exe` & `src/aarch64/neon3d_n1x_pe.hex`, `119,808 B` / `117.0 KiB`):** Eliminates Clang/C on Windows completely (`0` instructions writing GPR `x18` TEB verified automatically across `.text`, worker `TEB.StackBase`/`StackLimit` sync, pure-AArch64 VEH crash logger, Per-Monitor V2 DPI, Raw Input, and `winmm waveOut` audio). Interleaved & ABBA-alternated real-frame tests (`600` frames/cfg) confirmed all 4 Wave 10 exotic candidates were neutral or slightly slower (`0.00%` at 4K `16.43 ms`, `-0.4%` to `-3.5%` at 720p/1080p) vs the already-optimized engine, so all 4 were reverted — shipping **`372–382 FPS` (`2.61–2.68 ms`)** @ 720p, **`197 FPS` (`5.05 ms`)** @ 1080p, and **`60–61 FPS` (`16.43 ms`)** @ 4K UHD.
+
+
+---
+
+## 9. Wave 11: Specialized 8-Wide FP16 Shaders, Barrier / `WFE` / A725 Audits & Real-Silicon Superoptimizer
+
+### 9.1 `WFE` / `WFET` Idle Wakeup & Clock Probe (`win32/n1x_wfet_probe.c`, Pinned X925 `cpu15` Signaler)
+
+| Target Worker Core | `YIELD` p50 Wake | `WFE+SEV` p50 Wake | `WFE` / `WFET` p99 Tail | Synthetic X925 Clock Boost (`150 ms`) | Real-Frame ABBA (`SH-720p` / `SH-4K` / `FER-720p`) |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **C1 X925 (same cluster)** | `64 ns` | `80 ns` | `< 1 µs` | `+151 MHz` (5 active: `3.790→3.941 GHz`) | `WFE`: `-0.73% / -2.47% / -2.67%` → **REVERTED** |
+| **C0 X925 (cross cluster)** | `192 ns` | `208 ns` | `< 2 µs` | `+247 MHz` (10 active: `3.739→3.986 GHz`) | `WFET`: `-4.01% / -1.79% / -2.26%` → **REVERTED** |
+| **C1 A725 (same cluster)** | `64 ns` | `128 ns` | **`307,120 ns` (`307 µs`!)** | — | Microsecond barriers cannot bank DVFS boost; `307 µs` A725 wake tail hurts frame time |
+| **C0 A725 (cross cluster)** | `208 ns` | `272 ns` | `< 3 µs` | — | Keep `YIELD` spin for mid-frame waits |
+
+### 9.2 Real-Silicon Micro-Superoptimizer (`scripts/n1x_superopt.py`, 7 Trials, Real L1d Load→Compute→Store)
+
+| Kernel Candidate | X925 (`cpu15`, `3.594 GHz`) | A725 (`cpu0`, `2.644 GHz`) | Accuracy / Proof | Real-Frame / Silicon Verdict |
+| :--- | ---: | ---: | :--- | :--- |
+| **`3ch_emitter_cur` (baseline 3-ch ACES)** | `12.13 cyc/8px` (`1.00×`) | `34.13 cyc/8px` (`1.00×`) | Reference | Existing 3-ch FP16 `p4q8_aces` |
+| **`3ch_sched_r0..r3` (pure topo reordering)** | `11.75–11.91 cyc` (`1.02–1.03×`) | `33.2–34.0 cyc` (`1.01×`) | Bit-exact | X925's 768-entry ROB absorbs almost all local scheduling |
+| **`6ch_16px_par255` (6-ch Even+Odd + par `*255`)** | **`11.00 cyc/8px` (`1.10×`!)** | `31.9 cyc/8px` (`1.07×`) | `50.86 dB` (`max=1`) | **KEPT in `p16_aces`:** **`+0.94%` 4K** (`14.94→14.80 ms`), `60.86 dB` full-frame |
+| **`3ch_fsqrt` (`FSQRT.8H` gamma)** | `22.03 cyc/8px` (`0.55×`) | **`26.25 cyc/8px` (`1.30×`!)** | Exact FP16 sqrt | **Opposite silicon winner!** Offloads A725's 2 NEON pipes to dedicated sqrt unit |
+| **`3ch_fdiv_fsqrt` (`FDIV.8H + FSQRT.8H`)** | `43.60 cyc/8px` (`0.28×`) | `46.8 cyc/8px` (`0.73×`) | Exact FP16 | Severe `0.13/c` `FDIV.8H` trap |
+| **`taa_uhadd_2x` (TAA 1/8 blend)** | **`0.78 cyc/16B` (`3.10×`)** | **`3.37×`** | **`0/65536` proved** | Exhaustively verified bit-exact integer TAA blend |
+
+### 9.3 Wave 11 Controlled ABBA Summary & Final Pure-`.hex` PE32+ Numbers (`129,536 B` / `126.5 KiB`)
+- **KEPT — Specialized 8-Wide FP16 Shaders (`p4q16_fps_fp16` + `p4q8_proc_fp16` + `p4q_lights_8h` w/ Scaled-64× GGX & FP32 unit `H`) + Superoptimized `6ch_16px_par255` ACES:** Won **25/25** ABBA rounds (`SH-720p +5.11%`, `SH-1080p +8.38%`, **`SH-4K +11.44%` / `-1.91 ms` + `+0.94%` superopt**, `FER-720p +2.97%`, `FER-4K +3.65%`; `40.0 dB` Shoothouse, `36.7 dB` glossy Ferrari, `999.00 dB` Soldier). Also caught & fixed a pre-existing `IS_N1X` `p4q_lights` dual-light lockstep bug clobbering hoisted `v23/v24/v29`.
+- **REJECTED & REVERTED:** `P4→P5` 3×3 tile DAG (`-1.1%` to `-5.7%` from `18,360` cross-cluster `LDADDAL`s + lost `FLAG_INTERLEAVE4` L3 locality), static-TID single-barrier Bloom S1..S4 (`-2.3%` to `-18.0%` from Windows OS preemption stalls), `WFE`/`WFET` idle sleep (`-0.7%` to `-4.0%`), and A725 `tid >= 10` scalar gather split (`-2.09%` 4K due to 16× scalar ROB pressure on A725's 224-entry ROB).
+- **Final Verified N1X Pure-`.hex` PE32+ (`build/neon3d_n1x.exe`, `129,536 B` / `126.5 KiB`, `src/aarch64/neon3d_n1x.hex` `113,816 B`, `--fx-ultra -j 20`):**
+  - **Shoothouse:** **360p `912 FPS`** (`1.09 ms`) · **720p `393 FPS`** (`2.54 ms`) · **900p `273 FPS`** (`3.65 ms`) · **1080p `211 FPS`** (`4.73 ms`) · **1440p `140 FPS`** (`7.13 ms`) · **4K UHD `67 FPS`** (`14.73 ms`, peak **`72.5 FPS`**).
+  - **Secondary:** Ferrari 458 **`212 FPS`** 720p / **`57 FPS`** 4K · Vanguard Soldier **`550 FPS`** 720p · `--phys-sim 2.0 --ppm` **`225 PTS x2`** · `-j 1` `CRC32C=0x436f4d27` · Linux Oryon `build/neon3d_m1_obj` untouched at `103,864 B` (`sha256:0c6a4937e38b...`).

@@ -421,9 +421,9 @@ var resBarValues = []charts.Values{
 	},
 	{
 		Key:    "n1x",
-		Name:   kit.Lit("NVIDIA RTX Spark N1X 20-Core (Win11 -j 20)"),
+		Name:   kit.Lit("NVIDIA RTX Spark N1X 20-Core (Win11 Pure-PE -j 20)"),
 		Slot:   2,
-		Values: []float64{862, 362, 244, 193, 126, 62},
+		Values: []float64{912, 393, 273, 211, 140, 67},
 	},
 }
 
