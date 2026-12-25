@@ -1465,7 +1465,8 @@ b.movz(7, 1000); b.cmp_reg(26, 7); b.csel(6, 7, 26, 3) # max(dt_ns, 1000)
 b.mov_imm64(8, 1000000000); b.udiv(0, 8, 6)
 b.mov_imm64(8, 10000);      b.udiv(1, 6, 8)
 b.bl("format_hud_str")
-st_ldr(18, ST_FB_PTR); b.bl("draw_hud_top_right")
+if not IS_N1X: st_ldr(18, ST_FB_PTR)
+b.bl("draw_hud_top_right")
 # 3) Write PPM with real measured HUD
 b.adr(0, "str_ppm_path"); b.bl("write_ppm_only")
 b.movz(0, 0); b.movz(8, 94); b.svc(0)
@@ -4214,9 +4215,10 @@ st_ldr(0, ST_BG_DIRTY, w=True); b.cbz(0, "rf_bg_ok")
 b.bl("bake_bg_hdri")
 b.label("rf_bg_ok")
 
-# Compute active backbuffer ptr -> ST_FB_PTR (x18 also kept for draw_hud_top_right!)
-st_ldr(2, ST_SLOT_BYTES); b.mul(18, 25, 2); b.add_reg(18, 20, 18)
-st_str(18, ST_FB_PTR)
+# Compute active backbuffer ptr -> ST_FB_PTR (x18 also kept on Linux/Oryon; x0 on N1X so x18 TEB is untouched!)
+_R_RF = 0 if IS_N1X else 18
+st_ldr(2, ST_SLOT_BYTES); b.mul(_R_RF, 25, 2); b.add_reg(_R_RF, 20, _R_RF)
+st_str(_R_RF, ST_FB_PTR)
 
 # Precompute per-frame rotation + camera pitch + projection + Halton(2,3) TAA jitter!
 st_ldr_s(20, ST_ELAPSED_F32)
@@ -4489,7 +4491,7 @@ st_ldr_s(0, ST_PLR_Y);    st_str_s(0, ST_PLR_Y_P)
 st_ldr_s(0, ST_PLR_Z);    st_str_s(0, ST_PLR_Z_P)
 st_ldr_s(0, ST_ELAPSED_F32); st_str_s(0, ST_PREV_TIME)
 
-st_ldr(18, ST_FB_PTR)
+if not IS_N1X: st_ldr(18, ST_FB_PTR)
 b.bl("draw_hud_top_right")
 b.ldp_post(24, 25, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
@@ -4564,8 +4566,10 @@ def emit_item_done():
 # =========================================================================
 # PHASE 1: Parallel Vertex & Light-Space Transform (256-vertex chunks)
 # =========================================================================
+_R_P1 = 21 if IS_N1X else 18
 b.label("phase1_vtx")
 b.stp_pre(29, 30, 31, -16)
+if IS_N1X: b.stp_pre(20, 21, 31, -16)
 b.stp_pre(0, 1, 31, -16) # [sp,#0]=my_epoch, [sp,#8]=total_items
 st_ldr_s(24, ST_COSY); st_ldr_s(25, ST_SINY); st_ldr_s(26, ST_COSX); st_ldr_s(27, ST_SINX)
 st_ldr_s(28, ST_FOCAL_X); st_ldr_s(29, ST_FOCAL_Y); st_ldr_s(30, ST_CX); st_ldr_s(31, ST_CY)
@@ -4584,7 +4588,7 @@ b.mov_imm64(12, OFF_XFORM);  b.add_reg(12, 19, 12); b.add_reg(12, 12, 14, lsl=4)
 b.mov_imm64(13, OFF_WNORM);  b.add_reg(13, 19, 13); b.add_reg(13, 13, 14, lsl=4)
 b.mov_imm64(16, OFF_SM_VTX); b.add_reg(16, 19, 16); b.add_reg(16, 16, 14, lsl=4)
 b.mov_imm64(17, OFF_SM_P);   b.add_reg(17, 19, 17); b.add_reg(17, 17, 14, lsl=4)
-b.mov_imm64(18, OFF_PREV_XY); b.add_reg(18, 19, 18); b.add_reg(18, 18, 14, lsl=4)
+b.mov_imm64(_R_P1, OFF_PREV_XY); b.add_reg(_R_P1, 19, _R_P1); b.add_reg(_R_P1, _R_P1, 14, lsl=4)
 
 b.label("p1_lp")
 b.cmp_reg(14, 7); b.bcc("hs", "p1_chunk_done")
@@ -4649,7 +4653,7 @@ b.load_f32(7, 0.35, tmp_w=0); b.fmax(12, 12, 7)
 b.fmul(9, 9, 28);   b.fmul(9, 9, 23)
 b.fmul(11, 11, 29); b.fmul(11, 11, 23)
 b.fmul(12, 12, 23)
-b.str_s(9, 18, 0); b.str_s(11, 18, 4); b.str_s(12, 18, 8)
+b.str_s(9, _R_P1, 0); b.str_s(11, _R_P1, 4); b.str_s(12, _R_P1, 8)
 b.label("p1_skip_prev")
 
 # Light-space (sm_x, sm_y, sm_z) mapped to 1024x1024 shadow map via 8-insn 4-wide NEON column multiply!
@@ -4718,7 +4722,7 @@ b.load_f32(10, 1.50, tmp_w=0)
 b.fmul(9, 0, 28);  b.fmul(9, 9, 10);  b.fmul(9, 9, 23)
 b.fmul(11, 1, 29); b.fmul(11, 11, 10); b.fmul(11, 11, 23)
 b.fmul(12, 2, 23)
-b.str_s(9, 18, 0); b.str_s(11, 18, 4); b.str_s(12, 18, 8)
+b.str_s(9, _R_P1, 0); b.str_s(11, _R_P1, 4); b.str_s(12, _R_P1, 8)
 b.label("p1_fvm_noprev")
 # Light-space shadow coords (viewmodel uses world pos s3,s5,s6) via 8-insn 4-wide NEON!
 b.adr(0, "p1_sm_fps")
@@ -4845,7 +4849,7 @@ b.load_f32(7, 0.14, tmp_w=0); b.fmax(17, 17, 7)
 b.fmul(9, 15, 28);  b.fmul(9, 9, 23)
 b.fmul(11, 16, 29); b.fmul(11, 11, 23)
 b.fmul(12, 17, 23)
-b.str_s(9, 18, 0); b.str_s(11, 18, 4); b.str_s(12, 18, 8)
+b.str_s(9, _R_P1, 0); b.str_s(11, _R_P1, 4); b.str_s(12, _R_P1, 8)
 b.cbnz(6, "p1_fw_sm_cached")
 # World light-space shadow map (8-insn 4-wide NEON indoor overhead frustum covering entire 15m x 30m shoothouse!)
 b.adr(0, "p1_sm_fps")
@@ -4880,12 +4884,13 @@ b.str_s(3, 13, 0); b.str_s(5, 13, 4); b.str_s(6, 13, 8); b.str_s(20, 13, 12)
 
 b.label("p1_v_next")
 b.add_imm(10, 10, 16); b.add_imm(11, 11, 16); b.add_imm(12, 12, 16)
-b.add_imm(13, 13, 16); b.add_imm(16, 16, 16); b.add_imm(17, 17, 16); b.add_imm(18, 18, 16)
+b.add_imm(13, 13, 16); b.add_imm(16, 16, 16); b.add_imm(17, 17, 16); b.add_imm(_R_P1, _R_P1, 16)
 b.add_imm(14, 14, 1); b.b("p1_lp")
 b.label("p1_chunk_done")
 emit_item_done(); b.b("p1_chunk")
 b.label("p1_done")
 b.add_imm(31, 31, 16)
+if IS_N1X: b.ldp_post(20, 21, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
 # =========================================================================
@@ -4920,18 +4925,20 @@ def emit_p2_flush(name, list_r, n_r, local_r, off_cnt, off_bins, log2cap):
     b.add_imm(0, 0, 8); b.cmp_reg(0, 15); b.bcc("lo", name + "_lp")
     b.movz(n_r, 0, w=True)
     b.label(name + "_ret"); b.ret()
+_R_P2 = 22 if IS_N1X else 18
 emit_p2_flush("p2_flush_tiles", 24, 25, 20, OFF_TILE_CNT, OFF_TILE_BINS, 16)
-emit_p2_flush("p2_flush_shad",  26, 21, 18, OFF_SM_CNT,   OFF_SM_BINS,   16)
+emit_p2_flush("p2_flush_shad",  26, 21, _R_P2, OFF_SM_CNT,   OFF_SM_BINS,   16)
 
 b.label("phase2_bin")
 b.stp_pre(29, 30, 31, -16)
 b.stp_pre(20, 21, 31, -16)
+if IS_N1X: b.stp_pre(22, 23, 31, -16)
 b.stp_pre(24, 25, 31, -16)
 b.stp_pre(26, 28, 31, -16)
 b.stp_pre(0, 1, 31, -16)
 st_ldr(13, ST_TILES_X, w=True)
 b.mov_imm64(20, OFF_WPOOL); b.add_reg(20, 19, 20); b.lsl_imm(0, 28, 16); b.add_reg(20, 20, 0) # x20 = tile locals
-b.add_imm(0, 20, 8, shift12=1); b.add_imm(18, 0, 0x200)   # x18 = shadow band locals
+b.add_imm(0, 20, 8, shift12=1); b.add_imm(_R_P2, 0, 0x200) # shadow band locals
 b.add_imm(24, 0, 0x400)                                   # x24 = staged tile pairs
 b.add_imm(26, 24, 3, shift12=1)                           # x26 = staged shadow pairs
 b.movz(25, 0, w=True); b.movz(21, 0, w=True)              # w25 / w21 = staged counts
@@ -4939,7 +4946,7 @@ b.dup_4s(0, 31); b.dup_4s(1, 31)
 st_ldr(1, ST_NUM_TILES, w=True); b.add_imm(1, 1, 3, w=True); b.lsr_imm(1, 1, 2, w=True)
 b.mov(0, 20)
 b.label("p2_clr_t"); b.stp_q_post(0, 1, 0, 32); b.sub_imm(1, 1, 1, w=True); b.cbnz(1, "p2_clr_t", w=True)
-b.mov(0, 18); b.movz(1, 16, w=True)
+b.mov(0, _R_P2); b.movz(1, 16, w=True)
 b.label("p2_clr_s"); b.stp_q_post(0, 1, 0, 32); b.sub_imm(1, 1, 1, w=True); b.cbnz(1, "p2_clr_s", w=True)
 
 b.label("p2_chunk")
@@ -5028,7 +5035,7 @@ b.lsr_imm(6, 4, 4, w=True) # band1
 b.label("p2_sblp")
 b.cmp_reg(5, 6, w=True); b.bcc("gt", "p2_cam_setup")
 b.add_reg(9, 26, 21, lsl=3); b.str_u(12, 9, 0, w=True); b.str_u(5, 9, 4, w=True)
-b.add_reg(9, 18, 5, lsl=3); b.ldr_u(8, 9, 0, w=True); b.add_imm(8, 8, 1, w=True); b.str_u(8, 9, 0, w=True)
+b.add_reg(9, _R_P2, 5, lsl=3); b.ldr_u(8, 9, 0, w=True); b.add_imm(8, 8, 1, w=True); b.str_u(8, 9, 0, w=True)
 b.add_imm(21, 21, 1, w=True); b.cmp_imm(21, P2_STAGE, w=True); b.bcc("lo", "p2_sbnx")
 b.bl("p2_flush_shad")
 b.label("p2_sbnx"); b.add_imm(5, 5, 1, w=True); b.b("p2_sblp")
@@ -5323,6 +5330,7 @@ b.label("p2_done")
 b.add_imm(31, 31, 16)
 b.ldp_post(26, 28, 31, 16)
 b.ldp_post(24, 25, 31, 16)
+if IS_N1X: b.ldp_post(22, 23, 31, 16)
 b.ldp_post(20, 21, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
@@ -5330,12 +5338,14 @@ b.ldp_post(29, 30, 31, 16); b.ret()
 # PHASE 3: 64-Band Parallel 1024x1024 Shadow Map (16 rows/band, pre-binned, 4-wide NEON raster!)
 # 16 coarse bands left most cores idle whenever the caster covered part of the map (Ferrari: ~9 of 16 bands busy).
 # =========================================================================
+_R_P3 = 22 if IS_N1X else 18
 b.label("phase3_shadow")
 b.stp_pre(29, 30, 31, -16)
+if IS_N1X: b.stp_pre(22, 23, 31, -16)
 b.stp_pre(0, 1, 31, -16)
 b.mov_imm64(10, OFF_SMAP); b.add_reg(10, 19, 10)
 b.mov_imm64(15, OFF_TRIS); b.add_reg(15, 19, 15)
-b.mov_imm64(18, OFF_SM_VTX); b.add_reg(18, 19, 18)
+b.mov_imm64(_R_P3, OFF_SM_VTX); b.add_reg(_R_P3, 19, _R_P3)
 b.adr(0, "neon_0123"); b.ldr_q(16, 0, 0) # v16 = (0, 1, 2, 3)
 b.load_f32(15, 0.5, tmp_w=0)
 
@@ -5389,7 +5399,7 @@ b.cmp_reg(12, 11); b.bcc("hs", "p3_band_done")
 b.ldr_u(0, 14, 0, w=True) # w0 = pre-binned tri_id!
 b.add_reg(1, 15, 0, lsl=4)
 b.ldr_u(0, 1, 0, w=True); b.ldr_u(2, 1, 8, w=True); b.ldr_u(1, 1, 4, w=True)
-b.add_reg(5, 18, 0, lsl=4); b.add_reg(6, 18, 1, lsl=4); b.add_reg(7, 18, 2, lsl=4)
+b.add_reg(5, _R_P3, 0, lsl=4); b.add_reg(6, _R_P3, 1, lsl=4); b.add_reg(7, _R_P3, 2, lsl=4)
 b.ldr_s(8, 5, 0);  b.ldr_s(9, 5, 4);  b.ldr_s(17, 5, 8)
 b.ldr_s(10, 6, 0); b.ldr_s(11, 6, 4); b.ldr_s(18, 6, 8)
 b.ldr_s(12, 7, 0); b.ldr_s(13, 7, 4); b.ldr_s(19, 7, 8)
@@ -5450,6 +5460,7 @@ b.label("p3_band_done")
 emit_item_done(); b.b("p3_band")
 b.label("p3_done")
 b.add_imm(31, 31, 16)
+if IS_N1X: b.ldp_post(22, 23, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
 # =========================================================================
@@ -5459,9 +5470,12 @@ b.ldp_post(29, 30, 31, 16); b.ret()
 #   +0x4000: tile_vbuf[64x64] (16 KiB, L1d hot!)
 #   +0x8000: worker TRI_CACHE (160 B,  L1d hot!)
 # =========================================================================
+_R_P4 = 22 if IS_N1X else 18
+_R_P4S = 10 if IS_N1X else 18
 b.label("phase4_tiles")
 b.stp_pre(29, 30, 31, -16)
 b.stp_pre(20, 21, 31, -16)
+if IS_N1X: b.stp_pre(22, 23, 31, -16)
 b.stp_pre(24, 25, 31, -16)
 b.stp_pre(26, 28, 31, -16)
 b.sub_imm(31, 31, 288)   # [sp,#16..#303]: per-tile, per-quad & 8-px decoupled interior scratchpad!
@@ -5514,13 +5528,13 @@ b.mov_imm32(1, 0x4479C000); b.dup_4s(4, 1); b.dup_4s(5, 1) # 999.0f sky depth fo
 b.movz(9, 0, w=True)
 b.label("p4_sky_y")
 b.cmp_reg(9, 4, w=True); b.bcc("hs", "p4_tile_done")
-b.mov(11, 5); b.mov(12, 6); b.mov(16, 15); b.mov(18, 17); b.lsr_imm(13, 3, 3, w=True)
+b.mov(11, 5); b.mov(12, 6); b.mov(16, 15); b.mov(_R_P4S, 17); b.lsr_imm(13, 3, 3, w=True)
 b.label("p4_sky_32")
 b.cbz(13, "p4_sky_tail")
 b.ldp_q_post(0, 1, 11, 32); b.stp_q_post(0, 1, 12, 32)
 b.cbz(0, "p4_sky_32n"); b.stp_q_post(2, 3, 16, 32)
 b.label("p4_sky_32n")
-b.cbz(2, "p4_sky_32d"); b.stp_q_post(4, 5, 18, 32)
+b.cbz(2, "p4_sky_32d"); b.stp_q_post(4, 5, _R_P4S, 32)
 b.label("p4_sky_32d")
 b.sub_imm(13, 13, 1, w=True); b.b("p4_sky_32")
 b.label("p4_sky_tail")
@@ -5530,7 +5544,7 @@ b.cbz(13, "p4_sky_ny")
 b.ldr_u(14, 11, 0, w=True); b.str_u(14, 12, 0, w=True)
 b.cbz(0, "p4_sky_4n"); b.str_u(31, 16, 0, w=True); b.add_imm(16, 16, 4)
 b.label("p4_sky_4n")
-b.cbz(2, "p4_sky_4d"); b.mov_imm32(14, 0x4479C000); b.str_u(14, 18, 0, w=True); b.add_imm(18, 18, 4)
+b.cbz(2, "p4_sky_4d"); b.mov_imm32(14, 0x4479C000); b.str_u(14, _R_P4S, 0, w=True); b.add_imm(_R_P4S, _R_P4S, 4)
 b.label("p4_sky_4d")
 b.add_imm(11, 11, 4); b.add_imm(12, 12, 4); b.sub_imm(13, 13, 1, w=True); b.b("p4_sky_4")
 b.label("p4_sky_ny")
@@ -5719,9 +5733,9 @@ b.label("p4_lm_zero")
 b.movz(0, 0, w=True)
 b.label("p4_lm_st"); b.str_u(0, 31, SP_LMASK, w=True)
 st_ldr(13, ST_STRIDE, w=True)
-st_ldr(18, ST_FB_PTR)
+st_ldr(_R_P4, ST_FB_PTR)
 st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True)
-b.cbz(0, "p4_sh_dst"); st_ldr(18, ST_CUR_PTR)
+b.cbz(0, "p4_sh_dst"); st_ldr(_R_P4, ST_CUR_PTR)
 b.label("p4_sh_dst")
 b.ldr_u(8, 31, SP_TILE_H, w=True)
 b.ldr_u(6, 31, SP_TILE_W, w=True)
@@ -5757,7 +5771,7 @@ b.label("p4_sx4_v0")
 b.umaxv_4s(1, 0); b.fmov_w_s(0, 1); b.cbnz(0, "p4q_go")
 # ALL 4 PIXELS ARE SKY! Copy 16B from ST_BG_PTR -> x18 + zero 16B velocity + far depth if DoF ON!
 b.add_reg(16, 4, 9, lsl=2)
-st_ldr(1, ST_BG_PTR); b.ldr_q_reg(0, 1, 16); b.str_q_reg(0, 18, 16)
+st_ldr(1, ST_BG_PTR); b.ldr_q_reg(0, 1, 16); b.str_q_reg(0, _R_P4, 16)
 st_ldr(0, ST_DOF_ON, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.orr_reg(0, 0, 1, w=True)
 st_ldr(1, ST_FPS_ON, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p4_sq_nd")
 b.mov_imm32(0, 0x4479C000); b.dup_4s(0, 0); st_ldr(1, ST_DEPTH_PTR); b.str_q_reg(0, 1, 16)
@@ -5847,7 +5861,7 @@ b.add_reg(16, 4, 9, lsl=2)
 b.adr(17, "p4q_pool")
 b.uminv_4s(1, 0); b.fmov_w_s(1, 1); b.cbnz(1, "p4q_tri")
 # Sky lanes present: lay sky under the whole quad first (color + far depth + zero velocity), geometry masks over it
-st_ldr(1, ST_BG_PTR); b.ldr_q_reg(1, 1, 16); b.str_q_reg(1, 18, 16)
+st_ldr(1, ST_BG_PTR); b.ldr_q_reg(1, 1, 16); b.str_q_reg(1, _R_P4, 16)
 st_ldr(1, ST_DOF_ON, w=True); st_ldr(2, ST_GTAO_ON, w=True); b.orr_reg(1, 1, 2, w=True)
 st_ldr(2, ST_FPS_ON, w=True); b.orr_reg(1, 1, 2, w=True); b.cbz(1, "p4q_sk_nd")
 K(1, 999.0); st_ldr(1, ST_DEPTH_PTR); b.str_q_reg(1, 1, 16)
@@ -6415,16 +6429,16 @@ b.vuzp1_4s(0, 4, 6); b.vuzp2_4s(2, 4, 6)
 KB(1, 8,4,0,15, 9,5,1,15, 10,6,2,15, 11,7,3,15); KI(3, 0xFF000000)
 b.vtbl_16b(0, 0, 1); b.vorr(0, 0, 3)
 b.vtbl_16b(2, 2, 1); b.vorr(2, 2, 3)
-b.add_reg(1, 18, 16); b.stp_q(0, 2, 1, 0) # 1x 32B pair store instead of 2x reg-indexed STR Q!
+b.add_reg(1, _R_P4, 16); b.stp_q(0, 2, 1, 0) # 1x 32B pair store instead of 2x reg-indexed STR Q!
 b.add_imm(9, 9, 8, w=True); b.b("p4_sx")
 b.label("p4q_pack")               # v4..v6 = 0..255 floats (used by p4q_floor)
 for c in (4, 5, 6): b.vfcvtzs(c, c)
 KI(0, 0xFF000000); b.vshl_4s(4, 4, 16); b.vshl_4s(5, 5, 8); b.vorr(0, 0, 4); b.vorr(5, 5, 6); b.vorr(0, 0, 5)
 b.label("p4q_store")              # v0 = 4x XRGB8888 (skip RMW read when homogeneous quad!)
 b.ldr_u(0, 31, SP_FULL, w=True); b.cbnz(0, "p4q_st_full")
-b.ldr_q(1, 31, SP_MASK); b.ldr_q_reg(2, 18, 16); b.vbsl(1, 0, 2); b.str_q_reg(1, 18, 16); b.b("p4q_st_chk")
+b.ldr_q(1, 31, SP_MASK); b.ldr_q_reg(2, _R_P4, 16); b.vbsl(1, 0, 2); b.str_q_reg(1, _R_P4, 16); b.b("p4q_st_chk")
 b.label("p4q_st_full")
-b.str_q_reg(0, 18, 16)
+b.str_q_reg(0, _R_P4, 16)
 b.label("p4q_st_chk")
 b.ldr_q(0, 31, SP_IDS); b.umaxv_4s(1, 0); b.fmov_w_s(0, 1); b.cbnz(0, "p4q_tri")
 b.add_imm(9, 9, 4, w=True); b.b("p4_sx")
@@ -6860,17 +6874,20 @@ b.label("p4_done")
 b.add_imm(31, 31, 304)
 b.ldp_post(26, 28, 31, 16)
 b.ldp_post(24, 25, 31, 16)
+if IS_N1X: b.ldp_post(22, 23, 31, 16)
 b.ldp_post(20, 21, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
 # =========================================================================
 # PHASE 5: Parallel 64x64 Tile TAA Resolve (Sky-Tile Fast Skip + Zero-Vel Fast Path!)
-# Reads ST_CUR_PTR (x20), ST_VEL_PTR (x21), ST_HIST_READ (x24) -> writes ST_FB_PTR (x18) & ST_HIST_WRITE (x25)
+# Reads ST_CUR_PTR (x20), ST_VEL_PTR (x21), ST_HIST_READ (x24) -> writes ST_FB_PTR (x18/x22) & ST_HIST_WRITE (x25)
 # 100% pure integer + NEON byte SIMD (zero float overhead, zero ghosting!)
 # =========================================================================
+_R_P5 = 22 if IS_N1X else 18
 b.label("phase5_taa")
 b.stp_pre(29, 30, 31, -16)
 b.stp_pre(20, 21, 31, -16)
+if IS_N1X: b.stp_pre(22, 23, 31, -16)
 b.stp_pre(24, 25, 31, -16)
 b.stp_pre(26, 28, 31, -16)
 b.stp_pre(0, 1, 31, -16) # [sp,#0]=my_epoch, [sp,#8]=total_items
@@ -6879,7 +6896,7 @@ st_ldr(20, ST_CUR_PTR)
 st_ldr(21, ST_VEL_PTR)
 st_ldr(24, ST_HIST_READ)
 st_ldr(25, ST_HIST_WRITE)
-st_ldr(18, ST_FB_PTR)
+st_ldr(_R_P5, ST_FB_PTR)
 st_ldr(13, ST_STRIDE, w=True)
 st_ldr(14, ST_RENDER_W, w=True)
 st_ldr(15, ST_RENDER_H, w=True)
@@ -6907,7 +6924,7 @@ b.mul(4, 28, 13); b.add_reg(4, 4, 26, lsl=2)
 b.movz(7, 0, w=True)
 b.label("p5_cp_y")
 b.cmp_reg(7, 12, w=True); b.bcc("hs", "p5_tile_done")
-b.add_reg(1, 20, 4); b.add_reg(2, 18, 4); b.add_reg(3, 25, 4)
+b.add_reg(1, 20, 4); b.add_reg(2, _R_P5, 4); b.add_reg(3, 25, 4)
 b.lsr_imm(5, 11, 3, w=True)
 b.label("p5_cp_32")
 b.cbz(5, "p5_cp_tail")
@@ -6982,7 +6999,7 @@ b.vuhadd_16b(8, 0, 6); b.vuhadd_16b(8, 8, 6); b.vurhadd_16b(6, 8, 6)
 b.vuhadd_16b(9, 1, 7); b.vuhadd_16b(9, 9, 7); b.vurhadd_16b(7, 9, 7)
 if IS_N1X:
     b.vumax_b(15, 15, 6); b.vumax_b(15, 15, 7) # track whole-tile max RGB in 0.33 cycles!
-b.add_reg(1, 18, 16); b.stp_q(6, 7, 1, 0) # L2-hot write -> ST_FB_PTR (for Phase 7!)
+b.add_reg(1, _R_P5, 16); b.stp_q(6, 7, 1, 0) # L2-hot write -> ST_FB_PTR (for Phase 7!)
 # Resolution-adaptive L2 policy: STP Q up to 1440p (keeps ST_HIST 100% L2-hot for next frame!), STNP Q at 4K!
 b.add_reg(2, 25, 16)
 b.cmp_imm(14, 2600, w=True); b.bcc("hi", "p5s_stnp")
@@ -7006,7 +7023,7 @@ b.vumax_b(3, 3, 1); b.vumin_b(3, 3, 2)
 b.vuhadd_16b(4, 0, 3); b.vuhadd_16b(4, 4, 3); b.vurhadd_16b(3, 4, 3)
 if IS_N1X:
     b.vumax_b(15, 15, 3)
-b.fmov_w_s(3, 3); b.str_reg(3, 18, 16, w=True); b.str_reg(3, 25, 16, w=True)
+b.fmov_w_s(3, 3); b.str_reg(3, _R_P5, 16, w=True); b.str_reg(3, 25, 16, w=True)
 b.add_imm(16, 16, 4); b.add_imm(9, 9, 1, w=True); b.b("p5s_x")
 b.label("p5s_ny")
 b.add_imm(7, 7, 1, w=True); b.b("p5s_y")
@@ -7064,7 +7081,7 @@ b.vumax_b(3, 3, 1); b.vumin_b(3, 3, 2) # clamp hist to [min3x3, max3x3]!
 b.vuhadd_16b(4, 0, 3)
 b.vuhadd_16b(4, 4, 3)
 b.vurhadd_16b(6, 4, 3)
-b.str_q_reg(6, 18, 16)     # write 4 pixels -> ST_FB_PTR!
+b.str_q_reg(6, _R_P5, 16)     # write 4 pixels -> ST_FB_PTR!
 b.str_q_reg(6, 25, 16)     # write 4 pixels -> ST_HIST_WRITE!
 b.add_imm(16, 16, 16); b.add_imm(9, 9, 4, w=True); b.b("p5_x")
 
@@ -7097,7 +7114,7 @@ KI(5, 256); b.vsub_4s(5, 5, 4)
 b.vand(21, 0, 17); b.vmla_4s(3, 21, 4); b.vand(21, 23, 17); b.vmla_4s(3, 21, 5); b.vushr_4s(3, 3, 8); b.vand(3, 3, 17)
 KI(6, 0x00800080); b.vushr_4s(21, 0, 8); b.vand(21, 21, 17); b.vmla_4s(6, 21, 4); b.vushr_4s(21, 23, 8); b.vand(21, 21, 17); b.vmla_4s(6, 21, 5)
 b.vbic(6, 6, 17); b.vorr(3, 3, 6); KI(6, 0xFF000000); b.vorr(3, 3, 6)
-b.str_q_reg(3, 18, 16); b.str_q_reg(3, 25, 16)
+b.str_q_reg(3, _R_P5, 16); b.str_q_reg(3, 25, 16)
 b.add_imm(16, 16, 16); b.add_imm(9, 9, 4, w=True); b.b("p5_x")
 
 b.label("p5_scalar_1px")
@@ -7205,7 +7222,7 @@ for sh in (0, 8, 16):
     b.add_imm(4, 4, 128, w=True); b.lsr_imm(4, 4, 8, w=True)
     b.orr_reg(3, 3, 4, lsl=sh, w=True)
 
-b.str_reg(3, 18, 16, w=True) # write ST_FB_PTR (display!)
+b.str_reg(3, _R_P5, 16, w=True) # write ST_FB_PTR (display!)
 b.str_reg(3, 25, 16, w=True) # write ST_HIST_WRITE (ping-pong history!)
 
 b.add_imm(16, 16, 4); b.add_imm(9, 9, 1, w=True); b.b("p5_x")
@@ -7316,12 +7333,13 @@ b.label("p5_done")
 b.add_imm(31, 31, 16)
 b.ldp_post(26, 28, 31, 16)
 b.ldp_post(24, 25, 31, 16)
+if IS_N1X: b.ldp_post(22, 23, 31, 16)
 b.ldp_post(20, 21, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
 if IS_N1X:
     # Shared L1d-hot single-tile Bloom Stage 0 extract (called from Phase 5 AND moving tiles of Phase 6!)
-    # Inputs: x18=ST_FB_PTR, w26=tile_x0, w28=tile_y0, w11=tile_w, w12=tile_h, w13=stride, w14=W, x19=arena
+    # Inputs: w26=tile_x0, w28=tile_y0, w11=tile_w, w12=tile_h, w13=stride, w14=W, x19=arena (loads ST_FB_PTR cleanly!)
     # Leaf function: preserves x11..x15, x18..x28, x30!
     b.label("bloom0_one_tile")
     b.load_f32(20, 1.0 / 255.0, tmp_w=0); b.dup_4s_s(20, 20)
@@ -7335,7 +7353,7 @@ if IS_N1X:
     b.mov_imm64(16, OFF_BLOOM_0); b.add_reg(16, 19, 16)
     b.lsr_imm(0, 28, 1, w=True); b.mul(0, 0, 29); b.add_reg(16, 16, 0)
     b.lsr_imm(0, 26, 1, w=True); b.add_reg(16, 16, 0, lsl=3)
-    b.mul(17, 28, 13); b.add_reg(17, 17, 26, lsl=2); b.add_reg(17, 18, 17)
+    b.mul(17, 28, 13); b.add_reg(17, 17, 26, lsl=2); st_ldr(0, ST_FB_PTR); b.add_reg(17, 0, 17)
     b.movz(9, 0, w=True)
     b.label("p5b_y")
     b.cmp_reg(9, 7, w=True); b.bcc("hs", "p5b_ret")
@@ -7409,7 +7427,7 @@ b.movz(22, 0)
 st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p6_ndepth")
 st_ldr(22, ST_DEPTH_PTR)
 b.label("p6_ndepth")
-st_ldr(18, ST_FB_PTR)
+if not IS_N1X: st_ldr(18, ST_FB_PTR)
 st_ldr(13, ST_STRIDE, w=True)
 st_ldr(14, ST_RENDER_W, w=True)
 st_ldr(15, ST_RENDER_H, w=True)
@@ -7473,7 +7491,10 @@ b.mul(4, 28, 13); b.add_reg(4, 4, 26, lsl=2)
 b.movz(7, 0, w=True)
 b.label("p6_cp_y")
 b.cmp_reg(7, 12, w=True); b.bcc("hs", "p6_tile_done")
-b.add_reg(1, 20, 4); b.add_reg(2, 18, 4); b.lsr_imm(5, 11, 3, w=True)
+if IS_N1X:
+    b.add_reg(1, 20, 4); st_ldr(2, ST_FB_PTR); b.add_reg(2, 2, 4); b.lsr_imm(5, 11, 3, w=True)
+else:
+    b.add_reg(1, 20, 4); b.add_reg(2, 18, 4); b.lsr_imm(5, 11, 3, w=True)
 b.label("p6_cp_32")
 b.cbz(5, "p6_cp_tail")
 b.ldp_q_post(0, 1, 1, 32); b.stp_q_post(0, 1, 2, 32)
@@ -7596,7 +7617,8 @@ for idx_k in range(8):
 b.umaxv_4s(2, 7); b.fmov_w_s(0, 2)
 b.cbnz(0, "p6_q_bg")
 st_ldr(0, ST_TAA_ON, w=True); b.cbnz(0, "p6_q_next")                    # nothing hit: Phase 5 already wrote these pixels
-b.str_q_reg(16, 18, 16); b.b("p6_q_next")
+if IS_N1X: st_ldr(1, ST_FB_PTR); b.str_q_reg(16, 1, 16); b.b("p6_q_next")
+else:      b.str_q_reg(16, 18, 16); b.b("p6_q_next")
 b.label("p6_q_bg")                                                      # remaining (9 - accepted) taps = center pixel
 KI(1, 9); b.vadd_4s(7, 7, 1)
 b.vshl_8h_8(1, 6); b.vsub_8h(5, 5, 1)
@@ -7611,7 +7633,8 @@ b.label("p6_q_pack")                                                    # exact 
 KI(4, 29128); KI(5, 131072); KI(6, 0xFF000000)
 for v in (1, 2, 3): b.vorr(7, 5, 5); b.vmla_4s(7, v, 4); b.vushr_4s(v, 7, 18)
 b.vshl_4s(1, 1, 16); b.vshl_4s(3, 3, 8); b.vorr(1, 1, 2); b.vorr(1, 1, 3); b.vorr(1, 1, 6)
-b.str_q_reg(1, 18, 16)
+if IS_N1X: st_ldr(2, ST_FB_PTR); b.str_q_reg(1, 2, 16)
+else:      b.str_q_reg(1, 18, 16)
 b.label("p6_q_next")
 b.add_imm(16, 16, 16); b.add_imm(9, 9, 4, w=True); b.b("p6_x")
 
@@ -7711,7 +7734,8 @@ b.cmp_imm(10, 9, w=True); b.bcc("ne", "p6_bg_finish")
 b.label("p6_bg_untouched")
 # Zero moving taps hit -> if TAA ON, ST_FB_PTR already has exact pixel (0.00 cost!); else copy!
 st_ldr(0, ST_TAA_ON, w=True); b.cbnz(0, "p6_next_px")
-b.ldr_reg(0, 20, 16, w=True); b.str_reg(0, 18, 16, w=True); b.b("p6_next_px")
+if IS_N1X: b.ldr_reg(0, 20, 16, w=True); st_ldr(1, ST_FB_PTR); b.str_reg(0, 1, 16, w=True); b.b("p6_next_px")
+else:      b.ldr_reg(0, 20, 16, w=True); b.str_reg(0, 18, 16, w=True); b.b("p6_next_px")
 
 b.label("p6_bg_finish")
 b.ldr_reg(1, 20, 16, w=True) # load center_pixel ONCE and add bg_cnt * center RGB!
@@ -7729,8 +7753,8 @@ b.mov_imm32(0, 0xFF000000)
 b.orr_reg(0, 0, 17, lsl=16, w=True)
 b.orr_reg(0, 0, 25, lsl=8, w=True)
 b.orr_reg(0, 0, 29, w=True)
-b.str_reg(0, 18, 16, w=True)
-
+if IS_N1X: st_ldr(1, ST_FB_PTR); b.str_reg(0, 1, 16, w=True)
+else:      b.str_reg(0, 18, 16, w=True)
 b.label("p6_next_px")
 b.add_imm(16, 16, 4); b.add_imm(9, 9, 1, w=True); b.b("p6_x")
 b.label("p6_ny")
@@ -7832,15 +7856,17 @@ b.ret()
 #   Split-Toning -> Pivoted Filmic Contrast -> Smooth Radial Lens Vignette -> NEON XRGB8888 Pack!
 # =========================================================================
 b.label("phase7_grade")
+_R_P7 = 22 if IS_N1X else 18
 b.stp_pre(29, 30, 31, -16)
 b.stp_pre(20, 21, 31, -16)
+if IS_N1X: b.stp_pre(22, 23, 31, -16)
 b.stp_pre(24, 25, 31, -16)
 b.stp_pre(26, 28, 31, -16)
 b.sub_imm(31, 31, 192 if IS_N1X else 176) # [+16..+79]: uniforms, [+80..+143]: CAS, [+144..+159]: row ptrs, [+160..+191]: TBL, [+192..+207]: N1X AES grain state!
 b.stp_pre(0, 1, 31, -16) # [sp,#0]=my_epoch, [sp,#8]=total_items
 
-st_ldr(18, ST_FB_PTR)
-b.mov(20, 18) # x20 = src_ptr, x18 = dst_ptr
+st_ldr(_R_P7, ST_FB_PTR)
+b.mov(20, _R_P7) # x20 = src_ptr, _R_P7 = dst_ptr
 st_ldr(0, ST_DOF_ON, w=True); b.cbz(0, "p7_chk_oop")
 st_ldr(20, ST_DOF_TMP); b.b("p7_src_ok") # DoF ON -> read ST_DOF_TMP, write ST_FB_PTR (zero race, zero copy!)
 b.label("p7_chk_oop")
@@ -7912,7 +7938,7 @@ b.sub_reg(11, 14, 26, w=True); b.movz(0, 64, w=True); b.cmp_reg(11, 0, w=True); 
 b.sub_reg(12, 15, 28, w=True); b.cmp_reg(12, 0, w=True); b.csel(12, 0, 12, 12, w=True)                         # w12 = tile_h
 
 # Entire tile left of --grade-split divider? Instant 0.00 ms skip (when DoF is OFF)!
-b.cmp_reg(20, 18); b.bcc("ne", "p7_no_tskip")
+b.cmp_reg(20, _R_P7); b.bcc("ne", "p7_no_tskip")
 b.add_reg(0, 26, 11, w=True); b.cmp_reg(0, 25, w=True); b.bcc("ls", "p7_tile_done")
 b.label("p7_no_tskip")
 
@@ -7948,9 +7974,9 @@ b.label("p7_x")
 b.add_imm(0, 9, 8, w=True); b.cmp_reg(0, 11, w=True); b.bcc("hi", "p7_x_tail4")
 b.add_reg(6, 26, 9, w=True) # w6 = x
 b.cmp_reg(6, 25, w=True); b.bcc("hs", "p7_do_grade")
-b.cmp_reg(20, 18); b.bcc("eq", "p7_next_8")
-b.ldr_q_reg(3, 20, 16); b.str_q_reg(3, 18, 16)
-b.add_imm(1, 16, 16); b.ldr_q_reg(4, 20, 1); b.str_q_reg(4, 18, 1)
+b.cmp_reg(20, _R_P7); b.bcc("eq", "p7_next_8")
+b.ldr_q_reg(3, 20, 16); b.str_q_reg(3, _R_P7, 16)
+b.add_imm(1, 16, 16); b.ldr_q_reg(4, 20, 1); b.str_q_reg(4, _R_P7, 1)
 b.b("p7_next_8")
 
 b.label("p7_do_grade")
@@ -8169,14 +8195,14 @@ b.vuzp1_4s(4, 0, 2); b.vuzp2_4s(5, 0, 2)
 KI(6, 0xFF000000)
 b.vtbl_16b(4, 4, 19); b.vorr(4, 4, 6)
 b.vtbl_16b(5, 5, 19); b.vorr(5, 5, 6)
-b.add_reg(1, 18, 16)
+b.add_reg(1, _R_P7, 16)
 b.stnp_q(4, 5, 1, 0)                   # 32B non-temporal streaming store (1.25x DRAM write, zero L2 pollution!)
 
 # Optional crisp 2px white divider line right at split_x when --grade-split is ON!
 b.cbz(25, "p7_next_8")
 b.cmp_reg(6, 25, w=True); b.bcc("ne", "p7_next_8")
-b.movn(0, 0, w=True); b.str_reg(0, 18, 16, w=True)
-b.add_imm(1, 16, 4); b.str_reg(0, 18, 1, w=True)
+b.movn(0, 0, w=True); b.str_reg(0, _R_P7, 16, w=True)
+b.add_imm(1, 16, 4); b.str_reg(0, _R_P7, 1, w=True)
 
 b.label("p7_next_8")
 b.vfadd_8h(14, 14, 15)
@@ -8184,8 +8210,8 @@ b.add_imm(16, 16, 32); b.add_imm(9, 9, 8, w=True); b.b("p7_x")
 
 b.label("p7_x_tail4")
 b.add_imm(0, 9, 4, w=True); b.cmp_reg(0, 11, w=True); b.bcc("hi", "p7_ny")
-b.cmp_reg(20, 18); b.bcc("eq", "p7_ny")
-b.ldr_q_reg(3, 20, 16); b.str_q_reg(3, 18, 16)
+b.cmp_reg(20, _R_P7); b.bcc("eq", "p7_ny")
+b.ldr_q_reg(3, 20, 16); b.str_q_reg(3, _R_P7, 16)
 b.b("p7_ny")
 
 b.label("p7_ny")
@@ -8198,6 +8224,7 @@ b.label("p7_done")
 b.add_imm(31, 31, 208 if IS_N1X else 192)
 b.ldp_post(26, 28, 31, 16)
 b.ldp_post(24, 25, 31, 16)
+if IS_N1X: b.ldp_post(22, 23, 31, 16)
 b.ldp_post(20, 21, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
@@ -8219,7 +8246,7 @@ b.stp_pre(0, 1, 31, -16) # [sp,#0]=my_epoch, [sp,#8]=total_items
 
 st_ldr(20, ST_FB_PTR)      # x20 = src XRGB8888
 st_ldr(21, ST_DEPTH_PTR)   # x21 = src linear camera-Z f32
-st_ldr(18, ST_DOF_TMP)     # x18 = dst XRGB8888
+if not IS_N1X: st_ldr(18, ST_DOF_TMP) # x18 = dst XRGB8888
 st_ldr(13, ST_STRIDE, w=True)
 st_ldr(14, ST_RENDER_W, w=True)
 st_ldr(15, ST_RENDER_H, w=True)
@@ -8324,7 +8351,8 @@ b.orr_reg(0, 0, 10, lsl=8, w=True)
 b.orr_reg(0, 0, 17, w=True)
 
 b.label("p8_fast_copy")
-b.str_reg(0, 18, 16, w=True)
+if IS_N1X: st_ldr(1, ST_DOF_TMP); b.str_reg(0, 1, 16, w=True)
+else:      b.str_reg(0, 18, 16, w=True)
 
 b.label("p8_nx")
 b.add_imm(8, 8, 1, w=True); b.b("p8_x")
@@ -8407,7 +8435,7 @@ b.stp_pre(20, 21, 31, -16)
 b.stp_pre(22, 23, 31, -16)
 b.stp_pre(24, 25, 31, -16)
 b.stp_pre(26, 28, 31, -16)
-b.stp_pre(18, 13, 31, -16)
+b.stp_pre(14 if IS_N1X else 18, 13, 31, -16)
 b.mov(26, 0, w=True); b.mov(28, 1, w=True)
 b.mov_imm64(20, OFF_GTAO_HALF); b.add_reg(20, 19, 20)
 b.mov_imm64(21, OFF_DEPTH_HALF); b.add_reg(21, 19, 21)
@@ -8423,7 +8451,7 @@ KH(24, 0.015); KH(25, 0.75); KH(26, 1.33333); KH(27, 3.2); KH(28, 1.0)
 st_ldr_s(29, ST_GTAO_STR); b.load_f32(0, 0.20, tmp_w=0); b.fmul(29, 29, 0); b.dup_4s_s(29, 29); b.vfcvtn_4h(29, 29); b.vtrn1_2d(29, 29, 29)
 KH(30, 0.36); KH(19, 255.0); KI(18, 0)
 b.bl("p9_tile_body")
-b.ldp_post(18, 13, 31, 16)
+b.ldp_post(14 if IS_N1X else 18, 13, 31, 16)
 b.ldp_post(26, 28, 31, 16)
 b.ldp_post(24, 25, 31, 16)
 b.ldp_post(22, 23, 31, 16)
@@ -8444,13 +8472,17 @@ b.cmp_reg(7, 12, w=True); b.bcc("hs", "p9_tile_done")
 b.mul(11, 7, 13)     # x11 = hy * half_depth_stride
 b.mul(0, 7, 22); b.add_reg(0, 20, 0) # base of OFF_GTAO_HALF[hy, 0]
 b.mov(8, 26, w=True) # hx (step +8 half-res texels = 16 full-res px!)
+_R_P9 = 16 if IS_N1X else 18
 b.label("p9_x")
 b.cmp_reg(8, 25, w=True); b.bcc("hs", "p9_ny")
-b.mul(18, 7, 22); b.add_reg(18, 18, 8); b.add_reg(18, 20, 18) # x18 = &OFF_GTAO_HALF[hy, hx]
+if not IS_N1X:
+    b.mul(18, 7, 22); b.add_reg(18, 18, 8); b.add_reg(18, 20, 18) # x18 = &OFF_GTAO_HALF[hy, hx]
 b.add_imm(0, 8, 8, w=True); b.cmp_reg(0, 25, w=True); b.bcc("hi", "p9_tail")
 
 b.add_reg(16, 11, 8, lsl=1); b.add_reg(16, 21, 16) # x16 = &OFF_DEPTH_HALF[hy, hx]
 b.ldr_q(0, 16, 0)                                  # ONE 16B L2-hot load = 8 half-res FP16 center depths!
+if IS_N1X:
+    b.mul(16, 7, 22); b.add_reg(16, 16, 8); b.add_reg(16, 20, 16) # x16 = &OFF_GTAO_HALF[hy, hx] (preserves x18 TEB!)
 b.vfcvtl_4s(1, 0); b.vfcvtl2_4s(2, 0)
 b.vfmin(2, 1, 2); b.fminv_4s(2, 2)
 b.fcmp(2, 20); b.bcc("gt", "p9_skip8") # 8-half-res-texel (= 32px!) instant sky skip!
@@ -8490,19 +8522,21 @@ b.sub_imm(5, 5, 1, w=True); b.cbnz(5, "p9_tap")
 b.umaxv_4s(3, 2); b.fmov_w_s(0, 3); b.cbz(0, "p9_skip8")
 b.vorr(3, 28, 28); b.vfmls_8h(3, 2, 29); b.vfmax_8h(3, 3, 30)
 b.vfmul_8h(3, 3, 19); b.vfcvtzu_8h(3, 3); b.vuqxtn_8b(3, 3) # v3.8b = 8x u8 AO!
-b.str_d(3, 18) # 1 single 64-bit store writes AO for 32 full-res pixels!
+b.str_d(3, _R_P9) # 1 single 64-bit store writes AO for 32 full-res pixels!
 b.b("p9_nx16")
 
 b.label("p9_skip8")
-b.movn(0, 0); b.str_u(0, 18, 0) # 0xFFFFFFFFFFFFFFFF = 8x unoccluded (255)!
+b.movn(0, 0); b.str_u(0, _R_P9, 0) # 0xFFFFFFFFFFFFFFFF = 8x unoccluded (255)!
 b.label("p9_nx16")
 b.add_imm(8, 8, 8, w=True); b.b("p9_x")
 
 b.label("p9_tail")
 # Non-multiple-of-16 right edge (e.g. 1364x768): write 0xFF for remaining 2..6 half-res bytes!
+if IS_N1X:
+    b.mul(16, 7, 22); b.add_reg(16, 16, 8); b.add_reg(16, 20, 16)
 b.sub_reg(0, 25, 8, w=True); b.movz(1, 255, w=True)
 b.label("p9_tl_lp")
-b.cbz(0, "p9_ny"); b.strb_u(1, 18, 0); b.add_imm(18, 18, 1); b.sub_imm(0, 0, 1, w=True); b.b("p9_tl_lp")
+b.cbz(0, "p9_ny"); b.strb_u(1, _R_P9, 0); b.add_imm(_R_P9, _R_P9, 1); b.sub_imm(0, 0, 1, w=True); b.b("p9_tl_lp")
 b.label("p9_ny")
 b.add_imm(7, 7, 1, w=True); b.b("p9_y")
 b.label("p9_tile_done")
@@ -8633,9 +8667,10 @@ b.mul(12, 7, 23); b.add_reg(12, 21, 12)
 b.lsl_imm(6, 7, 1, w=True)
 b.sub_imm(9, 6, 1, w=True);  b.cmp_imm(9, 0, w=True);  b.csel(9, 31, 9, 11, w=True)
 b.add_imm(10, 6, 1, w=True); b.cmp_reg(10, 25, w=True); b.csel(10, 25, 10, 12, w=True)
+_R_P10 = 29 if IS_N1X else 18
 b.mul(16, 6, 13);  b.add_reg(16, 20, 16) # row_c
 b.mul(17, 9, 13);  b.add_reg(17, 20, 17) # row_ym
-b.mul(18, 10, 13); b.add_reg(18, 20, 18) # row_yp
+b.mul(_R_P10, 10, 13); b.add_reg(_R_P10, 20, _R_P10) # row_yp
 b.movz(8, 0, w=True) # dx
 b.label("p10_dn_x")
 b.cmp_reg(8, 22, w=True); b.bcc("hs", "p10_dn_rnext")
@@ -8650,7 +8685,7 @@ b.sub_imm(1, 0, 8); b.add_imm(2, 0, 8); b.add_imm(3, 0, 24)
 b.ldr_q_reg(1, 17, 1); b.ldr_q_reg(2, 17, 2); b.ldr_d_reg(3, 17, 3)
 b.vtrn1_2d(4, 1, 2); b.vtrn1_2d(5, 2, 3); b.vfadd_8h(4, 4, 5)
 # row_yp: BL=[cx0-1,cx0+1], BR=[cx0+1,cx0+3]
-b.ldr_q_reg(1, 18, 1); b.ldr_q_reg(2, 18, 2); b.ldr_d_reg(3, 18, 3)
+b.ldr_q_reg(1, _R_P10, 1); b.ldr_q_reg(2, _R_P10, 2); b.ldr_d_reg(3, _R_P10, 3)
 b.vtrn1_2d(5, 1, 2); b.vfadd_8h(4, 4, 5); b.vtrn1_2d(5, 2, 3); b.vfadd_8h(4, 4, 5)
 b.vfmla_8h(0, 4, 21)
 b.str_q(0, 12, 0); b.add_imm(12, 12, 16)
@@ -8663,8 +8698,8 @@ b.add_imm(2, 0, 1, w=True); b.cmp_reg(2, 24, w=True); b.csel(2, 24, 2, 12, w=Tru
 b.lsl_imm(0, 0, 3); b.lsl_imm(1, 1, 3); b.lsl_imm(2, 2, 3)
 b.ldr_d_reg(0, 16, 0); b.vfmul_8h(0, 0, 20)
 b.ldr_d_reg(1, 17, 1); b.ldr_d_reg(2, 17, 2); b.vfadd_8h(1, 1, 2)
-b.ldr_d_reg(2, 18, 1); b.vfadd_8h(1, 1, 2)
-b.ldr_d_reg(2, 18, 2); b.vfadd_8h(1, 1, 2)
+b.ldr_d_reg(2, _R_P10, 1); b.vfadd_8h(1, 1, 2)
+b.ldr_d_reg(2, _R_P10, 2); b.vfadd_8h(1, 1, 2)
 b.vfmla_8h(0, 1, 21)
 b.str_d(0, 12); b.add_imm(12, 12, 8)
 b.add_imm(8, 8, 1, w=True); b.b("p10_dn_x")
@@ -8701,7 +8736,7 @@ b.sub_imm(9, 6, 1, w=True);  b.cmp_imm(9, 0, w=True);  b.csel(9, 31, 9, 11, w=Tr
 b.add_imm(10, 6, 1, w=True); b.cmp_reg(10, 25, w=True); b.csel(10, 25, 10, 12, w=True)
 b.mul(16, 6, 13);  b.add_reg(16, 20, 16)
 b.mul(17, 9, 13);  b.add_reg(17, 20, 17)
-b.mul(18, 10, 13); b.add_reg(18, 20, 18)
+b.mul(_R_P10, 10, 13); b.add_reg(_R_P10, 20, _R_P10)
 b.movz(8, 0, w=True) # dx = 0, 2, 4, ... (dx and dx+1 share identical sx = dx>>1!)
 b.label("p10_up_x")
 b.cmp_reg(8, 22, w=True); b.bcc("hs", "p10_up_rnext")
@@ -8714,7 +8749,7 @@ if IS_N1X:
     b.lsl_imm(2, 0, 3)                              # x2 = sx*8
     b.ldr_q_reg(4, 16, 1); b.add_imm(3, 1, 16); b.ldr_q_reg(5, 16, 3) # L=[sx-1,sx], R=[sx+1,sx+2]
     b.vext_16b(0, 4, 5, 8)                          # C=[sx, sx+1]
-    b.ldr_q_reg(1, 17, 2); b.ldr_q_reg(2, 18, 2)    # U=[ym,sx..sx+1], D=[yp,sx..sx+1]
+    b.ldr_q_reg(1, 17, 2); b.ldr_q_reg(2, _R_P10, 2) # U=[ym,sx..sx+1], D=[yp,sx..sx+1]
     # Zero-upsample fast skip (skips FP16 math AND dirty DRAM writes when dst==0 too!)
     b.vorr(3, 0, 4); b.vorr(3, 3, 5); b.vorr(6, 1, 2); b.vorr(3, 3, 6)
     b.fmov_x_d(0, 3); b.umov_d(1, 3, 1); b.orr_reg(0, 0, 1); b.cbnz(0, "p10_up4_do")
@@ -8743,7 +8778,7 @@ b.lsl_imm(0, 0, 3); b.lsl_imm(1, 1, 3); b.lsl_imm(2, 2, 3)
 b.ldr_d_reg(0, 16, 0); b.vfmul_8h(0, 0, 20)
 b.ldr_d_reg(1, 16, 1); b.ldr_d_reg(2, 16, 2); b.vfadd_8h(1, 1, 2)
 b.ldr_d_reg(2, 17, 0); b.vfadd_8h(1, 1, 2)
-b.ldr_d_reg(2, 18, 0); b.vfadd_8h(1, 1, 2)
+b.ldr_d_reg(2, _R_P10, 0); b.vfadd_8h(1, 1, 2)
 b.vfmla_8h(0, 1, 21)
 b.vtrn1_2d(0, 0, 0) # duplicate [up_4h, up_4h] -> 8h!
 b.add_imm(3, 8, 2, w=True); b.cmp_reg(3, 22, w=True); b.bcc("hi", "p10_up_tail1")
@@ -8807,9 +8842,13 @@ b.label("fh_end")
 b.add_imm(2, 27, ST_HUD_STR); b.sub_reg(3, 1, 2); st_str(3, ST_HUD_LEN, w=True)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
+_R_HUD = 21 if IS_N1X else 18
 b.label("draw_hud_top_right")
 b.stp_pre(29, 30, 31, -16)
 b.stp_pre(28, 29, 31, -16)
+if IS_N1X:
+    b.stp_pre(21, 22, 31, -16)
+    st_ldr(21, ST_FB_PTR)
 st_ldr(10, ST_HUD_LEN, w=True); b.cbz(10, "hud_done")
 st_ldr(11, ST_RENDER_W, w=True); st_ldr(12, ST_RENDER_H, w=True); st_ldr(13, ST_STRIDE, w=True)
 # Adaptive HUD scale: use 2x if width >= 700 AND 2x box fits cleanly inside RENDER_W - 24, else crisp 1x!
@@ -8840,14 +8879,14 @@ b.cmp_reg(7, 4, w=True); b.bcc("eq", "hb_bdr")
 b.sub_imm(1, 6, 1, w=True); b.cmp_reg(7, 1, w=True); b.bcc("eq", "hb_bdr")
 b.cmp_reg(9, 3, w=True); b.bcc("eq", "hb_bdr")
 b.sub_imm(1, 5, 1, w=True); b.cmp_reg(9, 1, w=True); b.bcc("eq", "hb_bdr")
-b.ldr_reg(1, 18, 17, w=True)
+b.ldr_reg(1, _R_HUD, 17, w=True)
 b.mov_imm32(2, 0x00FCFCFC); b.and_reg(1, 1, 2, w=True); b.lsr_imm(1, 1, 2, w=True)
 b.mov_imm32(2, 0xFF0A101C); b.add_reg(1, 1, 2, w=True); b.b("hb_st")
 b.label("hb_bdr")
 b.mov_imm32(1, 0xFF38BDF8); b.mov_imm32(2, 0xFFA78BFA)
 st_ldr(17, ST_HUD_MODE, w=True); b.cmp_imm(17, 0, w=True); b.csel(1, 2, 1, 1, w=True) # violet HUD rim in Moon Gravity (preserve w0=pad & recompute x17!)
 b.add_reg(17, 8, 9, lsl=2)
-b.label("hb_st"); b.str_reg(1, 18, 17, w=True)
+b.label("hb_st"); b.str_reg(1, _R_HUD, 17, w=True)
 b.add_imm(9, 9, 1, w=True); b.b("hb_x")
 b.label("hb_ny"); b.add_imm(7, 7, 1, w=True); b.b("hb_y")
 
@@ -8884,7 +8923,7 @@ b.movz(12, 0, w=True)
 b.label("hg_sx")
 b.cmp_reg(12, 14, w=True); b.bcc("hs", "hg_nsy")
 b.add_reg(28, 0, 12, w=True); b.add_reg(28, 11, 28, lsl=2)
-b.mov_imm32(29, 0xFFF8FAFC); b.str_reg(29, 18, 28, w=True)
+b.mov_imm32(29, 0xFFF8FAFC); b.str_reg(29, _R_HUD, 28, w=True)
 b.add_imm(12, 12, 1, w=True); b.b("hg_sx")
 b.label("hg_nsy"); b.add_imm(17, 17, 1, w=True); b.b("hg_sy")
 b.label("hg_nx"); b.add_imm(9, 9, 1, w=True); b.b("hg_x")
@@ -8902,13 +8941,14 @@ b.label("hud_xh")
 b.cmp_imm(5, 11, w=True); b.bcc("hs", "hud_ret")
 # Horizontal ticks: (cx+d, cy) and (cx-d, cy)
 b.mul(6, 2, 13)
-b.add_reg(7, 1, 5, w=True); b.add_reg(7, 6, 7, lsl=2); b.str_reg(4, 18, 7, w=True)
-b.sub_reg(7, 1, 5, w=True); b.add_reg(7, 6, 7, lsl=2); b.str_reg(4, 18, 7, w=True)
+b.add_reg(7, 1, 5, w=True); b.add_reg(7, 6, 7, lsl=2); b.str_reg(4, _R_HUD, 7, w=True)
+b.sub_reg(7, 1, 5, w=True); b.add_reg(7, 6, 7, lsl=2); b.str_reg(4, _R_HUD, 7, w=True)
 # Vertical ticks: (cx, cy+d) and (cx, cy-d)
-b.add_reg(7, 2, 5, w=True); b.mul(7, 7, 13); b.add_reg(7, 7, 1, lsl=2); b.str_reg(4, 18, 7, w=True)
-b.sub_reg(7, 2, 5, w=True); b.mul(7, 7, 13); b.add_reg(7, 7, 1, lsl=2); b.str_reg(4, 18, 7, w=True)
+b.add_reg(7, 2, 5, w=True); b.mul(7, 7, 13); b.add_reg(7, 7, 1, lsl=2); b.str_reg(4, _R_HUD, 7, w=True)
+b.sub_reg(7, 2, 5, w=True); b.mul(7, 7, 13); b.add_reg(7, 7, 1, lsl=2); b.str_reg(4, _R_HUD, 7, w=True)
 b.add_imm(5, 5, 1, w=True); b.b("hud_xh")
 b.label("hud_ret")
+if IS_N1X: b.ldp_post(21, 22, 31, 16)
 b.ldp_post(28, 29, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 

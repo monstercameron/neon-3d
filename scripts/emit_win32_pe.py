@@ -80,6 +80,7 @@ IMPORTS = [
         "CreateEventA",
         "SetEvent",
         "WaitForSingleObject",
+        "AddVectoredExceptionHandler",
     ]),
     ("API-MS-WIN-CORE-SYNCH-L1-2-0.dll", [
         "WaitOnAddress",
@@ -391,9 +392,16 @@ def emit_win32_pe_runtime(b, ns):
     b.sub_imm(31, 31, 64)
     b.stp(29, 30, 31, 48)
 
-    # Save genuine main-thread Windows TEB (x18) into g_teb_table[0]
+    # Save genuine main-thread Windows TEB (x18) into g_teb_table[0] & record PE image base
     lea_data(9, "g_teb_table")
     b.str_u(18, 9, 0)
+    b.movz(0, 0); call_iat("GetModuleHandleA")
+    store_g64(0, "g_image_base")
+
+    # Install pure-AArch64 Vectored Exception Handler -> writes build\pe_crash.log on any fatal crash!
+    b.movz(0, 1, w=True)
+    b.adr(1, "win32_veh_handler")
+    call_iat("AddVectoredExceptionHandler")
 
     # Enable True Per-Monitor V2 DPI Awareness BEFORE any window or GDI call!
     # SetProcessDpiAwarenessContext((HANDLE)-4)
@@ -486,7 +494,77 @@ def emit_win32_pe_runtime(b, ns):
     b.b("_start")
 
     # =========================================================================
-    # 2. win32_svc_tramp: Full-Register + FPCR + x18 TEB Syscall Trampoline
+    # 1B. win32_veh_handler(x0 = EXCEPTION_POINTERS*) -> 0 (EXCEPTION_CONTINUE_SEARCH)
+    #     Writes exact faulting Code, PC, RVA, LR, SP, X18, FaultAddr to build\pe_crash.log
+    # =========================================================================
+    b.align(16)
+    b.label("win32_veh_handler")
+    b.stp_pre(29, 30, 31, -16)
+    b.stp_pre(19, 20, 31, -16)
+    b.stp_pre(21, 22, 31, -16)
+    b.stp_pre(23, 24, 31, -16)
+    b.sub_imm(31, 31, 256) # [sp+0]=written(4B), [sp+16..247]=crash text buffer
+
+    b.ldr_u(19, 0, 0)  # ExceptionRecord*
+    b.ldr_u(20, 0, 8)  # ContextRecord*
+    b.ldr_u(21, 19, 0, w=True) # ExceptionCode
+    # Only log genuine fatal crashes (AV=0xC0000005, ILL=0xC000001D, STK=0xC00000FD, ALIGN=0xC00000AA, DIV0=0xC0000094)
+    for fc in (0xC0000005, 0xC000001D, 0xC00000FD, 0xC00000AA, 0xC0000094):
+        b.mov_imm32(1, fc); b.cmp_reg(21, 1, w=True); b.bcc("eq", "veh_log")
+    b.b("veh_ret")
+
+    b.label("veh_log")
+    b.add_imm(22, 31, 16) # x22 = cursor
+    # Helper inline macro: emit 4-char tag + 16-hex u64 + '\n'
+    def _veh_emit_kv(tag4, val_reg):
+        for ch in tag4:
+            b.movz(1, ord(ch), w=True); b.strb_u(1, 22, 0); b.add_imm(22, 22, 1)
+        b.mov(23, val_reg)
+        b.movz(24, 16, w=True)
+        lbl = f"veh_hx_{tag4.strip().replace('=', '')}"
+        b.label(lbl)
+        b.lsr_imm(1, 23, 60)
+        b.lsl_imm(23, 23, 4)
+        b.cmp_imm(1, 10, w=True)
+        b.add_imm(2, 1, ord('0'), w=True)
+        b.add_imm(3, 1, ord('A') - 10, w=True)
+        b.csel(1, 2, 3, 3, w=True) # lo -> '0'+d else 'A'+d-10
+        b.strb_u(1, 22, 0); b.add_imm(22, 22, 1)
+        b.sub_imm(24, 24, 1, w=True); b.cbnz(24, lbl, w=True)
+        b.movz(1, 10, w=True); b.strb_u(1, 22, 0); b.add_imm(22, 22, 1)
+
+    _veh_emit_kv("COD=", 21)
+    b.ldr_u(0, 20, 264); _veh_emit_kv("PC =", 0)
+    load_g64(1, "g_image_base"); b.sub_reg(0, 0, 1); _veh_emit_kv("RVA=", 0)
+    b.ldr_u(0, 20, 248); _veh_emit_kv("LR =", 0)
+    b.ldr_u(0, 20, 256); _veh_emit_kv("SP =", 0)
+    b.ldr_u(0, 20, 152); _veh_emit_kv("X18=", 0)
+    b.ldr_u(0, 19, 40);  _veh_emit_kv("ADR=", 0)
+
+    # CreateFileA("build\\pe_crash.log", GENERIC_WRITE, FILE_SHARE_READ, 0, CREATE_ALWAYS=2, 0x80, 0)
+    lea_data(0, "s_crash_log")
+    b.mov_imm32(1, 0x40000000)
+    b.movz(2, 1, w=True); b.movz(3, 0); b.movz(4, 2, w=True); b.movz(5, 0x80, w=True); b.movz(6, 0)
+    call_iat("CreateFileA")
+    b.movn(1, 0); b.cmp_reg(0, 1); b.bcc("eq", "veh_ret")
+    b.mov(23, 0)
+    b.add_imm(1, 31, 16)
+    b.sub_reg(2, 22, 1, w=True)
+    b.add_imm(3, 31, 0); b.movz(4, 0)
+    call_iat("WriteFile")
+    b.mov(0, 23); call_iat("CloseHandle")
+
+    b.label("veh_ret")
+    b.add_imm(31, 31, 256)
+    b.ldp_post(23, 24, 31, 16)
+    b.ldp_post(21, 22, 31, 16)
+    b.ldp_post(19, 20, 31, 16)
+    b.ldp_post(29, 30, 31, 16)
+    b.movz(0, 0) # EXCEPTION_CONTINUE_SEARCH
+    b.ret()
+
+    # =========================================================================
+    # 2. win32_svc_tramp: Full-Register + FPCR Syscall Trampoline (x18 TEB untouched!)
     #    Called via: stp x29, x30, [sp, #-16]!; bl win32_svc_tramp; ldp ...
     # =========================================================================
     b.align(16)
@@ -514,36 +592,22 @@ def emit_win32_pe_runtime(b, ns):
     b.mrs_fpcr(9)
     b.str_u(9, 31, 0x300)
 
-    # Restore genuine Windows TEB into x18 based on sp vs g_wpool_base:
-    # if (g_wpool_base != 0 && (sp - g_wpool_base) < 32*64KiB) tid = (sp - g_wpool_base) >> 16 else tid = 0
-    load_g64(9, "g_wpool_base", tmp=10)
-    b.cbz(9, "tramp_tid0")
-    b.add_imm(10, 31, 0)
-    b.sub_reg(11, 10, 9)
-    b.mov_imm32(12, 0x200000)
-    b.cmp_reg(11, 12); b.bcc("hs", "tramp_tid0")
-    b.lsr_imm(11, 11, 16)
-    b.b("tramp_load_teb")
-    b.label("tramp_tid0")
-    b.movz(11, 0)
-    b.label("tramp_load_teb")
-    lea_data(9, "g_teb_table")
-    ldr_x_lsl3(18, 9, 11)
-
-    # Call pure-AArch64 win32_syscall_dispatch(x0 = frame)
+    # Call pure-AArch64 win32_syscall_dispatch(x0 = frame) — x18 is ALWAYS genuine Windows TEB!
     b.add_imm(0, 31, 0)
     b.add_imm(29, 31, 0)
     b.bl("win32_syscall_dispatch")
 
-    # Restore engine FPCR, q0..q31, x0..x30
+    # Restore engine FPCR, q0..q31, x0..x17, x19..x30 (NEVER overwrite x18 TEB!)
     b.ldr_u(9, 31, 0x300)
     b.msr_fpcr(9)
     for qp in range(0, 32, 2):
         ldp_q_off(qp, qp + 1, 31, 0x100 + qp * 16)
     b.ldr_u(30, 31, 30 * 8)
     b.ldr_u(28, 31, 28 * 8)
-    for pair in range(26, 15, -2):
+    for pair in range(26, 19, -2):
         b.ldp(pair, pair + 1, 31, pair * 8)
+    b.ldr_u(19, 31, 19 * 8)
+    b.ldp(16, 17, 31, 16 * 8)
     for pair in range(14, -1, -2):
         b.ldp(pair, pair + 1, 31, pair * 8)
     b.add_imm(31, 31, 0x320)
@@ -563,7 +627,13 @@ def emit_win32_pe_runtime(b, ns):
     lea_data(2, "g_teb_table")
     str_x_lsl3(18, 2, 1)      # g_teb_table[tid] = genuine worker TEB!
     b.label("we_no_teb")
-    b.ldr_u(2, 0, 0x00)       # x2 = child_sp
+    b.ldr_u(2, 0, 0x00)       # x2 = child_sp (inside arena + OFF_WPOOL + (tid<<16) + 0xFFE0)
+    # Update Windows TEB.StackBase ([x18+0x08]) & TEB.StackLimit ([x18+0x10]) so ntdll stack checks pass!
+    b.add_imm(3, 2, 0x20)
+    b.mov_imm32(4, 0x7000)
+    b.sub_reg(4, 2, 4)
+    b.str_u(3, 18, 0x08)      # TEB.NtTib.StackBase  = slot top (+0x10000)
+    b.str_u(4, 18, 0x10)      # TEB.NtTib.StackLimit = slot stack bottom (28 KiB stack above TRI_CACHE!)
     b.add_imm(31, 2, 0)       # sp = child_sp
     b.add_imm(17, 0, 0x10)    # x17 = &regs[0]
     b.ldp(19, 20, 17, 19 * 8)
@@ -1088,7 +1158,7 @@ def emit_win32_pe_runtime(b, ns):
     b.bl("queue_wl_rel_motion")
     b.label("wp_inp_done")
     b.add_imm(31, 31, 272)
-    b.movz(0, 0); b.b("wp_ret")
+    b.b("wp_def") # MSDN mandates DefWindowProcA on WM_INPUT for system cleanup!
 
     b.label("wp_def")
     b.mov(0, 19); b.mov(1, 20, w=True); b.mov(2, 21); b.mov(3, 22)
@@ -2048,6 +2118,7 @@ A64HexBuilder.finalize_hex = _pe_finalize_capture
     ds.add_bytes("vk_to_evdev", bytes(VK_TO_EVDEV), align=16)
     ds.add_cstr("s_win_class", "NEON3D_PE_CLASS")
     ds.add_cstr("s_win_title", "NEON-3D (Pure Hex ARM64 PE32+)")
+    ds.add_cstr("s_crash_log", "build\\pe_crash.log")
     ds.add_cstr("s_wl_comp", "wl_compositor")
     ds.add_cstr("s_wl_shm",  "wl_shm")
     ds.add_cstr("s_wl_xdg",  "xdg_wm_base")
@@ -2061,7 +2132,7 @@ A64HexBuilder.finalize_hex = _pe_finalize_capture
     ds.freeze_raw_and_start_bss()
     # Scalar 64-bit globals
     for g in (
-        "g_qpc_freq", "g_arena_base", "g_state_base", "g_wpool_base",
+        "g_image_base", "g_qpc_freq", "g_arena_base", "g_state_base", "g_wpool_base",
         "g_shm_base", "g_shm_size", "g_hwnd", "g_rx_len",
         "g_audio_thread", "g_audio_event", "g_waveout",
     ):
@@ -2089,6 +2160,27 @@ A64HexBuilder.finalize_hex = _pe_finalize_capture
     data_vsize = ds.bss_cur
     data_raw_size = ((ds.raw_size + FILE_ALIGN - 1) // FILE_ALIGN) * FILE_ALIGN
     data_raw = bytes(ds.raw) + b"\x00" * (data_raw_size - len(ds.raw))
+
+    # Verify 100% Windows ARM64 ABI TEB purity: ZERO instructions in .text may write to GPR x18/w18!
+    import re as _re
+    _x18_writes = []
+    for _rva, _item, _cmt, _fx in b.items:
+        if isinstance(_item, bytes) or not _cmt:
+            continue
+        _m = _re.match(r"^\s*([a-z0-9_.]+)\s+(.*)$", _cmt)
+        if not _m:
+            continue
+        _op, _ops = _m.group(1), _m.group(2)
+        if _op.startswith(("str", "stp", "stnp", "st1", "cmp", "cmn", "tst", "cbz", "cbnz", "tbz", "tbnz", "b", "bl", "ret", "dc", "ic", "dmb", "dsb", "isb", "msr", "nop", "svc", "prfm", "sev", "wfe", "yield")):
+            continue
+        _first = _ops.split(",")[0].strip()
+        if _first in ("x18", "w18"):
+            _x18_writes.append((_rva, _cmt))
+        elif _op.startswith("ldp"):
+            _parts = [p.strip() for p in _ops.split(",")]
+            if len(_parts) >= 2 and _parts[1] in ("x18", "w18"):
+                _x18_writes.append((_rva, _cmt))
+    assert not _x18_writes, f"Windows ARM64 ABI violation: {_x18_writes[:5]}"
 
     # Assemble .text with all internal + PE IAT/data fixups resolved!
     text_buf = bytearray(text_raw_size)
