@@ -83,7 +83,10 @@ def emit_air(b, e):
     b.sub_imm(3, 9, 2, w=True); b.adr(2, "p11b_t"); b.add_reg(2, 2, 3, lsl=5); b.ldp_q(30, 31, 2, 0); b.movz(12, 8, w=True); b.emit(0x1AC92400 | 12 << 5 | 12, "lsr w12, w12, w9"); b.lsl_imm(12, 12, 1, w=True); KW(15, 18.0, 1 / 255.0, 1 / SCALE, 0, 0, 0, 0, 0); KH(29, 65025.0)
     b.mov(11, 26, w=True)
     b.label("p11a_x")
-    b.add_reg(1, 21, 14); b.ldp_q(0, 1, 1, 0); K(2, 40.0); b.vfmin(0, 0, 2); b.vfmin(1, 1, 2); b.vfcvtn_4h(16, 0); cvtn2(16, 1); KH(0, 0.06); fmax(17, 16, 0); recpe(17, 17); mul_el(17, 17, 15, 0)
+    PF = not e["IS_N1X"]                                                    # depth and colours, four rows on
+    b.add_reg(1, 21, 14)
+    if PF: b.add_reg(0, 1, 22, lsl=4); b.prfm_imm(0, 0, 0)
+    b.ldp_q(0, 1, 1, 0); K(2, 40.0); b.vfmin(0, 0, 2); b.vfmin(1, 1, 2); b.vfcvtn_4h(16, 0); cvtn2(16, 1); KH(0, 0.06); fmax(17, 16, 0); recpe(17, 17); mul_el(17, 17, 15, 0)
     for v in (18, 19, 20): movi0(v)
     KH(21, 1e-4); KH(23, 1.0)
     for r in (0, 1):
@@ -93,7 +96,9 @@ def emit_air(b, e):
             sub(8, 7, 16); mul(8, 8, 17); mov(9, 23); mla(9, 8, 8); recpe(9, 9); mul(9, 9, 24 + 2 * r + s); add(21, 21, 9)
             for p in range(3): mla(18 + p, 4 + p, 9)
     recpe(9, 21); recps(8, 21, 9); mul(9, 9, 8); mul_el(9, 9, 15, 2)
-    b.add_reg(1, 20, 14); b.ldp_q(0, 1, 1, 0)
+    b.add_reg(1, 20, 14)
+    if PF: b.add_reg(0, 1, 22, lsl=4); b.prfm_imm(0, 0, 0)
+    b.ldp_q(0, 1, 1, 0)
     for v, c in ((10, 2), (11, 1), (12, 0)): KB(2, *[x for i in range(8) for x in (4 * i + c, 255)]); tbl2(v, 0, 2); ucvtf(v, v)
     b.cbz(7, "p11a_noao", w=True)
     b.lsr_imm(0, 11, 1, w=True); b.ldr_d_reg(4, 5, 0); b.ldr_d_reg(5, 6, 0); b.vurhadd_16b(4, 4, 5); b.vext_16b(5, 4, 4, 1)

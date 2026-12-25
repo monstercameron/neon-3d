@@ -83,9 +83,12 @@ def emit_tile(b, e, F, DST):
     for i in range(3): b.add_imm(1 + i, 31, F + U_RING + 16 + i * ROWB); b.add_reg(1 + i, 1 + i, 5)
     st_ldr(0, e["ST_TAA_FRAME"], w=True); b.str_u(0, 31, F + EXT - 12, w=True)
 
+    AHEAD = 4                                                               # 1 << AHEAD rows. Four rows are as fast in some builds and 15 % slower in others, depending on where the code lies
+
     def planes(buf):
         """64 pixels at x16 and one on either side -> planes; x16 += stride"""
         b.sub_reg(23, buf, 5)
+        if not e["IS_N1X"]: b.add_reg(0, 16, 13, lsl=AHEAD); [b.prfm_imm(0, 64 * i, 0) for i in range(4)]
         for i in range(4):
             b.ldp_q(16, 17, 16, 64 * i); b.ldp_q(18, 19, 16, 64 * i + 32); O.uzp1b(20, 16, 17); O.uzp1b(21, 18, 19); O.uzp2b(22, 16, 17); O.uzp2b(23, 18, 19); O.uzp1b(24, 20, 21); O.uzp2b(25, 20, 21); O.uzp1b(26, 22, 23)
             b.str_q(25, 23, 16 * i); b.str_q(26, 23, P + 16 * i); b.str_q(24, 23, 2 * P + 16 * i)
@@ -94,11 +97,15 @@ def emit_tile(b, e, F, DST):
             u(0xB8400000 | (off & 511) << 12 | 16 << 5, f"ldur w0, [x16, #{off}]") if off < 0 else b.ldr_u(0, 16, off, w=True)
             for pl in (2, 1, 0): u(0x39000000 | (pl * P + at) << 10 | 23 << 5, f"strb w0, [x23, #{pl * P + at}]"); b.lsr_imm(0, 0, 8, w=True) if pl else None
         b.add_reg(16, 16, 13)
+    if not e["IS_N1X"]:                                                     # the first rows of a tile all at once, the others AHEAD of time
+        b.mov(0, 16)
+        for r in range(1 << AHEAD): [b.prfm_imm(0, 64 * i, 0) for i in range(4)]; b.add_reg(0, 0, 13)
     planes(1); planes(2)
     # ==== a row
     b.label("p7f_y"); planes(3)
     b.mul(7, 29, 13); b.add_reg(0, 26, 5, w=True); b.add_reg(7, 7, 0, lsl=2); b.add_reg(7, 7, DST)                                                             # x7 = target
     b.lsr_imm(8, 29, 1, w=True); b.lsl_imm(4, 14, 2, w=True); b.mul(8, 8, 4); b.add_reg(8, 8, 0, lsl=2); b.add_reg(8, 8, 21)                                     # x8 = bloom, half size, 8 bytes each
+    if not e["IS_N1X"]: b.add_reg(0, 8, 14, lsl=3); [b.prfm_imm(0, 64 * i, 0) for i in range(4)]                 # bloom, two of its rows on
     b.add_imm(9, 31, F + U_VIG); b.add_reg(9, 9, 5, lsl=1); b.lsr_imm(4, 6, 4, w=True)                                                                         # w4 = blocks of 16
     b.ldr_s(16, 31, 72); b.scvtf_s_w(17, 29); b.load_f32(18, 0.5, tmp_w=0); b.fadd(17, 17, 18); b.fmul(17, 17, 16); b.load_f32(18, 1.0, tmp_w=0); b.fsub(17, 17, 18); b.fmul(17, 17, 17)
     st_ldr_s(19, G + 20); b.fmul(17, 17, 19); b.fsub(17, 18, 17); b.load_f32(18, 255.0, tmp_w=0); b.fmul(17, 17, 18); b.dup_4s_s(VROW, 17); b.vfcvtn_4h(VROW, VROW); b.vtrn1_2d(VROW, VROW, VROW)

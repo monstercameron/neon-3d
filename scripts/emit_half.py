@@ -204,6 +204,10 @@ def emit_calm(b, e, P):
     b.label("hf_cy"); b.add_reg(0, 7, 7, lsl=2, w=True); b.add_reg(0, 0, 4, w=True); b.dup_8h(28, 0)      # the history has eight bits: what the blend rounds off would never arrive. So it rounds at another place each time
     for d, t in ((27, 24), (28, 25)): b.vadd_8h(d, 28, t); b.vand(d, d, 23)
     b.add_reg(8, 28, 7, w=True); b.mul(16, 8, 13); b.add_reg(16, 16, 26, lsl=2)
+    if not e["IS_N1X"]:                                                     # history and colours, four rows on
+        b.add_reg(0, 16, 13, lsl=2)
+        for r in (24, 20):
+            b.add_reg(1, r, 0); [b.prfm_imm(1, 64 * i, 0) for i in range(4)]
     b.cmp_imm(8, 0, w=True); b.sub_reg(10, 16, 13); b.csel(10, 16, 10, 0); b.add_imm(0, 8, 1, w=True); b.cmp_reg(0, 15, w=True); b.add_reg(29, 16, 13); b.csel(29, 16, 29, 2)
     b.add_reg(1, 24, 16); b.add_reg(2, P, 16); b.add_reg(3, 25, 16)
     for k in range(4): b.ldp_q(0, 1, 1, 64 * k); b.ldp_q(2, 3, 1, 64 * k + 32); b.stp_q(0, 1, 2, 64 * k); b.stp_q(2, 3, 2, 64 * k + 32); b.stp_q(0, 1, 3, 64 * k); b.stp_q(2, 3, 3, 64 * k + 32)

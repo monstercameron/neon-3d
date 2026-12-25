@@ -8550,6 +8550,11 @@ b.add_imm(0, 8, 1, w=True); b.sub_imm(1, 15, 1, w=True); b.cmp_reg(0, 1, w=True)
 b.mul(29, 0, 13) # yp_off
 b.mul(16, 8, 13); b.add_reg(16, 16, 26, lsl=2)
 b.movz(9, 0, w=True)
+if not IS_N1X:                                             # colours and history, four rows on
+    b.add_reg(0, 16, 13, lsl=2)
+    for r in (20, 24):
+        b.add_reg(1, r, 0)
+        for i in range(4): b.prfm_imm(1, 64 * i, 0)
 HALF.emit_static_row(b, globals())
 b.label("p5s_x")
 b.cmp_reg(9, 11, w=True); b.bcc("hs", "p5s_ny")

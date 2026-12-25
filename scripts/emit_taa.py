@@ -38,6 +38,7 @@ def emit_moving(b, e, P):
     KI(30, 0x004D961D); b.add_imm(0, 31, 0); b.sub_imm(1, 28, B, w=True); b.add_imm(2, 12, 2 * B + 1, w=True); b.sub_imm(5, 15, 1, w=True); b.add_imm(8, 11, 32 + 15, w=True); b.lsr_imm(8, 8, 4, w=True)
     b.label("p5m_l"); b.cmp_imm(1, 0, w=True); b.csel(3, 31, 1, 11, w=True); b.cmp_reg(3, 5, w=True); b.csel(3, 5, 3, 12, w=True); b.madd(3, 3, 13, 20); b.add_reg(3, 3, 26, lsl=2); b.sub_imm(3, 3, 64); b.mov(4, 0); b.mov(6, 8, w=True)
     b.label("p5m_lx")
+    if not e["IS_N1X"]: b.add_reg(7, 3, 13, lsl=3); b.prfm_imm(7, 0, 0)                 # eight rows on: a tile has few lines per row and the next row lies on another page, the hardware does not see it coming
     for k in range(2): b.ldp_q(2 * k, 2 * k + 1, 3, 32 * k)
     for k in range(4): movi0(4 + k); udot(4 + k, k, 30)
     uzp1h(4, 4, 5); uzp1h(6, 6, 7); uzp2b(4, 4, 6); b.str_q(4, 4, 0); b.add_imm(3, 3, 64); b.add_imm(4, 4, 16); b.sub_imm(6, 6, 1, w=True); b.cbnz(6, "p5m_lx", w=True)
@@ -65,6 +66,9 @@ def emit_moving(b, e, P):
     b.add_imm(4, 31, 0); b.mov_imm32(0, CU); b.add_reg(4, 4, 0); b.add_reg(1, 20, 16); b.cmp_imm(26, 0, w=True); b.sub_imm(0, 1, 4); b.csel(0, 1, 0, 0); b.ldr_u(0, 0, 0, w=True); b.sub_imm(2, 4, 4); b.str_u(0, 2, 0, w=True)      # the pixels before and after this row of the tile
     b.add_reg(1, 1, 11, lsl=2); b.add_reg(0, 26, 11, w=True); b.cmp_reg(0, 14, w=True); b.sub_imm(0, 1, 4); b.csel(0, 1, 0, 3); b.ldr_u(0, 0, 0, w=True); b.add_reg(2, 4, 11, lsl=2); b.str_u(0, 2, 0, w=True)
     b.label("p5m_b")                                                        # 16 pixels from column w9 on
+    if not e["IS_N1X"]:                                                     # motion and history, four rows on
+        b.add_reg(0, 16, 9, lsl=2); b.add_reg(0, 0, 13, lsl=2)
+        for r in (21, 24): b.add_reg(1, r, 0); b.prfm_imm(1, 0, 0)
     b.add_reg(6, 26, 9, w=True)
     for r, o in ((1, 10), (3, 29)): b.add_reg(r, 20, o); b.add_reg(r, r, 6, lsl=2)
     b.add_reg(2, 20, 16); b.add_reg(2, 2, 9, lsl=2)

@@ -65,6 +65,11 @@ def emit_blur(b, e, TAPS, P_N, P_REC, P_PAD):
     b.str_u(5, 4, 8, w=True); b.add_imm(4, 4, 12)
     b.label("p6m_tn"); b.add_imm(3, 3, 1, w=True); b.cmp_reg(3, 2, w=True); b.bcc("le", "p6m_t"); b.str_u(31, 4, 8, w=True)
     b.adr(17, "p4q_pool"); K(28, 1.0); b.sub_imm(14, 14, 16, w=True); b.sub_imm(15, 15, 1, w=True); st_ldr(30, e["ST_TAA_ON"], w=True)      # w14, w15 = last block column, last row
+    if not e["IS_N1X"]:                                                     # the first four rows of picture and motion
+        b.mul(5, 28, 13); b.add_reg(5, 5, 26, lsl=2)
+        for r in (20, 21):
+            b.add_reg(1, r, 5)
+            for _ in range(4): [b.prfm_imm(1, 64 * i, 0) for i in range(4)]; b.add_reg(1, 1, 13)
     b.movz(7, 0, w=True)
     def dst_addr():
         if e["IS_N1X"]: st_ldr(0, e["ST_FB_PTR"]); b.add_reg(0, 0, 5)
@@ -73,7 +78,10 @@ def emit_blur(b, e, TAPS, P_N, P_REC, P_PAD):
     # ---- rows, blocks
     b.label("p6m_y"); b.add_reg(8, 28, 7, w=True); b.mul(16, 8, 13); b.add_reg(16, 16, 26, lsl=2); b.movz(9, 0, w=True)
     b.label("p6m_b"); b.add_reg(6, 26, 9, w=True); b.add_reg(5, 16, 9, lsl=2)
-    b.add_reg(0, 20, 5); b.ldp_q(16, 17, 0, 0); b.ldp_q(18, 19, 0, 32); b.cbnz(30, "p6m_c", w=True); dst_addr(); b.stp_q(16, 17, 0, 0); b.stp_q(18, 19, 0, 32); b.label("p6m_c")
+    b.add_reg(0, 20, 5)
+    if not e["IS_N1X"]:                                                     # a tile has four lines per row and the next row is on another page: the hardware does not see it coming
+        for r in (20, 21): b.add_reg(1, r, 5); b.add_reg(1, 1, 13, lsl=2); b.prfm_imm(1, 0, 0)
+    b.ldp_q(16, 17, 0, 0); b.ldp_q(18, 19, 0, 32); (b.cbnz(30, "p6m_c", w=True) if e["IS_N1X"] else b.tbnz(30, 0, "p6m_c")); dst_addr(); b.stp_q(16, 17, 0, 0); b.stp_q(18, 19, 0, 32); b.label("p6m_c")
     b.cbz(23, "p6m_nn"); b.add_reg(0, 23, 5); b.ldp_q(20, 21, 0, 0); b.ldp_q(22, 23, 0, 32); [b.vfcmgt(20 + k, 28, 20 + k) for k in range(4)]; b.label("p6m_nn")      # v20..23 = viewmodel
     b.movn(29, 0); b.movz(10, 7)
 
@@ -101,7 +109,10 @@ def emit_blur(b, e, TAPS, P_N, P_REC, P_PAD):
             b.vshl_8h_8(12, 4 + k); b.vsub_8h(k, k, 12)
             if n_left: cnt = n_left[k]; b.vsub_8h(cnt, 31, cnt); b.vand(12, 16 + k, 30); b.vmla_8h(k, 12, cnt); b.vushr_8h_8(12, 16 + k); b.vmla_8h(4 + k, 12, cnt)
             mulh(k, k, 29); mulh(4 + k, 4 + k, 29); trn1b(k, k, 4 + k)
-        dst_addr(); b.ldp_q(8, 9, 0, 0); b.ldp_q(10, 11, 0, 32); [b.vbit(8 + k, k, 24 + k) for k in range(4)]; b.stp_q(8, 9, 0, 0); b.stp_q(10, 11, 0, 32)
+        dst_addr()
+        if not n_left and not e["IS_N1X"]:                                  # nothing of the old picture stays: do not read it
+            b.tbz(30, 1, "p6m_part"); b.stp_q(0, 1, 0, 0); b.stp_q(2, 3, 0, 32); b.b("p6m_next"); b.label("p6m_part")
+        b.ldp_q(8, 9, 0, 0); b.ldp_q(10, 11, 0, 32); [b.vbit(8 + k, k, 24 + k) for k in range(4)]; b.stp_q(8, 9, 0, 0); b.stp_q(10, 11, 0, 32)
 
     def done():
         uzp1h(12, 24, 25); uzp1h(13, 26, 27); uzp1b(12, 12, 13); u(0x0F0C8400 | 12 << 5 | 12, "shrn v12.8b, v12.8h, #4"); b.fmov_x_d(0, 12); u(0x8A200000 | 29 << 5 | 29, "bic x29, x29, x0")
@@ -110,7 +121,9 @@ def emit_blur(b, e, TAPS, P_N, P_REC, P_PAD):
     b.sxth(2, 1); b.asr_imm16(3, 1); [(b.cmp_imm(r, 0, w=True), b.sub_reg(t, 31, r, w=True), b.csel(t, r, t, 10, w=True)) for t, r in ((0, 2), (4, 3))]
     b.cmp_reg(0, 4, w=True); b.csel(0, 0, 4, 12, w=True); b.lsr_imm(0, 0, 4, w=True); b.cmp_imm(0, 3, w=True); b.movz(4, 3, w=True); b.csel(0, 0, 4, 12, w=True); b.dup_8h(13, 0); b.dup_4s(12, 1)
     for k in range(24, 28): b.vcmtst_4s(14, k, k); b.vsub_8h(15, k, 12); absh(15, 15); cmhih(15, 15, 13); ceqz(15, 15); b.vand(k, 14, 15)      # moves like the chosen pixel
-    done(); span(1, 25, 17, 4);
+    done()
+    if not e["IS_N1X"]: u(0xB100041F, "cmn x0, #1"); b.movz(0, 1, w=True); b.csel(0, 0, 31, 0, w=True); u(0x331F0000 | 0 << 10 | 0 << 5 | 30, "bfi w30, w0, #1, #1")      # bit 1: all 16 pixels move alike
+    span(1, 25, 17, 4);
     density(25, 17, 10, 2, 0, 1, "p6m_next"); b.dup_8h(29, 2)
     b.sub_reg(4, 31, 10, w=True); b.mul(2, 25, 4, w=True); b.mul(3, 17, 4, w=True); b.add_imm(2, 2, 8, shift12=1, w=True); b.add_imm(3, 3, 8, shift12=1, w=True); b.lsl_imm(10, 10, 1, w=True); b.add_imm(10, 10, 1, w=True)
     for k in range(8): movi0(k)

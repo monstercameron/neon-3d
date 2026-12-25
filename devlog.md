@@ -2370,3 +2370,55 @@ The sort phase (`~132 µs` at 720p) looks at 135,000 triangles one by one. 42,50
 **Not kept:** that is `-0.5 %` of a frame, measured as `-0.8` to `-1.5 %` without a frame limit (the old build against itself: `-0.2` to `-0.5 %`) and `-0.5` to `-1.0 %` in pairs at 60 Hz. The limit is 2 %. Per core and frame the phase now takes 39 µs to make the lists, 48 for the survivors and 14 to hand them out to the tiles. The lists wait for memory: corners that other cores have just written. Doing the survivors four at a time as well would save another 17 µs at most, by calculation.
 
 **What the banner solver costs a frame.** At 60 Hz it takes about 40 of 310 M cycles, in the pause after the picture. If that warmed the chip up, frames would pay for it. A test build whose banners are not solved at all says no: at 720p and 60 Hz the median is `+0.2 %` (the old build against itself `+0.3 %`). At 1080p and 120 Hz a frame takes 9 ms, there is no pause, and the solver runs inside of it: without it `-3.6 %`. That is the ceiling for everything about the solver there. Half the work would give 1.8 % at most and stiffer banners. Left alone.
+
+## 85. The Next Row Lies on Another Page: Full-Screen Passes up to 36 % Faster
+
+**The cause.** The passes behind shading work through the screen in tiles of 64 x 64 pixels. One row of a tile is four cache lines; the next row starts 5 KB further on at 720p and 15 KB at 4K, so on another page. The hardware prefetcher follows a stream inside a page. Here it gets four lines and has to start over. Counted at 4K in a slow turn, motion blur, temporal filter, colour pass and fog mix had most of the second-level misses outside of shading. Section 73 had cured the same thing for textures; nobody had looked at the picture buffers.
+
+**What changed.** Each pass asks for lines some rows ahead (`PRFM`, address in one register and a constant offset, see section 65 for why):
+
+| Pass | What is fetched ahead | How far |
+| :-- | :-- | :-- |
+| Motion blur | sharp picture and motion | 4 rows, the first 4 rows of a tile all at once |
+| Temporal filter | colours for the brightness plane | 8 rows |
+| Temporal filter | motion and history; at rest colours and history | 4 rows |
+| Colour pass | the picture; bloom | 16 rows, the first 16 all at once; 2 bloom rows |
+| Fog mix | depth and colours | 4 rows |
+
+Also, motion blur no longer reads the target back for a block of 16 pixels that moves as one, because all of it gets overwritten: `-7 to -9 %` of the pass at 4K.
+
+| 4K, no frame limit | before | after | |
+| :-- | :-- | :-- | :-- |
+| colour pass | 1,872 µs | 1,176 to 1,216 | `-36 %` |
+| motion blur (turning) | 2,190 µs | 1,540 | `-30 %` |
+| fog mix | 1,633 µs | 1,451 | `-12 %` |
+| temporal filter, turning / still | 3,656 / 2,034 µs | 3,285 / 1,922 | `-10 %` / `-6 %` |
+
+| Whole frame against section 83 | pairs, median | mean | rounds better | the same old build a second time (pairs / mean) |
+| :-- | :-- | :-- | :-- | :-- |
+| 4K, 25 Hz, slow turn | **`-10.4 %`** | 31.6 to 28.1 ms | 12 of 12 | `-2.4 %` / `-2.3 %` |
+| 4K, 25 Hz, walking | **`-7.2 %`** | 23.6 to 22.0 ms | 11 of 12 | `+2.2 %` / `+3.1 %` |
+| 1080p, 60 Hz, slow turn | `-3.5 %` | 8.70 to 8.43 ms | 16 of 22 | `+0.6 %` / `+1.0 %` |
+| 720p, 60 Hz, slow turn | `-1.9 %` | 3.97 to 3.87 ms | 15 of 22 | `+0.1 %` / `-0.3 %` |
+| 720p, 60 Hz, walking | `-0.9 %` | 3.16 to 3.12 ms | 15 of 22 | `+0.8 %` / `-0.4 %` |
+
+Without a frame limit an almost finished build measured `-5.3 %` at 4K, `-2.1 %` at 1080p and `-3.4 %` at 720p in the turn, and `-4.0 %` (4K) and `-1.0 %` (720p) at rest. The slowest 1 % are `-3 %` at 720p. At 1080p and 4K they jump by up to 35 % between two copies of the same build, so nothing can be said about them.
+
+**Where the code lies can cost 15 %.** With only 4 rows of lead the colour pass took 1,270 µs in some builds and 1,450 in others, although not one of its instructions had changed. It depends on the binary and not on luck: three copies of a fast and three of a slow build agree to 0.3 % (one of the slow ones to 1.5 %). Of about 25 positions tried, six were fast, without a pattern that I could name. The slow ones wait longer for the row that was just loaded. My guess is a prefetcher that tells loads apart by their address. With 16 rows of lead it is gone: five builds with shifted code take 1,176 to 1,216 µs. Lesson for measuring: a change of 1 % in one phase can come from code that has only moved.
+
+**Tried and dropped:**
+
+- **Fetching the target for writing** in motion blur: gives back half of the win.
+- **`DC ZVA`** on the lines of the temporal filter's two targets: the pass gets 12 % slower. On depth and motion in the shading phase: `+1 %` turning, not a win.
+- **Other distances:** 2 and 8 rows for motion blur, 4 and 16 for the brightness plane, 8 and 16 for history, 8 and 16 for the fog mix: the same or slower. A burst at the start of the tile in the temporal filter: nothing.
+- **Writing only one copy in the temporal filter** (picture and history are the same): ruled out in section 69 already, a build without the second write was not faster.
+
+**Measured since section 84 and not kept:**
+
+- **Triangles four at a time together with merged branches** (section 79), as one bundle: `-2.0 %` at rest and `+0.4 %` turning without a frame limit, `+2.2`, `-2.1` and `-0.4 %` in pairs at 60 Hz. The old build against itself moves by up to 1.2 %. Two small wins do not add up to one that shows.
+- **Vertex records laid out for the triangle cache:** about 3 of 310 M cycles go into collecting corners. By calculation 0.5 % at most.
+- **The start of the lighting record** (`s8_rec`, 11.5 M cycles at 720p): its misses are spread over 129 instructions. The largest single spot is a branch worth 0.5 %.
+- **Motion blur and colour pass in one:** not with the same picture. The colour pass needs the finished bloom, and bloom needs all of the blurred picture.
+
+- **Checks:** all 145 play-through checks pass. 48 pictures of a walk with turns (720p, 1080p and an odd 1366 x 768) and 20 with shots and grenades are the same to the bit as in section 83. The showroom keeps its `CRC32C` at 720p and 4K, nine walks at 1080p end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `221,880 B` (it was `221,112`). N1X is byte for byte the same and has none of this. **Not verified:** whether it would help there.

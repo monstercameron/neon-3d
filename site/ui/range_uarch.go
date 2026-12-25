@@ -22,6 +22,7 @@ func archRangeSection(ctx context.Context) h.Node {
 			{"A quarter while standing still", "Where nothing has moved or changed for 48 frames, one run of four pixels in four is shaded and the rest keeps its history. Two checks on the fresh pixels send a tile back to half as soon as a shadow, a reflection or a bullet mark changes it. The picture flickers a quarter as much.", "-8.7% / none"},
 			{"Texture rows and FP16 light", "Tiles are plain rows, so one UDOT blends four texels; eight pixels are lit at once.", "-16.2% / -12.1% together"},
 			{"Texels fetched a row ahead", "Each group asks memory for what the next shaded run below it will read, eight groups before it is needed. The core waited for texels in 10% of the frame. Same picture to the bit.", "-1.7% / -3.3%; at 120 Hz up to -7.6%"},
+			{"Picture rows fetched ahead", "In the full-screen passes a tile has four cache lines per row and the next row lies on another page, so the hardware prefetcher keeps starting over. Motion blur, temporal filter, colour pass and fog mix now ask 4 to 16 rows ahead. The colour pass takes 36% less at 4K. Same picture to the bit.", "720p -0.9 to -1.9%; 1080p -3.5%; 4K -7.2 to -10.4%"},
 			{"Collected left-over pixels", "The rim pixels of a triangle wait until eight are together; lanes in use rose from 74% to 90%.", "-7.1% / -4.1%"},
 			{"Dearest tiles first", "Each tile notes its time; the next frame starts the slow ones early (up to 400 tiles).", "-1.4% / -2.7 to -4.2%"},
 			{"Reuse for still tiles", "Shadows, fog and reflections of a tile in which nothing moved for two frames are redone every other frame. Slowly moving tiles did the same at first (0.7% with a moving camera), but old shadows left black strips along moving edges.", "-3.6% still"},
@@ -46,6 +47,7 @@ func uarchRangeSection(ctx context.Context) h.Node {
 			{"Half precision flushes small values", "Below 6e-5 a value becomes zero, and infinity times that zero made white dots in the first version of the grading."},
 			{"The last job costs as much as many small ones", "With 17 cores, the end of every phase is spent waiting for one of them. Starting with the jobs that took longest in the frame before cut the shadow phase from 89 to 59 microseconds without touching its inner loop."},
 			{"Vertices wait for memory, not for arithmetic", "Transforming four at a time saved 20 of 193 microseconds. No longer storing two arrays that are just another one times 1/z saved 40 more, with the same picture to the bit."},
+			{"Where code lies can cost 15%", "The colour pass took 1.27 or 1.45 ms with the very same instructions, depending only on their address. Asking for memory 16 rows ahead instead of 4 made every position equally fast."},
 			{"Heat sets the clock", "The same build needs 3.7 ms on a cool machine and 5.4 ms on a hot one. A waiting core that rests in WFE speeds up the busy ones."},
 		}),
 	)
