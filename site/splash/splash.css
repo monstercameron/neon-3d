@@ -1,0 +1,97 @@
+/* Boot splash. Only design tokens here: cmd/export writes the value of every
+   --fw-* token used below next to this sheet, and stops on a raw length, a raw
+   colour or a token the design system does not have. */
+.n3d-splash {
+  position: fixed;
+  inset: 0;
+  z-index: var(--fw-z-toast);
+  box-sizing: border-box;
+  display: grid;
+  overflow: auto;
+  padding: var(--fw-space-lg);
+  background: var(--fw-bg);
+  color: var(--fw-fg);
+  font-family: var(--fw-font-body);
+  font-size: var(--fw-text-lg);
+  line-height: var(--fw-leading-normal);
+  transition: opacity var(--fw-duration-long) var(--fw-ease);
+}
+.n3d-splash[data-state="done"] { opacity: 0; pointer-events: none; }
+.n3d-splash [hidden] { display: none; }
+.n3d-splash-body {
+  display: grid;
+  gap: var(--fw-space-md);
+  inline-size: min(100%, var(--fw-size-dialog-lg), 80vh);
+  margin: auto;
+}
+.n3d-splash p { margin: 0; }
+
+/* The engine splits a frame into tiles and its cores finish them out of order.
+   The splash does the same with the download. */
+.n3d-splash-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: var(--fw-line-subtle);
+  border-radius: var(--fw-radius-md);
+  background: var(--fw-surface);
+}
+.n3d-splash-frame img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.n3d-splash-tiles { position: absolute; inset: 0; display: grid; grid-template: repeat(9, 1fr) / repeat(16, 1fr); }
+.n3d-splash-tiles i {
+  background: var(--fw-surface);
+  box-shadow: inset 0 0 0 calc(var(--fw-border-width) / 2) var(--fw-border);
+}
+/* A finished tile lights up in one of the page colours, then shows the frame. */
+.n3d-splash-tiles i:nth-child(6n + 1) { --tile: var(--fw-chart-6); }
+.n3d-splash-tiles i:nth-child(6n + 2) { --tile: var(--fw-chart-2); }
+.n3d-splash-tiles i:nth-child(6n + 3) { --tile: var(--fw-chart-1); }
+.n3d-splash-tiles i:nth-child(6n + 4) { --tile: var(--fw-chart-3); }
+.n3d-splash-tiles i:nth-child(6n + 5) { --tile: var(--fw-chart-5); }
+.n3d-splash-tiles i:nth-child(6n) { --tile: var(--fw-chart-4); }
+.n3d-splash-tiles i[data-done] { opacity: 0; animation: n3d-splash-tile calc(var(--fw-duration-long) * 3) var(--fw-ease); }
+@keyframes n3d-splash-tile { from, 40% { background: var(--tile); opacity: 1; } }
+
+.n3d-splash-name {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-sm);
+  padding-block-start: var(--fw-space-xs);
+  font-family: var(--fw-font-display);
+  font-size: var(--fw-text-display);
+  font-weight: var(--fw-weight-semibold);
+  line-height: var(--fw-leading-none);
+}
+.n3d-splash-name svg { flex: none; inline-size: 0.75em; block-size: 0.75em; }
+.n3d-splash-text { color: var(--fw-fg-soft); text-wrap: pretty; }
+.n3d-splash-text a { color: var(--fw-blue); }
+
+.n3d-splash-status { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--fw-space-md); }
+.n3d-splash-bar { block-size: var(--fw-space-xs); overflow: hidden; border-radius: var(--fw-radius-full); background: var(--fw-border); }
+.n3d-splash-bar span { display: block; block-size: 100%; clip-path: inset(0 100% 0 0); background: linear-gradient(to right, var(--fw-chart-6) 0 17%, var(--fw-chart-2) 0 34%, var(--fw-chart-1) 0 50%, var(--fw-chart-3) 0 67%, var(--fw-chart-5) 0 84%, var(--fw-chart-4) 0); }
+.n3d-splash .n3d-splash-step { min-inline-size: 5em; color: var(--fw-muted); font-size: var(--fw-text-sm); font-variant-numeric: tabular-nums; text-align: end; }
+.n3d-splash[data-state="starting"] .n3d-splash-bar span { animation: n3d-splash-pulse calc(var(--fw-duration-long) * 3) var(--fw-ease) infinite alternate; }
+@keyframes n3d-splash-pulse { to { opacity: 0.5; } }
+
+.n3d-splash[data-state="error"] .n3d-splash-status { display: none; }
+.n3d-splash-retry {
+  justify-self: start;
+  min-block-size: var(--fw-control-icon-lg);
+  padding-inline: var(--fw-space-lg);
+  border: 0;
+  border-radius: var(--fw-radius-md);
+  background: var(--fw-fg);
+  color: var(--fw-bg);
+  font: inherit;
+  font-weight: var(--fw-weight-semibold);
+  cursor: pointer;
+}
+.n3d-splash-retry:focus-visible { outline: var(--fw-border-width-strong) solid var(--fw-blue); outline-offset: var(--fw-border-width-strong); }
+
+@media (prefers-reduced-motion: reduce) {
+  .n3d-splash { transition: none; }
+  .n3d-splash-tiles i[data-done], .n3d-splash[data-state="starting"] .n3d-splash-bar span { animation: none; }
+}
+@media (scripting: none) {
+  .n3d-splash-status, .n3d-splash-tiles { display: none; }
+}

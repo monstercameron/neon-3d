@@ -174,7 +174,7 @@ func uarchPage(ctx context.Context, rc *router.Context) h.Node {
 		Fit: widgets.FitWide,
 		Body: func(ctx context.Context) h.Node {
 			return widgets.Stack(ctx, widgets.StackOpts{
-				Gap: widgets.GapXL,
+				Gap: widgets.GapNone,
 				Items: []func(context.Context) h.Node{
 					uarchHeaderSection,
 					uarchStatStrip,
@@ -196,9 +196,9 @@ func uarchPage(ctx context.Context, rc *router.Context) h.Node {
 
 func uarchHeaderSection(ctx context.Context) h.Node {
 	return h.Section(
-		sectionPadStyle.Sheet(),
+		pageTopStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-			Eyebrow:      kit.Lit("SILICON MICROARCHITECTURE EXPLORATION · LINUX HARDWARE PMU"),
+			Eyebrow:      kit.Lit("Measured with the Linux hardware PMU"),
 			Title:        kit.Lit("Qualcomm Oryon 18-Core AArch64 Microarchitecture & ISA Matrix"),
 			Lead:         kit.Lit("Every cycle latency, pipe width, cache cliff, and instruction replacement below was measured directly on bare Oryon silicon via perf_event_open(PERF_COUNT_HW_CPU_CYCLES), pinned via sched_setaffinity to Prime (cpu6) and Perf (cpu0) — immune to DVFS and Oryon's 0.89c rename-stage ADD folding."),
 			HeadingLevel: 1,
@@ -207,20 +207,16 @@ func uarchHeaderSection(ctx context.Context) h.Node {
 				{ID: "to-home", Label: kit.Lit("Back to Thesis & Precedence"), Href: "/", Variant: kit.Outline},
 			},
 		}),
+		tileField(8),
 	)
 }
 
 func uarchStatStrip(ctx context.Context) h.Node {
-	return widgets.StatGrid(ctx, widgets.StatGridOpts{
-		Label:   kit.Lit("Oryon silicon highlights"),
-		Columns: 4,
-		Strip:   true,
-		Items: []widgets.StatItem{
-			{Kind: kit.Lit("TOPOLOGY"), Label: kit.Lit("12 Prime + 6 Perf Cores"), Value: kit.Lit("4.45 / 3.61"), Unit: kit.Lit("GHz"), Note: kit.Lit("100% identical 54 HWCAP flags · 2x Prime SIMD/L1d width")},
-			{Kind: kit.Lit("L1D CACHE"), Label: kit.Lit("Measured Prime vs Perf L1d"), Value: kit.Lit("256 vs 64"), Unit: kit.Lit("KiB"), Note: kit.Lit("3.26c hit @ 256K Prime! Fits entire 256x256 LUT in L1d")},
-			{Kind: kit.Lit("BANDWIDTH"), Label: kit.Lit("L1d Load & 720p DC ZVA"), Value: kit.Lit("60.9 / 216.5"), Unit: kit.Lit("B/c · GB/s"), Note: kit.Lit("4x 128b L1 load pipes · 2.84x DRAM clear via DC ZVA")},
-			{Kind: kit.Lit("ISA DISCOVERY"), Label: kit.Lit("FDIV.4S vs 1-NR v_rcp"), Value: kit.Lit("8c vs 11c"), Unit: kit.Lit("0 ULP"), Note: kit.Lit("IEEE FDIV.4S beats 1-NR FRECPE on Oryon; 0-NR AH=1 is 3c")},
-		},
+	return statStrip(ctx, "Oryon silicon highlights", []widgets.StatItem{
+		{Kind: kit.Lit("Topology"), Label: kit.Lit("12 Prime + 6 Perf Cores"), Value: kit.Lit("4.45 / 3.61"), Unit: kit.Lit("GHz"), Note: kit.Lit("100% identical 54 HWCAP flags · 2x Prime SIMD/L1d width")},
+		{Kind: kit.Lit("L1d cache"), Label: kit.Lit("Measured Prime vs Perf L1d"), Value: kit.Lit("256 vs 64"), Unit: kit.Lit("KiB"), Note: kit.Lit("3.26c hit @ 256K Prime! Fits entire 256x256 LUT in L1d")},
+		{Kind: kit.Lit("Bandwidth"), Label: kit.Lit("L1d Load & 720p DC ZVA"), Value: kit.Lit("60.9 / 216.5"), Unit: kit.Lit("B/c · GB/s"), Note: kit.Lit("4x 128b L1 load pipes · 2.84x DRAM clear via DC ZVA")},
+		{Kind: kit.Lit("ISA discovery"), Label: kit.Lit("FDIV.4S vs 1-NR v_rcp"), Value: kit.Lit("8c vs 11c"), Unit: kit.Lit("0 ULP"), Note: kit.Lit("IEEE FDIV.4S beats 1-NR FRECPE on Oryon; 0-NR AH=1 is 3c")},
 	})
 }
 
@@ -232,7 +228,6 @@ func uarchAsymmetryAndCacheSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("02 · CORE ASYMMETRY & CACHE HIERARCHY"),
 						Title:        kit.Lit("Zero ISA Asymmetry, 2x Microarchitectural Asymmetry"),
 						Lead:         kit.Lit("Every EL0 ID register is identical across all 18 cores, yet Prime (Cluster 1 & 2) doubles NEON/FP width, MUL pipes, L1d load width, and quadruples effective L1d capacity (256 KiB vs 64 KiB) compared to Perf (Cluster 0)."),
 						HeadingLevel: 2,
@@ -240,9 +235,9 @@ func uarchAsymmetryAndCacheSection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Stack(ctx, widgets.StackOpts{
-						Grid:    true,
-						Columns: 2,
-						Gap:     widgets.GapLG,
+						Grid:       true,
+						Responsive: chartPair,
+						Gap:        widgets.GapLG,
 						Items: []func(context.Context) h.Node{
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
@@ -282,9 +277,10 @@ func uarchAsymmetryAndCacheSection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Callout(ctx, widgets.CalloutOpts{
-						Tone:  widgets.ToneSuccess,
-						Title: kit.Lit("Why Prime's 256 KiB L1d Changed NEON-3D's Architecture"),
-						Text:  kit.Lit("At 3.26 cycles across 256 KiB, our entire 256x256 Morton-encoded baked floor LUT (256 KiB) AND active 64x64 TBDR V-Buffer tiles (32 KiB) stay 100% L1d-resident on Prime cores. Meanwhile Perf's larger 8-12 MiB shared L2 (52.5c @ 8 MiB vs Prime's 303c cliff) excels at streaming secondary work."),
+						Variant: widgets.CalloutTint,
+						Tone:    widgets.ToneSuccess,
+						Title:   kit.Lit("Why Prime's 256 KiB L1d Changed NEON-3D's Architecture"),
+						Body:    calloutProse("At 3.26 cycles across 256 KiB, our entire 256x256 Morton-encoded baked floor LUT (256 KiB) AND active 64x64 TBDR V-Buffer tiles (32 KiB) stay 100% L1d-resident on Prime cores. Meanwhile Perf's larger 8-12 MiB shared L2 (52.5c @ 8 MiB vs Prime's 303c cliff) excels at streaming secondary work."),
 					})
 				},
 			},
@@ -300,7 +296,6 @@ func uarchBandwidthAndSMESection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("03 · STREAMING BANDWIDTH, SME CLUSTER CONTENTION & FDIV BOMBSHELL"),
 						Title:        kit.Lit("Empirical Proofs That Overturned Textbook Assumptions"),
 						Lead:         kit.Lit("Benchmarking bare hardware disproved three textbook assumptions: (1) Streaming SVE-512 is 6x slower cluster-wide than 6-core NEON, (2) IEEE FDIV.4S beats 1-NR FRECPE on Oryon, and (3) DC ZVA + STNP Q crush standard STP Q streaming stores."),
 						HeadingLevel: 2,
@@ -321,33 +316,33 @@ func uarchBandwidthAndSMESection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Stack(ctx, widgets.StackOpts{
-						Grid:    true,
-						Columns: 2,
-						Gap:     widgets.GapLG,
+						Grid:       true,
+						Responsive: chartPair,
+						Gap:        widgets.GapLG,
 						Items: []func(context.Context) h.Node{
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
-									Title:         kit.Lit("6-Core Prime Cluster Throughput: NEON vs Shared SSVE vs SME ZA"),
-									Labels:        func(*rx.Track) []kit.Text { return smeLabels },
-									Series:        func(*rx.Track) []charts.Values { return smeValues },
-									ShowValues:    true,
-									DataToggle:    true,
-									Legend:        charts.LegendNone,
-									ValueTitle:    kit.Lit("FP32 FMA Lanes / Cycle"),
-									FormatValue:   func(v float64) string { return fmt.Sprintf("%.1f", v) },
+									Title:       kit.Lit("6-Core Prime Cluster Throughput: NEON vs Shared SSVE vs SME ZA"),
+									Labels:      func(*rx.Track) []kit.Text { return smeLabels },
+									Series:      func(*rx.Track) []charts.Values { return smeValues },
+									ShowValues:  true,
+									DataToggle:  true,
+									Legend:      charts.LegendNone,
+									ValueTitle:  kit.Lit("FP32 FMA Lanes / Cycle"),
+									FormatValue: func(v float64) string { return fmt.Sprintf("%.1f", v) },
 								})
 							},
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
-									Title:         kit.Lit("FP32 Reciprocal & Sqrt Latency (PMU Cycles — Lower Wins)"),
-									Labels:        func(*rx.Track) []kit.Text { return rcpLabels },
-									Series:        func(*rx.Track) []charts.Values { return rcpValues },
-									Horizontal:    true,
-									ShowValues:    true,
-									DataToggle:    true,
-									Legend:        charts.LegendNone,
-									ValueTitle:    kit.Lit("Serial Latency (Cycles)"),
-									FormatValue:   func(v float64) string { return fmt.Sprintf("%.1fc", v) },
+									Title:       kit.Lit("FP32 Reciprocal & Sqrt Latency (PMU Cycles — Lower Wins)"),
+									Labels:      func(*rx.Track) []kit.Text { return rcpLabels },
+									Series:      func(*rx.Track) []charts.Values { return rcpValues },
+									Horizontal:  true,
+									ShowValues:  true,
+									DataToggle:  true,
+									Legend:      charts.LegendNone,
+									ValueTitle:  kit.Lit("Serial Latency (Cycles)"),
+									FormatValue: func(v float64) string { return fmt.Sprintf("%.1fc", v) },
 								})
 							},
 						},
@@ -366,7 +361,6 @@ func uarchReplacementsSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("04 · HOT-PATH ISA REPLACEMENT STUDY"),
 						Title:        kit.Lit("10 Verified Instruction Wins vs 2 Empirically Proven Traps"),
 						Lead:         kit.Lit("Every replacement candidate was microbenchmarked on Prime & Perf cores and verified for exact error bounds (bit-exact or <= 1/255 sRGB) before entering A64HexBuilder."),
 						HeadingLevel: 2,
@@ -374,15 +368,15 @@ func uarchReplacementsSection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return charts.Bar(ctx, charts.BarOpts{
-						Title:         kit.Lit("Measured Prime Core Speedup by Instruction Replacement (1.0x = Baseline)"),
-						Labels:        func(*rx.Track) []kit.Text { return isaWinLabels },
-						Series:        func(*rx.Track) []charts.Values { return isaWinValues },
-						Horizontal:    true,
-						ShowValues:    true,
-						DataToggle:    true,
-						Legend:        charts.LegendNone,
-						ValueTitle:    kit.Lit("Measured Prime Speedup (x)"),
-						FormatValue:   func(v float64) string { return fmt.Sprintf("%.2fx", v) },
+						Title:       kit.Lit("Measured Prime Core Speedup by Instruction Replacement (1.0x = Baseline)"),
+						Labels:      func(*rx.Track) []kit.Text { return isaWinLabels },
+						Series:      func(*rx.Track) []charts.Values { return isaWinValues },
+						Horizontal:  true,
+						ShowValues:  true,
+						DataToggle:  true,
+						Legend:      charts.LegendNone,
+						ValueTitle:  kit.Lit("Measured Prime Speedup (x)"),
+						FormatValue: func(v float64) string { return fmt.Sprintf("%.2fx", v) },
 					})
 				},
 			},
@@ -398,7 +392,6 @@ func uarchMatrixTableSection(ctx context.Context, rows *rx.Signal[[]ISAMatrixRow
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("05 · FULL MEASURED PMU ISA MATRIX"),
 						Title:        kit.Lit("Interactive Oryon Instruction Latency, Throughput & Engine Verdict"),
 						Lead:         kit.Lit("Filter by instruction class or adoption verdict, or search any mnemonic (e.g., FDIV, UHADD, DC ZVA, LD4, FMOPA, TBL)."),
 						HeadingLevel: 2,
@@ -407,6 +400,8 @@ func uarchMatrixTableSection(ctx context.Context, rows *rx.Signal[[]ISAMatrixRow
 				func(ctx context.Context) h.Node {
 					return widgets.DataTable(ctx, widgets.DataTableOpts[ISAMatrixRow]{
 						Title:      kit.Lit("Qualcomm Oryon PMU Instruction Matrix (Prime cpu6 vs Perf cpu0)"),
+						PageSize:   12,
+						PageSizes:  []int{12, 24},
 						Rows:       rows,
 						Key:        func(r ISAMatrixRow) string { return r.ID },
 						Searchable: true,
@@ -456,24 +451,25 @@ func uarchTrapsAndRegsSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.FeatureGrid(ctx, widgets.FeatureGridOpts{
-						Label:   kit.Lit("Critical Oryon Silicon Traps"),
-						Columns: 3,
-						Ruled:   true,
+						Label:      kit.Lit("Critical Oryon Silicon Traps"),
+						Columns:    3,
+						Responsive: widgets.ResponsiveColumns{Base: 1, MD: 1, LG: 3},
+						Ruled:      true,
 						Items: []widgets.CardOpts{
 							{
-								Eyebrow: kit.Lit("TRAP 01 · STRUCTURE LD/ST"),
+								Eyebrow: kit.Lit("Structure LD/ST"),
 								Title:   kit.Lit("LD4.16B / ST4.16B Run at 0.31/c"),
 								Tone:    widgets.ToneDanger,
 								Text:    kit.Lit("At only 20 B/c on Prime and 13 B/c on Perf, ARM's interleaved LD4/ST4 structure loads/stores are 10-14% SLOWER than plain LDR Q + 1-reg TBL.16B (64 B/c) or shift/OR packing."),
 							},
 							{
-								Eyebrow: kit.Lit("TRAP 02 · 3-REG & 4-REG TBL"),
+								Eyebrow: kit.Lit("3-reg and 4-reg TBL"),
 								Title:   kit.Lit("TBL Drops 3x Past 2 Registers"),
 								Tone:    widgets.ToneWarning,
 								Text:    kit.Lit("1-reg and 2-reg TBL.16B execute at 2.00c latency and 4.00/c on Prime (64 B/c). Adding a 3rd or 4th table register triples cost to 4.06c / 1.33/c — always keep LUT shuffles <= 32 bytes."),
 							},
 							{
-								Eyebrow: kit.Lit("TRAP 03 · FA64=0 IN SME"),
+								Eyebrow: kit.Lit("FA64=0 in SME"),
 								Title:   kit.Lit("No NEON or SVE Gather in SM=1"),
 								Tone:    widgets.ToneDanger,
 								Text:    kit.Lit("ID_AA64SMFR0_EL1 reports FA64=0: entering streaming mode disables all NEON instructions and SVE gathers, costs 64.7c round-trip, and serializes all 6 cluster cores onto one shared unit."),
@@ -491,7 +487,7 @@ func uarchTrapsAndRegsSection(ctx context.Context) h.Node {
 								Title: kit.Lit("Decoded EL0 System & ID Registers (CTR_EL0, DCZID_EL0, FPCR, ISAR0-2)"),
 								Badge: kit.Lit("54 HWCAP Flags"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("MIDR_EL1: 0x511f0021 (Prime) / 0x512f0021 (Perf). CTR_EL0=0x4b444c004 (64B I/D lines, DIC=1, IDC=1 coherent I/D cache!). DCZID_EL0=0x4 (DZP=0, 64B DC ZVA). CNTFRQ_EL0=19.200 MHz (52.08 ns/tick). FPCR exposes 6 writable EL0 control bits (0x3080007): FIZ, AH (RPRES 12-bit FRECPE/FRSQRTE), NEP, FZ16, FZ, DN. Present: AES+PMULL, SHA3, CRC32, LSE, DotProd, I8MM, BF16, FP16, FHM, RDM, FCMA, LRCPC3, FRINTTS, WFxT, SVE2 (128b), SME v1 (512b ZA). Absent: MOPS, CSSC, LUTI2, MTE, FA64, SME2."))
+									return prose("MIDR_EL1: 0x511f0021 (Prime) / 0x512f0021 (Perf). CTR_EL0=0x4b444c004 (64B I/D lines, DIC=1, IDC=1 coherent I/D cache!). DCZID_EL0=0x4 (DZP=0, 64B DC ZVA). CNTFRQ_EL0=19.200 MHz (52.08 ns/tick). FPCR exposes 6 writable EL0 control bits (0x3080007): FIZ, AH (RPRES 12-bit FRECPE/FRSQRTE), NEP, FZ16, FZ, DN. Present: AES+PMULL, SHA3, CRC32, LSE, DotProd, I8MM, BF16, FP16, FHM, RDM, FCMA, LRCPC3, FRINTTS, WFxT, SVE2 (128b), SME v1 (512b ZA). Absent: MOPS, CSSC, LUTI2, MTE, FA64, SME2.")
 								},
 							},
 							{
@@ -499,7 +495,7 @@ func uarchTrapsAndRegsSection(ctx context.Context) h.Node {
 								Title: kit.Lit("PMU Measurement Methodology & Rename-Stage ADD Folding"),
 								Badge: kit.Lit("perf_event_open"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("All latencies and throughputs were measured via Linux perf_event_open(PERF_COUNT_HW_CPU_CYCLES, exclude_kernel=1) pinned to cpu6 (Prime) and cpu0 (Perf), completely eliminating schedutil DVFS noise. Measuring immediate ADD revealed 0.89 c/op on Prime and 0.75 c/op on Perf — confirming Oryon folds dependent immediate additions in the register-rename stage!"))
+									return prose("All latencies and throughputs were measured via Linux perf_event_open(PERF_COUNT_HW_CPU_CYCLES, exclude_kernel=1) pinned to cpu6 (Prime) and cpu0 (Perf), completely eliminating schedutil DVFS noise. Measuring immediate ADD revealed 0.89 c/op on Prime and 0.75 c/op on Perf — confirming Oryon folds dependent immediate additions in the register-rename stage!")
 								},
 							},
 						},

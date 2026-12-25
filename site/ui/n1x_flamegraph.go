@@ -370,11 +370,11 @@ var n1xFlameWorkloads = map[string]flameWorkload{
 			},
 		},
 		PerCPUData: []charts.Values{
-			{Key: "shading", Name: kit.Lit("P4 · Shading (TBDR)"), Slot: 1, Values: []float64{2.29, 2.29, 2.34, 2.35, 2.33, 2.34, 2.35, 2.35, 2.35, 2.40, 2.08, 2.09, 2.08, 2.11, 2.14, 2.28, 2.23, 2.26, 2.25, 2.25}},
-			{Key: "postfx", Name: kit.Lit("P5–P10 · Post-FX"), Slot: 2, Values: []float64{1.28, 1.11, 1.23, 1.27, 1.28, 1.05, 1.03, 1.01, 1.02, 1.01, 0.00, 0.01, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00}},
-			{Key: "raster", Name: kit.Lit("P4 · Raster (V-Buffer)"), Slot: 3, Values: []float64{0.24, 0.22, 0.19, 0.19, 0.22, 0.18, 0.20, 0.19, 0.20, 0.18, 0.27, 0.26, 0.26, 0.24, 0.23, 0.22, 0.25, 0.22, 0.23, 0.25}},
-			{Key: "geom", Name: kit.Lit("P1–P3 · Geom & Shadow"), Slot: 4, Values: []float64{0.49, 0.45, 0.44, 0.47, 0.45, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00}},
-			{Key: "sync", Name: kit.Lit("Sync / Barrier & Idle"), Slot: 5, Values: []float64{0.70, 0.93, 0.80, 0.71, 0.71, 1.43, 1.41, 1.44, 1.42, 1.41, 2.65, 2.65, 2.65, 2.65, 2.63, 2.51, 2.51, 2.52, 2.52, 2.50}},
+			{Key: "shading", Name: kit.Lit("P4 · Shading (TBDR)"), Slot: 2, Values: []float64{2.29, 2.29, 2.34, 2.35, 2.33, 2.34, 2.35, 2.35, 2.35, 2.40, 2.08, 2.09, 2.08, 2.11, 2.14, 2.28, 2.23, 2.26, 2.25, 2.25}},
+			{Key: "postfx", Name: kit.Lit("P5–P10 · Post-FX"), Slot: 4, Values: []float64{1.28, 1.11, 1.23, 1.27, 1.28, 1.05, 1.03, 1.01, 1.02, 1.01, 0.00, 0.01, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00}},
+			{Key: "raster", Name: kit.Lit("P4 · Raster (V-Buffer)"), Slot: 7, Values: []float64{0.24, 0.22, 0.19, 0.19, 0.22, 0.18, 0.20, 0.19, 0.20, 0.18, 0.27, 0.26, 0.26, 0.24, 0.23, 0.22, 0.25, 0.22, 0.23, 0.25}},
+			{Key: "geom", Name: kit.Lit("P1–P3 · Geom & Shadow"), Slot: 3, Values: []float64{0.49, 0.45, 0.44, 0.47, 0.45, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00}},
+			{Key: "sync", Name: kit.Lit("Sync / Barrier & Idle"), Slot: 8, Values: []float64{0.70, 0.93, 0.80, 0.71, 0.71, 1.43, 1.41, 1.44, 1.42, 1.41, 2.65, 2.65, 2.65, 2.65, 2.63, 2.51, 2.51, 2.52, 2.52, 2.50}},
 		},
 	},
 	"4k": {
@@ -736,16 +736,24 @@ var n1xFlameWorkloads = map[string]flameWorkload{
 			},
 		},
 		PerCPUData: []charts.Values{
-			{Key: "shading", Name: kit.Lit("P4 · Shading (TBDR)"), Slot: 1, Values: []float64{2.82, 2.74, 2.72, 2.73, 2.75, 2.76, 2.71, 2.73, 2.73, 2.74, 2.60, 2.59, 2.58, 2.60, 2.61, 2.67, 2.68, 2.68, 2.68, 2.69}},
-			{Key: "postfx", Name: kit.Lit("P5–P10 · Post-FX"), Slot: 2, Values: []float64{1.45, 1.42, 1.45, 1.45, 1.44, 1.38, 1.37, 1.36, 1.37, 1.36, 1.10, 1.10, 1.11, 1.10, 1.10, 1.11, 1.11, 1.11, 1.10, 1.11}},
-			{Key: "raster", Name: kit.Lit("P4 · Raster (V-Buffer)"), Slot: 3, Values: []float64{0.28, 0.27, 0.29, 0.29, 0.27, 0.26, 0.30, 0.28, 0.28, 0.26, 0.31, 0.32, 0.34, 0.32, 0.32, 0.34, 0.33, 0.33, 0.33, 0.32}},
-			{Key: "geom", Name: kit.Lit("P1–P3 · Geom & Shadow"), Slot: 4, Values: []float64{0.17, 0.15, 0.16, 0.15, 0.15, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00}},
-			{Key: "sync", Name: kit.Lit("Sync / Barrier & Idle"), Slot: 5, Values: []float64{0.29, 0.41, 0.38, 0.39, 0.39, 0.60, 0.62, 0.63, 0.62, 0.63, 0.99, 0.99, 0.96, 0.97, 0.97, 0.88, 0.88, 0.88, 0.89, 0.88}},
+			{Key: "shading", Name: kit.Lit("P4 · Shading (TBDR)"), Slot: 2, Values: []float64{2.82, 2.74, 2.72, 2.73, 2.75, 2.76, 2.71, 2.73, 2.73, 2.74, 2.60, 2.59, 2.58, 2.60, 2.61, 2.67, 2.68, 2.68, 2.68, 2.69}},
+			{Key: "postfx", Name: kit.Lit("P5–P10 · Post-FX"), Slot: 4, Values: []float64{1.45, 1.42, 1.45, 1.45, 1.44, 1.38, 1.37, 1.36, 1.37, 1.36, 1.10, 1.10, 1.11, 1.10, 1.10, 1.11, 1.11, 1.11, 1.10, 1.11}},
+			{Key: "raster", Name: kit.Lit("P4 · Raster (V-Buffer)"), Slot: 7, Values: []float64{0.28, 0.27, 0.29, 0.29, 0.27, 0.26, 0.30, 0.28, 0.28, 0.26, 0.31, 0.32, 0.34, 0.32, 0.32, 0.34, 0.33, 0.33, 0.33, 0.32}},
+			{Key: "geom", Name: kit.Lit("P1–P3 · Geom & Shadow"), Slot: 3, Values: []float64{0.17, 0.15, 0.16, 0.15, 0.15, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00}},
+			{Key: "sync", Name: kit.Lit("Sync / Barrier & Idle"), Slot: 8, Values: []float64{0.29, 0.41, 0.38, 0.39, 0.39, 0.60, 0.62, 0.63, 0.62, 0.63, 0.99, 0.99, 0.96, 0.97, 0.97, 0.88, 0.88, 0.88, 0.89, 0.88}},
 		},
 	},
 }
 
-func n1xFlamegraphSection(ctx context.Context) h.Node {
+func n1xFlamegraphSection(ctx context.Context) h.Node { return n1xFlamegraph(ctx, false) }
+
+// n1xFlamegraph is the flamegraph with its controls. Nested, it sits in a tab of a section
+// that already has a heading, so its own is one level down.
+func n1xFlamegraph(ctx context.Context, nested bool) h.Node {
+	pad, level, id := &sectionPadStyle, 2, "n1x-flamegraph"
+	if nested {
+		pad, level, id = &nestedStyle, 3, "n1x-flamegraph-tab"
+	}
 	workloadSig := rx.New("720p")
 	modeSig := rx.New("merged")
 	zoomSig := rx.New("root")
@@ -796,6 +804,7 @@ func n1xFlamegraphSection(ctx context.Context) h.Node {
 	controls := h.Div(
 		flameControlsStyle.Sheet(),
 		kit.Segmented(ctx, kit.SegmentedOpts{
+			Wrap: true, Joined: true,
 			Common: kit.Common{ID: "n1x-flame-workload", Size: kit.SizeSm},
 			Label:  kit.Lit("N1X Workload Resolution"),
 			Value:  workloadSig,
@@ -810,6 +819,7 @@ func n1xFlamegraphSection(ctx context.Context) h.Node {
 			},
 		}),
 		kit.Segmented(ctx, kit.SegmentedOpts{
+			Wrap: true, Joined: true,
 			Common: kit.Common{ID: "n1x-flame-hierarchy", Size: kit.SizeSm},
 			Label:  kit.Lit("Flamegraph Hierarchy Mode"),
 			Value:  modeSig,
@@ -834,8 +844,7 @@ func n1xFlamegraphSection(ctx context.Context) h.Node {
 		}),
 	)
 
-	flameSVG := h.Div(
-		infographicBoxStyle.Sheet(),
+	flameSVG := frame("Interactive 20-Core NVIDIA RTX Spark N1X AArch64 Compute Flamegraph",
 		h.ForValues(viewModelGetter, func(_ context.Context, vm flameViewModel) h.Node {
 			svgItems := []h.Item{
 				svgFullStyle.Sheet(),
@@ -847,7 +856,7 @@ func n1xFlamegraphSection(ctx context.Context) h.Node {
 					h.Attr("y", "24"),
 					h.Attr("fill", "var(--fw-muted)"),
 					h.Attr("font-size", "11.5"),
-					h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+					h.Attr("font-family", "var(--fw-font-code)"),
 					h.T(vm.Caption),
 				),
 				flameAxisLine(0.0, "0%"),
@@ -880,7 +889,7 @@ func n1xFlamegraphSection(ctx context.Context) h.Node {
 
 				frameID := r.ID
 				gItems := []h.Item{
-					flameBarCursorStyle.Sheet(),
+					clickableStyle.Sheet(),
 					h.Attr("opacity", opacity),
 					h.Attr("data-flame-id", frameID),
 					h.Click(func() {
@@ -904,10 +913,10 @@ func n1xFlamegraphSection(ctx context.Context) h.Node {
 						flameLabelNoSelStyle.Sheet(),
 						h.Attr("x", fmt.Sprintf("%.2f", r.X+6)),
 						h.Attr("y", fmt.Sprintf("%.2f", r.Y+23)),
-						h.Attr("fill", "#ffffff"),
+						h.Attr("fill", "var(--n3d-ink)"),
 						h.Attr("font-size", "11.5"),
-						h.Attr("font-weight", "600"),
-						h.Attr("font-family", "var(--fw-font-body, sans-serif)"),
+						h.Attr("font-weight", svgSemibold),
+						h.Attr("font-family", "var(--fw-font-body)"),
 						h.T(label),
 					))
 				}
@@ -977,23 +986,22 @@ func n1xFlamegraphSection(ctx context.Context) h.Node {
 		ShowValues:    false,
 		DataToggle:    true,
 		Legend:        charts.LegendBottom,
-		CategoryTitle: kit.Lit("Pinned Worker Thread & DSU Cluster (C1 16 MiB L3 vs C0 8 MiB L3 · X925 + A725)"),
+		CategoryTitle: kit.Lit("Pinned worker (C1 16 MiB L3 vs C0 8 MiB L3 · X925 + A725)"),
 		ValueTitle:    kit.Lit("Share of Total 20-Core PC Samples (%)"),
 		FormatValue:   func(v float64) string { return fmt.Sprintf("%.2f%%", v) },
 	})
 
 	return h.Section(
-		h.ID("n1x-flamegraph"),
-		sectionPadStyle.Sheet(),
+		h.ID(id),
+		pad.Sheet(),
 		widgets.Stack(ctx, widgets.StackOpts{
 			Gap: widgets.GapLG,
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("01 · REAL 20-CORE N1X PC-SAMPLED FLAMEGRAPH & PER-CLUSTER COMPUTE"),
 						Title:        kit.Lit("Live-Sampled NVIDIA RTX Spark N1X Silicon Flamegraph (288,520 PC Samples · 8dd4859)"),
 						Lead:         kit.Lit("Captured directly across all 20 pinned AArch64 worker threads on Windows 11 ARM64 (93,720 samples at 720p Ultra + 194,800 samples at 4K UHD Ultra) and symbolized against all 1,479 machine-code labels in neon3d_n1x.hex. Click any bar to zoom in, toggle 720p vs 4K UHD, or inspect the 4-cluster DSU view."),
-						HeadingLevel: 2,
+						HeadingLevel: level,
 					})
 				},
 				func(_ context.Context) h.Node { return controls },
@@ -1003,13 +1011,13 @@ func n1xFlamegraphSection(ctx context.Context) h.Node {
 				func(_ context.Context) h.Node { return perCoreChart },
 				func(ctx context.Context) h.Node {
 					return widgets.Callout(ctx, widgets.CalloutOpts{
-						Tone:  widgets.ToneInfo,
-						Title: kit.Lit("Three Empirical Proofs Revealed by the 20-Core N1X Flamegraph (8dd4859)"),
-						Text:  kit.Lit("(1) 4-Mode Heterogeneous DSU Dispatcher in Action: In the 720p per-core chart, C1 X925 (t0-t4) absorbs 100% of P1-P3 geometry inside its 16 MiB L3, C0 X925 (t5-t9) joins Post-FX, and the 10x A725 cores intentionally stay parked during <=128-tile Post-FX to avoid 220.1 ns C0<->C1 bounces — then ALL 20 cores ignite at 4K UHD (62 FPS)! (2) 2.58x Sync Collapse at 4K: Sync/Idle drops from 36.76% at 720p down to 14.26% at 4K (85.74% active 20-core compute). (3) Merged Flamegraph Wins Verified in Silicon: OFF_DEPTH_HALF cut P9 Tiled GTAO from 4.67% to 3.00% at 4K, linear-VFADD p4_vx8 cut P4 Raster from 6.81% to 6.04%, and Wave 4 Same-Texel PCF holds Shadows to just 3.15% at 720p / 3.79% at 4K."),
+						Variant: widgets.CalloutTint,
+						Tone:    widgets.ToneInfo,
+						Title:   kit.Lit("Three Empirical Proofs Revealed by the 20-Core N1X Flamegraph (8dd4859)"),
+						Body:    calloutClauses("(1) 4-Mode Heterogeneous DSU Dispatcher in Action: In the 720p per-core chart, C1 X925 (t0-t4) absorbs 100% of P1-P3 geometry inside its 16 MiB L3, C0 X925 (t5-t9) joins Post-FX, and the 10x A725 cores intentionally stay parked during <=128-tile Post-FX to avoid 220.1 ns C0<->C1 bounces — then ALL 20 cores ignite at 4K UHD (62 FPS)! (2) 2.58x Sync Collapse at 4K: Sync/Idle drops from 36.76% at 720p down to 14.26% at 4K (85.74% active 20-core compute). (3) Merged Flamegraph Wins Verified in Silicon: OFF_DEPTH_HALF cut P9 Tiled GTAO from 4.67% to 3.00% at 4K, linear-VFADD p4_vx8 cut P4 Raster from 6.81% to 6.04%, and Wave 4 Same-Texel PCF holds Shadows to just 3.15% at 720p / 3.79% at 4K."),
 					})
 				},
 			},
 		}),
 	)
 }
-

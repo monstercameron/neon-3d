@@ -21,7 +21,7 @@ Because two or more agents may work across different ARM64 machines on this repo
      - Windows host generated header: `win32/blob_syms.h` (whenever `build_win32.py` regenerates offsets)
      - Silicon reference docs: `docs/oryon_isa_matrix.md`, `docs/n1x_uarch_matrix.md`, `devlog.md`, `README.md`
      - GitHub Pages Go/WASM source: `site/ui/` (`app.go`, `uarch_page.go`, `flamegraph.go`, `n1x_data.go`, `n1x_flamegraph.go`, `n1x_uarch_page.go`, `windowing_page.go`, `engine_uarch_page.go`)
-     - Exported GitHub Pages static bundle: run `go vet ./ui/...`, `fw build --config fw.pages.json --profile release`, `fw export --config fw.pages.json --target github-pages --out ../docs`, **remove all superseded hashed `app.*.wasm` / `loader.*.js` / `wasm_exec.*.js` files**, and keep `docs/index.html` and `docs/fw-manifest.json` in sync.
+     - Exported GitHub Pages static bundle: run `go vet ./ui/...` and `go test ./ui ./cmd/export`, then `go run ./cmd/export` from `site/` (it runs `fw build` + `fw export` with `fw.pages.json`, adds the loading splash from `site/splash/`, and **removes all superseded hashed `app.*.wasm` / `loader.*.js` / `wasm_exec.*.js` files**; a bare `fw export` loses the splash, which `go run ./cmd/export -skip-fw` puts back), and keep `docs/index.html` in sync.
    - Never leave untracked temporary dumps (`*.ppm`, scratch logs, `build/*.exe`, `build/*.bin`, `build/*.png`) staged in Git commits.
 3. **Check again before finishing (final verification pass):**
    - After all source, docs, and `docs/` bundle updates are complete, **re-check everything**:

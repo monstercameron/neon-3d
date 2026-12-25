@@ -16,21 +16,16 @@ import (
 )
 
 var (
-	journeyProseStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"max-width: 74ch; display: flex; flex-direction: column; gap: var(--fw-space-3); font-size: var(--fw-text-base); line-height: 1.65; color: var(--fw-fg)",
-		))
+	journeyProseStyle = sheet("display: flex; flex-direction: column; gap: var(--fw-space-md); max-width: var(--fw-size-measure); font-size: var(--fw-text-lg); line-height: var(--fw-leading-body); color: var(--fw-fg)")
+	journeyListStyle  = sheet("display: flex; flex-direction: column; gap: var(--fw-space-xs); margin: 0; padding-inline-start: var(--fw-space-lg)")
+
+	ruleListStyle = sheet("display: grid; margin: 0; padding: 0; list-style: none; border-block-end: var(--fw-line-subtle)")
+	ruleRowStyle  = ds.Lazy{Build: func() css.Sheet {
+		return css.Style(css.Decls("display: grid; grid-template-columns: var(--fw-cols-spec); gap: var(--fw-space-2xs) var(--fw-space-column); padding-block: var(--fw-space-md); border-block-start: var(--fw-line-subtle)"),
+			css.Media(ds.BelowMD, css.Decls("grid-template-columns: var(--fw-cols-one)")))
 	}}
-	journeyListStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"margin: 0; padding-left: 1.35rem; display: flex; flex-direction: column; gap: 0.45rem; max-width: 74ch; line-height: 1.6",
-		))
-	}}
-	journeyRuleCardStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"background: var(--fw-surface); border: 1px solid var(--fw-border); border-radius: var(--fw-radius-md); padding: var(--fw-space-4); display: flex; flex-direction: column; gap: var(--fw-space-2)",
-		))
-	}}
+	ruleNumStyle   = sheet("color: var(--n3d-page)")
+	ruleTitleStyle = sheet("margin: 0; font-family: var(--fw-font-display); font-size: var(--fw-text-xl); font-weight: var(--fw-weight-semibold); line-height: var(--fw-leading-tight)")
 )
 
 // SmallTestRow tracks how each Wave 10 micro-benchmark shrank as tests became realistic.
@@ -243,7 +238,7 @@ func journeyPage(ctx context.Context, rc *router.Context) h.Node {
 		Fit: widgets.FitWide,
 		Body: func(ctx context.Context) h.Node {
 			return widgets.Stack(ctx, widgets.StackOpts{
-				Gap: widgets.GapXL,
+				Gap: widgets.GapNone,
 				Items: []func(context.Context) h.Node{
 					journeyHeaderSection,
 					journeyStatStrip,
@@ -267,9 +262,9 @@ func journeyPage(ctx context.Context, rc *router.Context) h.Node {
 
 func journeyHeaderSection(ctx context.Context) h.Node {
 	return h.Section(
-		sectionPadStyle.Sheet(),
+		pageTopStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-			Eyebrow:      kit.Lit("RESEARCH JOURNEY & DEVLOG · DEC 24, 2026 · COMMITS b8eacdd -> 5c2c42f -> 671f2ee -> c7e10fe"),
+			Eyebrow:      kit.Lit("Dec 24, 2026, commits b8eacdd -> 5c2c42f -> 671f2ee -> c7e10fe"),
 			Title:        kit.Lit("We Built 10 Clever Optimizations and Threw Out 7"),
 			Lead:         kit.Lit("What happened when we stopped trusting isolated micro-benchmarks, ran interleaved ABBA tests on real NVIDIA N1X silicon, reverted an announced 8% win 34 minutes later, and discovered why the biggest architectural idea on paper backfired while 16-bit math and a real-silicon superoptimizer survived."),
 			HeadingLevel: 1,
@@ -279,20 +274,16 @@ func journeyHeaderSection(ctx context.Context) h.Node {
 				{ID: "jr-to-devlog", Label: kit.Lit("Raw Devlog §§59–60 ↗"), Href: "https://github.com/monstercameron/neon-3d/blob/main/devlog.md", Variant: kit.Outline},
 			},
 		}),
+		tileField(8),
 	)
 }
 
 func journeyStatStrip(ctx context.Context) h.Node {
-	return widgets.StatGrid(ctx, widgets.StatGridOpts{
-		Label:   kit.Lit("Wave 10 and Wave 11 research scorecard highlights"),
-		Columns: 4,
-		Strip:   true,
-		Items: []widgets.StatItem{
-			{Kind: kit.Lit("SURVIVAL RATE"), Label: kit.Lit("Built vs Kept"), Value: kit.Lit("3 / 10"), Unit: kit.Lit("kept"), Note: kit.Lit("4 Wave 10 tricks + 3 Wave 11 ideas thrown out after ABBA")},
-			{Kind: kit.Lit("DRIFT TRAP"), Label: kit.Lit("Untouched Baseline Swing"), Value: kit.Lit("+17%"), Unit: kit.Lit("327 -> 382 FPS"), Note: kit.Lit("2x larger than the 8% win we reverted 34 minutes later")},
-			{Kind: kit.Lit("BIGGEST REAL WIN"), Label: kit.Lit("FP16 + Spec. Shaders (4K)"), Value: kit.Lit("+11.44%"), Unit: kit.Lit("-1.91 ms"), Note: kit.Lit("16.69 -> 14.78 ms across 25/25 rounds (67 FPS med / 72.5 pk)")},
-			{Kind: kit.Lit("SILICON SURPRISE"), Label: kit.Lit("FSQRT.8H: A725 vs X925"), Value: kit.Lit("1.30x / 0.55x"), Unit: kit.Lit("same chip"), Note: kit.Lit("Same instruction wins on small cores and loses on big cores")},
-		},
+	return statStrip(ctx, "Wave 10 and Wave 11 research scorecard highlights", []widgets.StatItem{
+		{Kind: kit.Lit("Survival rate"), Label: kit.Lit("Built vs Kept"), Value: kit.Lit("3 / 10"), Unit: kit.Lit("kept"), Note: kit.Lit("4 Wave 10 tricks + 3 Wave 11 ideas thrown out after ABBA")},
+		{Kind: kit.Lit("Drift trap"), Label: kit.Lit("Untouched Baseline Swing"), Value: kit.Lit("+17%"), Unit: kit.Lit("327 -> 382 FPS"), Note: kit.Lit("2x larger than the 8% win we reverted 34 minutes later")},
+		{Kind: kit.Lit("Biggest real win"), Label: kit.Lit("FP16 + Spec. Shaders (4K)"), Value: kit.Lit("+11.44%"), Unit: kit.Lit("-1.91 ms"), Note: kit.Lit("16.69 -> 14.78 ms across 25/25 rounds (67 FPS med / 72.5 pk)")},
+		{Kind: kit.Lit("Silicon surprise"), Label: kit.Lit("FSQRT.8H: A725 vs X925"), Value: kit.Lit("1.30x / 0.55x"), Unit: kit.Lit("same chip"), Note: kit.Lit("Same instruction wins on small cores and loses on big cores")},
 	})
 }
 
@@ -304,7 +295,7 @@ func journeyThirtyFourMinutesSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("01 · WAVE 10 · 21:04 -> 21:38 EST"),
+						Eyebrow:      kit.Lit("Wave 10, 21:04 -> 21:38 EST"),
 						Title:        kit.Lit("The 8% That Lasted 34 Minutes"),
 						HeadingLevel: 2,
 					})
@@ -312,9 +303,9 @@ func journeyThirtyFourMinutesSection(ctx context.Context) h.Node {
 				func(_ context.Context) h.Node {
 					return h.Div(
 						journeyProseStyle.Sheet(),
-						h.P(h.Strong(h.T("At 9:04 pm on Christmas Eve (commit b8eacdd) we committed an 8% speedup. At 9:38 pm (commit 5c2c42f) we committed its removal."))),
-						h.P(h.T("NEON-3D is a 3D engine that draws everything on the CPU, with no GPU and no compiler. A Python script emits the ARM64 machine code directly, so we choose every instruction ourselves. That makes it tempting to try strange ones.")),
-						h.P(h.T("So we did. We borrowed four tricks from domains that have nothing to do with 3D games:")),
+						h.P(proseStyle.Sheet(), h.Strong(h.T("At 9:04 pm on Christmas Eve (commit b8eacdd) we committed an 8% speedup. At 9:38 pm (commit 5c2c42f) we committed its removal."))),
+						h.P(proseStyle.Sheet(), h.T("NEON-3D is a 3D engine that draws everything on the CPU, with no GPU and no compiler. A Python script emits the ARM64 machine code directly, so we choose every instruction ourselves. That makes it tempting to try strange ones.")),
+						h.P(proseStyle.Sheet(), h.T("So we did. We borrowed four tricks from domains that have nothing to do with 3D games:")),
 						h.Ul(
 							journeyListStyle.Sheet(),
 							h.Li(h.Strong(h.T("An AI dot-product instruction (UDOT.4S)")), h.T(" to blend 2×2 texture pixels")),
@@ -322,7 +313,7 @@ func journeyThirtyFourMinutesSection(ctx context.Context) h.Node {
 							h.Li(h.Strong(h.T("Integer math on floating-point bits ((bits >> 1) + 0x1DE4)")), h.T(" to fake a square root")),
 							h.Li(h.Strong(h.T("A shorter check")), h.T(" for skipping dark tiles with no bloom glow")),
 						),
-						h.P(h.T("With all four in, our indoor Shoothouse scene on an NVIDIA N1X went from 327 to about 354 frames per second at 720p (+8.0%). Every trick had looked great on paper, and now the whole engine looked faster. We wrote it up as a win.")),
+						h.P(proseStyle.Sheet(), h.T("With all four in, our indoor Shoothouse scene on an NVIDIA N1X went from 327 to about 354 frames per second at 720p (+8.0%). Every trick had looked great on paper, and now the whole engine looked faster. We wrote it up as a win.")),
 					)
 				},
 			},
@@ -338,7 +329,6 @@ func journeyTakingTurnsSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("02 · INTERLEAVED ABBA REALITY CHECK"),
 						Title:        kit.Lit("Taking Turns Changed the Answer"),
 						Lead:         kit.Lit("A laptop CPU does not run at one fixed clock. It heats up, cools down, and shifts frequency between runs — so timing the old binary first and the new binary later can measure the clock instead of the code."),
 						HeadingLevel: 2,
@@ -360,13 +350,14 @@ func journeyTakingTurnsSection(ctx context.Context) h.Node {
 				func(_ context.Context) h.Node {
 					return h.Div(
 						journeyProseStyle.Sheet(),
-						h.P(h.T("So we built six isolated pure-.hex binaries: the plain engine, one with each trick, and one with all four. Then we ran them in turns, round after round (5 interleaved rounds × 120 frames = 600 frames each), so any thermal or clock drift hit all six equally.")),
+						h.P(proseStyle.Sheet(), h.T("So we built six isolated pure-.hex binaries: the plain engine, one with each trick, and one with all four. Then we ran them in turns, round after round (5 interleaved rounds × 120 frames = 600 frames each), so any thermal or clock drift hit all six equally.")),
 						h.P(
+							proseStyle.Sheet(),
 							h.T("The plain engine — the exact one that had scored 327 FPS half an hour earlier — now scored 382 FPS (2.610 ms). "),
 							h.Strong(h.T("It had gained 17% with none of the tricks in it.")),
 							h.T(" That swing was twice the size of the 8% win we had just announced."),
 						),
-						h.P(h.T("We cannot claim the tricks made things dramatically worse, either: the square root alone looked slower (370 FPS) than all four combined (374 FPS), which only makes sense if a few percent at 720p is run-to-run noise. At 4K UHD (5 ABBA rounds), BASE and ALL4 tied to the hundredth of a millisecond (16.430 ms vs 16.430 ms). The fair reading is that they did nothing — so all four came out.")),
+						h.P(proseStyle.Sheet(), h.T("We cannot claim the tricks made things dramatically worse, either: the square root alone looked slower (370 FPS) than all four combined (374 FPS), which only makes sense if a few percent at 720p is run-to-run noise. At 4K UHD (5 ABBA rounds), BASE and ALL4 tied to the hundredth of a millisecond (16.430 ms vs 16.430 ms). The fair reading is that they did nothing — so all four came out.")),
 					)
 				},
 			},
@@ -382,7 +373,6 @@ func journeySmallTestsSection(ctx context.Context, smallRowsSig *rx.Signal[[]Sma
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("03 · MICRO-BENCHMARK COLLAPSE"),
 						Title:        kit.Lit("Why the Small Tests Looked So Good"),
 						Lead:         kit.Lit("Each trick had been timed alone in a tight register-only loop, and the numbers were spectacular. The closer the benchmark got to the real engine, the less survived."),
 						HeadingLevel: 2,
@@ -405,13 +395,13 @@ func journeySmallTestsSection(ctx context.Context, smallRowsSig *rx.Signal[[]Sma
 				func(_ context.Context) h.Node {
 					return h.Div(
 						journeyProseStyle.Sheet(),
-						h.P(h.T("Two methodological mistakes did most of the damage:")),
+						h.P(proseStyle.Sheet(), h.T("Two methodological mistakes did most of the damage:")),
 						h.Ul(
 							journeyListStyle.Sheet(),
 							h.Li(h.Strong(h.T("We left out the memory work. ")), h.T("The first tests ran on data already sitting in registers. Real code has to load inputs from L1d and store outputs back, and that work stays fixed no matter how clever the arithmetic is.")),
 							h.Li(h.Strong(h.T("We compared against the wrong baseline. ")), h.T("The integer square-root trick beat the chip's slow, exact FSQRT instruction by 4.33×. The engine had already replaced FSQRT with FRSQRTE + FMUL, and against what we actually shipped there was almost nothing left to win (1.11× at 10× the error).")),
 						),
-						h.P(h.T("Then there is Amdahl's Law: the dot-product texture blend really is 21% faster with loads and stores, but bilinear filtering only runs on about 6% of the screen (the close-up pistol and gloves). Speeding up 6% of the frame by 21% disappears into noise.")),
+						h.P(proseStyle.Sheet(), h.T("Then there is Amdahl's Law: the dot-product texture blend really is 21% faster with loads and stores, but bilinear filtering only runs on about 6% of the screen (the close-up pistol and gloves). Speeding up 6% of the frame by 21% disappears into noise.")),
 					)
 				},
 			},
@@ -427,7 +417,7 @@ func journeyBackfiredSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("04 · WAVE 11 · ARCHITECTURAL & ISA CAMPAIGN"),
+						Eyebrow:      kit.Lit("Wave 11, architecture and ISA campaign"),
 						Title:        kit.Lit("The Best Idea on the List Backfired"),
 						Lead:         kit.Lit("For round two we audited the entire engine profile and ranked nine engine-level, ISA-level, and superoptimizer ideas. We built six, dropped three on paper (surface cache, temporal triangle-ID reuse, and pixel compaction), and ABBA-tested every build on both still and moving cameras."),
 						HeadingLevel: 2,
@@ -436,8 +426,8 @@ func journeyBackfiredSection(ctx context.Context) h.Node {
 				func(_ context.Context) h.Node {
 					return h.Div(
 						journeyProseStyle.Sheet(),
-						h.P(h.T("The #1 suggestion on paper was to stop making cores wait at barriers between passes. At 720p, 36.8% (~37%) of all core time on the N1X flamegraph was spent waiting. We even had hard precedent: in an earlier experiment on an 18-core Qualcomm Oryon (devlog EXP 6B), letting cores flow from pass to pass was 2.78× faster (0.698 ms -> 0.251 ms).")),
-						h.P(h.T("On the real N1X engine under Windows 11, both barrier-removal designs lost:")),
+						h.P(proseStyle.Sheet(), h.T("The #1 suggestion on paper was to stop making cores wait at barriers between passes. At 720p, 36.8% (~37%) of all core time on the N1X flamegraph was spent waiting. We even had hard precedent: in an earlier experiment on an 18-core Qualcomm Oryon (devlog EXP 6B), letting cores flow from pass to pass was 2.78× faster (0.698 ms -> 0.251 ms).")),
+						h.P(proseStyle.Sheet(), h.T("On the real N1X engine under Windows 11, both barrier-removal designs lost:")),
 						h.Ul(
 							journeyListStyle.Sheet(),
 							h.Li(h.Strong(h.T("Tile-ready 3×3 neighbor DAG (P4 -> P5): ")), h.T("Letting each tile advance as soon as its 3×3 neighbors finished required 9 atomic LDADDAL updates per tile — 18,360 extra cross-cluster messages per 4K frame — and broke the FLAG_INTERLEAVE4 cluster-sticky order that keeps tiles in local L3. Shoothouse 1080p gained +2.62%, while 720p, 4K, and moving Ferrari all regressed (-1.12% to -5.70%).")),
@@ -449,15 +439,15 @@ func journeyBackfiredSection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return charts.Bar(ctx, charts.BarOpts{
-						Title:         kit.Lit("All 10 Built Optimizations: Controlled 5-Round ABBA Real-Frame Delta (%)"),
-						Labels:        func(*rx.Track) []kit.Text { return journeyABBALabels },
-						Series:        func(*rx.Track) []charts.Values { return journeyABBAValues },
-						Horizontal:    true,
-						ShowValues:    true,
-						DataToggle:    true,
-						Legend:        charts.LegendNone,
-						ValueTitle:    kit.Lit("Speed Delta vs Baseline (%)"),
-						FormatValue:   func(v float64) string { return fmt.Sprintf("%+.2f%%", v) },
+						Title:       kit.Lit("All 10 Built Optimizations: Controlled 5-Round ABBA Real-Frame Delta (%)"),
+						Labels:      func(*rx.Track) []kit.Text { return journeyABBALabels },
+						Series:      func(*rx.Track) []charts.Values { return journeyABBAValues },
+						Horizontal:  true,
+						ShowValues:  true,
+						DataToggle:  true,
+						Legend:      charts.LegendNone,
+						ValueTitle:  kit.Lit("Speed Delta vs Baseline (%)"),
+						FormatValue: func(v float64) string { return fmt.Sprintf("%+.2f%%", v) },
 					})
 				},
 			},
@@ -473,7 +463,6 @@ func journeySurvivorsSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("05 · THE THREE SURVIVORS & THE SAME-CHIP PARADOX"),
 						Title:        kit.Lit("What Survived — and Opposite Winners on One Chip"),
 						Lead:         kit.Lit("Three ideas survived controlled ABBA testing (two shipped together as one shader pass). Together they took N1X from ~60 FPS to 67 FPS median / 72.5 FPS peak at Native 4K UHD — and our micro-superoptimizer revealed that the exact same instruction can win on a small core while losing on a big core."),
 						HeadingLevel: 2,
@@ -483,6 +472,7 @@ func journeySurvivorsSection(ctx context.Context) h.Node {
 					return h.Div(
 						journeyProseStyle.Sheet(),
 						h.P(
+							proseStyle.Sheet(),
 							h.Strong(h.T("16-bit lighting + specialized shaders won all 25 ABBA rounds. ")),
 							h.T("At 4K UHD, frame time dropped from 16.69 ms to 14.78 ms (+11.44%, -1.91 ms); 1080p gained +8.38%, 720p gained +5.11%, and moving Ferrari gained +2.97% (720p) and +3.65% (4K). It attacked the actual 57% Phase 4 bottleneck directly in two ways:"),
 						),
@@ -491,9 +481,9 @@ func journeySurvivorsSection(ctx context.Context) h.Node {
 							h.Li(h.Strong(h.T("Smaller numbers (8-wide .8H FP16): ")), h.T("Positions, UVs, and edge weights stayed in 32-bit float, while lighting moved to 16-bit math — eight pixels per vector instruction instead of four on X925's 6 NEON pipes.")),
 							h.Li(h.Strong(h.T("Fewer questions (specialized per-scene shaders): ")), h.T("The old shader re-checked settings that never change mid-frame. Separate emitted paths (p4q16_fps_fp16 and p4q8_proc_fp16) answer those branches once at compile time.")),
 						),
-						h.P(h.T("It was not free. On glossy Ferrari car paint (roughness 0.08), a² = 4.1×10⁻⁵ underflowed FP16's smallest normal (6.1×10⁻⁵) and flattened specular highlights. Scaling the GGX denominator by 64 brought the highlight right back (36.7 dB PSNR — visually indistinguishable). Precomputing the point-light half-vector H in FP32 eliminated 10-bit cancellation on overhead lights (40.0 dB Shoothouse).")),
-						h.P(h.T("The third survivor came from scripts/n1x_superopt.py, a script that generates candidate schedules and instruction choices and times them on pinned N1X cores with real L1d loads and stores. Pure instruction reordering gained only 2–3% on X925's 768-entry ROB, but interleaving 6 Even+Odd FP16 channels plus parallel *255 gained 10% in the kernel (12.13 -> 11.00 c/8px) and +0.94% of a full 4K frame (60.86 dB).")),
-						h.P(h.Strong(h.T("The script also turned up our favourite result: in the exact same tone-mapping routine, hardware FSQRT.8H is 1.30× faster on N1X's small Cortex-A725 cores (offloading to their dedicated sqrt pipe) and 1.82× slower (0.55×) on its big Cortex-X925 cores. Same chip, same instruction, opposite answer."))),
+						h.P(proseStyle.Sheet(), h.T("It was not free. On glossy Ferrari car paint (roughness 0.08), a² = 4.1×10⁻⁵ underflowed FP16's smallest normal (6.1×10⁻⁵) and flattened specular highlights. Scaling the GGX denominator by 64 brought the highlight right back (36.7 dB PSNR — visually indistinguishable). Precomputing the point-light half-vector H in FP32 eliminated 10-bit cancellation on overhead lights (40.0 dB Shoothouse).")),
+						h.P(proseStyle.Sheet(), h.T("The third survivor came from scripts/n1x_superopt.py, a script that generates candidate schedules and instruction choices and times them on pinned N1X cores with real L1d loads and stores. Pure instruction reordering gained only 2–3% on X925's 768-entry ROB, but interleaving 6 Even+Odd FP16 channels plus parallel *255 gained 10% in the kernel (12.13 -> 11.00 c/8px) and +0.94% of a full 4K frame (60.86 dB).")),
+						h.P(proseStyle.Sheet(), h.Strong(h.T("The script also turned up our favourite result: in the exact same tone-mapping routine, hardware FSQRT.8H is 1.30× faster on N1X's small Cortex-A725 cores (offloading to their dedicated sqrt pipe) and 1.82× slower (0.55×) on its big Cortex-X925 cores. Same chip, same instruction, opposite answer."))),
 					)
 				},
 				func(ctx context.Context) h.Node {
@@ -504,7 +494,7 @@ func journeySurvivorsSection(ctx context.Context) h.Node {
 						ShowValues:    true,
 						DataToggle:    true,
 						Legend:        charts.LegendBottom,
-						CategoryTitle: kit.Lit("Superoptimizer Candidate (7 Trials, Real L1d Load -> Compute -> Store)"),
+						CategoryTitle: kit.Lit("Candidate (7 Trials, Real L1d Load -> Compute -> Store)"),
 						ValueTitle:    kit.Lit("Speedup vs 3-ch Baseline (x)"),
 						FormatValue:   func(v float64) string { return fmt.Sprintf("%.2fx", v) },
 					})
@@ -522,7 +512,6 @@ func journeyScorecardSection(ctx context.Context, scoreRowsSig *rx.Signal[[]Scor
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("06 · COMPLETE LEDGER"),
 						Title:        kit.Lit("The 10-Optimization Scorecard"),
 						Lead:         kit.Lit("Every optimization we actually built and ABBA-tested across Wave 10 and Wave 11 — 3 kept, 7 thrown out."),
 						HeadingLevel: 2,
@@ -562,20 +551,11 @@ func journeyRulesAndPostscriptSection(ctx context.Context) h.Node {
 		{"5", "Delete what doesn't help.", "Code with no measured gain is just more machine code to debug, maintain, and break."},
 	}
 
-	ruleCards := make([]func(context.Context) h.Node, 0, len(rules))
+	ruleRows := []h.Item{ruleListStyle.Sheet()}
 	for _, r := range rules {
-		r := r
-		ruleCards = append(ruleCards, func(_ context.Context) h.Node {
-			return h.Div(
-				journeyRuleCardStyle.Sheet(),
-				h.Div(
-					dagLabelStyle.Sheet(),
-					h.T("RULE 0"+r.Num),
-				),
-				h.Strong(h.T(r.Title)),
-				h.P(mutedNoteStyle.Sheet(), h.T(r.Body)),
-			)
-		})
+		ruleRows = append(ruleRows, h.Li(ruleRowStyle.Sheet(),
+			h.P(ruleTitleStyle.Sheet(), h.Span(ruleNumStyle.Sheet(), h.T(r.Num+". ")), h.T(r.Title)),
+			prose(r.Body)))
 	}
 
 	return h.Section(
@@ -585,25 +565,20 @@ func journeyRulesAndPostscriptSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("07 · METHODOLOGY"),
 						Title:        kit.Lit("The 5 Rules We Use Now"),
 						Lead:         kit.Lit("These results come from one 20-core NVIDIA RTX Spark N1X machine running Windows 11 ARM64. Other chips can — and did — give different answers."),
 						HeadingLevel: 2,
 					})
 				},
 				func(ctx context.Context) h.Node {
-					return widgets.Stack(ctx, widgets.StackOpts{
-						Grid:    true,
-						Columns: 3,
-						Gap:     widgets.GapMD,
-						Items:   ruleCards,
-					})
+					return h.Ol(ruleRows...)
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Callout(ctx, widgets.CalloutOpts{
-						Tone:  widgets.ToneInfo,
-						Title: kit.Lit("Post-Audit Engineering Postscript (Commit c7e10fe)"),
-						Text:  kit.Lit("Right after Wave 11, an external code and visual audit caught two real bugs we fixed without changing FPS: (1) moving N1X worker stacks into a dedicated 64 KiB OFF_WSTACK slab (0x5C000000), raising Phase 2 stack headroom from ~7 KiB to 60 KiB with zero overlap with binning staging lists; and (2) fixing a p4_vx8 register clobber (v29 -> v14) that had overwritten neon_0123 (0,1,2,3) after triangle #0 per tile, eliminating all 161 dotted ceiling/wall crack pixels at zero cycle cost. Full raw measurements live in devlog.md sections 59 and 60."),
+						Variant: widgets.CalloutTint,
+						Tone:    widgets.ToneInfo,
+						Title:   kit.Lit("Post-Audit Engineering Postscript (Commit c7e10fe)"),
+						Body:    calloutProse("Right after Wave 11, an external code and visual audit caught two real bugs we fixed without changing FPS: (1) moving N1X worker stacks into a dedicated 64 KiB OFF_WSTACK slab (0x5C000000), raising Phase 2 stack headroom from ~7 KiB to 60 KiB with zero overlap with binning staging lists; and (2) fixing a p4_vx8 register clobber (v29 -> v14) that had overwritten neon_0123 (0,1,2,3) after triangle #0 per tile, eliminating all 161 dotted ceiling/wall crack pixels at zero cycle cost. Full raw measurements live in devlog.md sections 59 and 60."),
 					})
 				},
 			},

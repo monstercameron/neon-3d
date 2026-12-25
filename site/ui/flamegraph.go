@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
 	"github.com/monstercameron/GoWebFrameWidgets/charts"
@@ -14,63 +13,32 @@ import (
 	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
+// swatch is a legend square in one of the site's data colours.
+func swatch(color string) ds.Lazy {
+	return sheet("display: inline-block; flex: none; inline-size: var(--n3d-size-swatch); block-size: var(--n3d-size-swatch); border-radius: var(--fw-radius-sm); background: var(" + color + ")")
+}
+
 var (
-	flameControlsStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--fw-space-sm)",
-		))
-	}}
-	flameInspectorStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"background: var(--fw-surface-elev); border: 1px solid var(--fw-border); border-radius: var(--fw-radius-md); padding: var(--fw-space-md); display: grid; gap: var(--fw-space-xs)",
-		))
-	}}
-	flameMetricsRowStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-md); font-family: var(--fw-font-mono, monospace); font-size: var(--fw-text-sm)",
-		))
-	}}
-	flameBreadcrumbStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"font-family: var(--fw-font-mono, monospace); font-size: var(--fw-text-xs); color: var(--fw-muted); word-break: break-word",
-		))
-	}}
-	flameLegendStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-md); font-size: var(--fw-text-xs); color: var(--fw-fg-soft)",
-		))
-	}}
-	flameLegendItemStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"display: inline-flex; align-items: center; gap: 0.4rem",
-		))
-	}}
-	flameBarCursorStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("cursor: pointer"))
-	}}
-	flameLabelNoSelStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("pointer-events: none; user-select: none"))
-	}}
-	swatchBase = "display: inline-block; width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; background: "
-	swatchShading = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#d94e1f")) }}
-	swatchPostFX  = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#be185d")) }}
-	swatchRaster  = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#b45309")) }}
-	swatchGeom    = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#059669")) }}
-	swatchSync    = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#475569")) }}
-	swatchPrime   = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#2563eb")) }}
-	swatchPerf    = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#0d9488")) }}
-	flameTitleStrongStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("color: var(--fw-fg); font-family: var(--fw-font-body, sans-serif); font-size: var(--fw-text-base)"))
-	}}
-	flamePctTotalStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("color: var(--fw-amber); font-weight: 600"))
-	}}
-	flamePctParentStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("color: var(--fw-blue); font-weight: 600"))
-	}}
-	flameSamplesStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("color: var(--fw-emerald); font-weight: 600"))
-	}}
+	flameControlsStyle    = sheet("display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-sm) var(--fw-space-lg); min-width: 0")
+	flameInspectorStyle   = sheet("display: grid; gap: var(--fw-space-xs); min-width: 0; padding: var(--fw-space-md); background: var(--fw-surface-elev); border: var(--fw-line-subtle); border-radius: var(--fw-radius-md)")
+	flameMetricsRowStyle  = sheet("display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--fw-space-2xs) var(--fw-space-lg); font-size: var(--fw-text-md); font-variant-numeric: tabular-nums")
+	flameBreadcrumbStyle  = sheet("font-size: var(--fw-text-sm); color: var(--fw-muted); overflow-wrap: anywhere")
+	flameLegendStyle      = sheet("display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-xs) var(--fw-space-lg); font-size: var(--fw-text-sm); color: var(--fw-fg-soft)")
+	flameLegendItemStyle  = sheet("display: inline-flex; align-items: center; gap: var(--fw-space-icon)")
+	flameLabelNoSelStyle  = sheet("pointer-events: none; user-select: none")
+	flameTitleStrongStyle = sheet("color: var(--fw-fg); font-family: var(--fw-font-body); font-size: var(--fw-text-lg); overflow-wrap: anywhere")
+	flamePctTotalStyle    = sheet("color: var(--fw-amber-hi); font-weight: var(--fw-weight-semibold)")
+	flamePctParentStyle   = sheet("color: var(--fw-blue); font-weight: var(--fw-weight-semibold)")
+	flameSamplesStyle     = sheet("color: var(--fw-emerald-hi); font-weight: var(--fw-weight-semibold)")
+
+	swatchShading = swatch("--n3d-phase-shading")
+	swatchPostFX  = swatch("--n3d-phase-postfx")
+	swatchRaster  = swatch("--n3d-phase-raster")
+	swatchGeom    = swatch("--n3d-phase-geom")
+	swatchSync    = swatch("--n3d-phase-sync")
+	swatchPrime   = swatch("--n3d-core-big")
+	swatchPrime2  = swatch("--n3d-core-big-alt")
+	swatchPerf    = swatch("--n3d-core-small")
 )
 
 // flameNode represents one hierarchical frame in the real hardware-PMU flamegraph.
@@ -311,11 +279,11 @@ var flameWorkloads = map[string]flameWorkload{
 		},
 		ByCluster: buildClusterTree720p(),
 		PerCPUData: []charts.Values{
-			{Key: "shading", Name: kit.Lit("P4 · Shading (TBDR)"), Slot: 1, Values: []float64{3.05, 3.10, 2.88, 3.05, 3.05, 0.18, 3.55, 3.57, 3.67, 3.62, 3.60, 3.43, 3.83, 3.84, 3.66, 3.85, 3.84, 3.68}},
-			{Key: "postfx", Name: kit.Lit("P5–P10 · Post-FX"), Slot: 2, Values: []float64{0.82, 0.86, 0.81, 0.86, 0.84, 0.05, 0.99, 1.01, 1.05, 0.99, 0.99, 1.01, 0.94, 0.91, 0.88, 0.91, 0.91, 0.88}},
-			{Key: "raster", Name: kit.Lit("P4 · Raster (V-Buffer)"), Slot: 3, Values: []float64{0.39, 0.36, 0.35, 0.38, 0.41, 0.02, 0.47, 0.50, 0.44, 0.49, 0.51, 0.48, 0.30, 0.28, 0.26, 0.28, 0.26, 0.29}},
-			{Key: "geom", Name: kit.Lit("P1–P3 · Geom & Shadow"), Slot: 4, Values: []float64{0.35, 0.33, 0.31, 0.40, 0.36, 0.02, 0.40, 0.41, 0.42, 0.41, 0.41, 0.39, 0.37, 0.38, 0.35, 0.39, 0.37, 0.36}},
-			{Key: "sync", Name: kit.Lit("Sync / Ticket Barrier"), Slot: 5, Values: []float64{0.49, 0.57, 0.55, 0.54, 0.55, 0.06, 0.74, 0.75, 0.71, 0.78, 0.77, 0.73, 0.79, 0.80, 0.74, 0.80, 0.81, 0.81}},
+			{Key: "shading", Name: kit.Lit("P4 · Shading (TBDR)"), Slot: 2, Values: []float64{3.05, 3.10, 2.88, 3.05, 3.05, 0.18, 3.55, 3.57, 3.67, 3.62, 3.60, 3.43, 3.83, 3.84, 3.66, 3.85, 3.84, 3.68}},
+			{Key: "postfx", Name: kit.Lit("P5–P10 · Post-FX"), Slot: 4, Values: []float64{0.82, 0.86, 0.81, 0.86, 0.84, 0.05, 0.99, 1.01, 1.05, 0.99, 0.99, 1.01, 0.94, 0.91, 0.88, 0.91, 0.91, 0.88}},
+			{Key: "raster", Name: kit.Lit("P4 · Raster (V-Buffer)"), Slot: 7, Values: []float64{0.39, 0.36, 0.35, 0.38, 0.41, 0.02, 0.47, 0.50, 0.44, 0.49, 0.51, 0.48, 0.30, 0.28, 0.26, 0.28, 0.26, 0.29}},
+			{Key: "geom", Name: kit.Lit("P1–P3 · Geom & Shadow"), Slot: 3, Values: []float64{0.35, 0.33, 0.31, 0.40, 0.36, 0.02, 0.40, 0.41, 0.42, 0.41, 0.41, 0.39, 0.37, 0.38, 0.35, 0.39, 0.37, 0.36}},
+			{Key: "sync", Name: kit.Lit("Sync / Ticket Barrier"), Slot: 8, Values: []float64{0.49, 0.57, 0.55, 0.54, 0.55, 0.06, 0.74, 0.75, 0.71, 0.78, 0.77, 0.73, 0.79, 0.80, 0.74, 0.80, 0.81, 0.81}},
 		},
 	},
 	"4k": {
@@ -470,17 +438,17 @@ var flameWorkloads = map[string]flameWorkload{
 					Children: []flameNode{
 						{
 							ID: "p2_bin", Name: "P2 Bin", Category: "geom", Samples: 1631,
-							Note: "3D near-plane clip + lock-free 64x64 tile binning across 2,040 tiles.",
+							Note:     "3D near-plane clip + lock-free 64x64 tile binning across 2,040 tiles.",
 							Children: []flameNode{{ID: "l_p2_all", Name: "p2_bin + clip", Category: "geom", Samples: 1631, Note: "Worker-batched tile binning."}},
 						},
 						{
 							ID: "p3_smap", Name: "P3 Shadow", Category: "geom", Samples: 863,
-							Note: "Fixed 1024x1024 64-band shadow map.",
+							Note:     "Fixed 1024x1024 64-band shadow map.",
 							Children: []flameNode{{ID: "l_p3_all", Name: "p3_cb_lp", Category: "geom", Samples: 863, Note: "64-band branchless shadow depth fill."}},
 						},
 						{
 							ID: "p1_vtx", Name: "P1 Vtx", Category: "geom", Samples: 770,
-							Note: "Vertex MVP + 4-wide NEON skeletal skinning.",
+							Note:     "Vertex MVP + 4-wide NEON skeletal skinning.",
 							Children: []flameNode{{ID: "l_p1_all", Name: "p1_fvm_prj", Category: "geom", Samples: 770, Note: "64B bone-slab skinning + AABB frustum cull."}},
 						},
 					},
@@ -489,11 +457,11 @@ var flameWorkloads = map[string]flameWorkload{
 		},
 		ByCluster: buildClusterTree4K(),
 		PerCPUData: []charts.Values{
-			{Key: "shading", Name: kit.Lit("P4 · Shading (TBDR)"), Slot: 1, Values: []float64{0.00, 3.03, 3.02, 3.03, 3.03, 3.03, 3.55, 3.53, 3.54, 3.54, 3.56, 3.53, 3.70, 3.73, 3.69, 3.72, 3.70, 3.69}},
-			{Key: "postfx", Name: kit.Lit("P5–P10 · Post-FX"), Slot: 2, Values: []float64{0.00, 1.45, 1.45, 1.46, 1.45, 1.45, 1.96, 1.96, 1.97, 1.97, 1.95, 1.93, 1.80, 1.82, 1.82, 1.85, 1.83, 1.80}},
-			{Key: "raster", Name: kit.Lit("P4 · Raster (V-Buffer)"), Slot: 3, Values: []float64{0.00, 0.47, 0.44, 0.47, 0.46, 0.47, 0.53, 0.54, 0.54, 0.55, 0.52, 0.55, 0.39, 0.36, 0.36, 0.37, 0.39, 0.33}},
-			{Key: "geom", Name: kit.Lit("P1–P3 · Geom & Shadow"), Slot: 4, Values: []float64{0.00, 0.07, 0.06, 0.07, 0.07, 0.06, 0.08, 0.08, 0.07, 0.08, 0.07, 0.07, 0.07, 0.07, 0.07, 0.07, 0.07, 0.07}},
-			{Key: "sync", Name: kit.Lit("Sync / Ticket Barrier"), Slot: 5, Values: []float64{0.00, 0.11, 0.12, 0.11, 0.11, 0.12, 0.15, 0.16, 0.17, 0.15, 0.16, 0.17, 0.17, 0.16, 0.17, 0.17, 0.16, 0.17}},
+			{Key: "shading", Name: kit.Lit("P4 · Shading (TBDR)"), Slot: 2, Values: []float64{0.00, 3.03, 3.02, 3.03, 3.03, 3.03, 3.55, 3.53, 3.54, 3.54, 3.56, 3.53, 3.70, 3.73, 3.69, 3.72, 3.70, 3.69}},
+			{Key: "postfx", Name: kit.Lit("P5–P10 · Post-FX"), Slot: 4, Values: []float64{0.00, 1.45, 1.45, 1.46, 1.45, 1.45, 1.96, 1.96, 1.97, 1.97, 1.95, 1.93, 1.80, 1.82, 1.82, 1.85, 1.83, 1.80}},
+			{Key: "raster", Name: kit.Lit("P4 · Raster (V-Buffer)"), Slot: 7, Values: []float64{0.00, 0.47, 0.44, 0.47, 0.46, 0.47, 0.53, 0.54, 0.54, 0.55, 0.52, 0.55, 0.39, 0.36, 0.36, 0.37, 0.39, 0.33}},
+			{Key: "geom", Name: kit.Lit("P1–P3 · Geom & Shadow"), Slot: 3, Values: []float64{0.00, 0.07, 0.06, 0.07, 0.07, 0.06, 0.08, 0.08, 0.07, 0.08, 0.07, 0.07, 0.07, 0.07, 0.07, 0.07, 0.07, 0.07}},
+			{Key: "sync", Name: kit.Lit("Sync / Ticket Barrier"), Slot: 8, Values: []float64{0.00, 0.11, 0.12, 0.11, 0.11, 0.12, 0.15, 0.16, 0.17, 0.15, 0.16, 0.17, 0.17, 0.16, 0.17, 0.17, 0.16, 0.17}},
 		},
 	},
 }
@@ -530,17 +498,17 @@ func buildClusterTree720p() flameNode {
 					},
 					{
 						ID: "c1_sync", Name: "Sync Barrier", Category: "sync", Samples: 4856,
-						Note: "64-bit ticket barrier tail wait on Cluster 1 Prime cores.",
+						Note:     "64-bit ticket barrier tail wait on Cluster 1 Prime cores.",
 						Children: []flameNode{{ID: "c1_bar", Name: "wl_spin + dp_wait", Category: "sync", Samples: 4856, Note: "Includes main thread dispatch on cpu8."}},
 					},
 					{
 						ID: "c1_rast", Name: "P4 Raster", Category: "raster", Samples: 3131,
-						Note: "Highest raster share of the 3 clusters due to high-poly skeletal pistol & props in mid-screen bands.",
+						Note:     "Highest raster share of the 3 clusters due to high-poly skeletal pistol & props in mid-screen bands.",
 						Children: []flameNode{{ID: "c1_vr", Name: "4W V-Buffer Raster", Category: "raster", Samples: 3131, Note: "NEON edge-test rasterization."}},
 					},
 					{
 						ID: "c1_geom", Name: "P1–P3 Geom", Category: "geom", Samples: 2653,
-						Note: "P2 Bin (1,251), P1 Vtx+Skin (728), P3 Shadow Map (667), P0 (7).",
+						Note:     "P2 Bin (1,251), P1 Vtx+Skin (728), P3 Shadow Map (667), P0 (7).",
 						Children: []flameNode{{ID: "c1_g", Name: "P1–P3 Geom & Shadow", Category: "geom", Samples: 2653, Note: "Geometry + shadow bands."}},
 					},
 				},
@@ -572,17 +540,17 @@ func buildClusterTree720p() flameNode {
 					},
 					{
 						ID: "c2_sync", Name: "Sync Barrier", Category: "sync", Samples: 5162,
-						Note: "64-bit ticket barrier tail wait on Cluster 2 Prime cores.",
+						Note:     "64-bit ticket barrier tail wait on Cluster 2 Prime cores.",
 						Children: []flameNode{{ID: "c2_bar", Name: "wl_spin", Category: "sync", Samples: 5162, Note: "Waiting for slower Perf cluster tail tiles at phase boundaries."}},
 					},
 					{
 						ID: "c2_geom", Name: "P1–P3 Geom", Category: "geom", Samples: 2415,
-						Note: "P2 Bin (1,230), P3 Shadow Map (695), P1 Vtx+Skin (490).",
+						Note:     "P2 Bin (1,230), P3 Shadow Map (695), P1 Vtx+Skin (490).",
 						Children: []flameNode{{ID: "c2_g", Name: "P1–P3 Geom & Shadow", Category: "geom", Samples: 2415, Note: "Geometry + shadow bands."}},
 					},
 					{
 						ID: "c2_rast", Name: "P4 Raster", Category: "raster", Samples: 1807,
-						Note: "4-wide NEON V-Buffer raster on lower screen bands.",
+						Note:     "4-wide NEON V-Buffer raster on lower screen bands.",
 						Children: []flameNode{{ID: "c2_vr", Name: "4W V-Buffer", Category: "raster", Samples: 1807, Note: "NEON edge-test rasterization."}},
 					},
 				},
@@ -613,17 +581,17 @@ func buildClusterTree720p() flameNode {
 					},
 					{
 						ID: "c0_sync", Name: "Sync", Category: "sync", Samples: 2995,
-						Note: "Lowest barrier wait of all 3 clusters (10.6% of C0 vs 12.9% of C2): slower Perf cores are usually the final tiles completing a phase!",
+						Note:     "Lowest barrier wait of all 3 clusters (10.6% of C0 vs 12.9% of C2): slower Perf cores are usually the final tiles completing a phase!",
 						Children: []flameNode{{ID: "c0_bar", Name: "wl_spin", Category: "sync", Samples: 2995, Note: "Barrier sync wait."}},
 					},
 					{
 						ID: "c0_rast", Name: "Raster", Category: "raster", Samples: 2069,
-						Note: "4-wide NEON V-Buffer raster on upper bands.",
+						Note:     "4-wide NEON V-Buffer raster on upper bands.",
 						Children: []flameNode{{ID: "c0_vr", Name: "4W V-Buffer", Category: "raster", Samples: 2069, Note: "Edge-equation rasterization."}},
 					},
 					{
 						ID: "c0_geom", Name: "Geom", Category: "geom", Samples: 1924,
-						Note: "P2 Bin (743), P1 Vtx+Skin (596), P3 Shadow Map (585).",
+						Note:     "P2 Bin (743), P1 Vtx+Skin (596), P3 Shadow Map (585).",
 						Children: []flameNode{{ID: "c0_g", Name: "P1–P3 Geom", Category: "geom", Samples: 1924, Note: "Geometry + shadow bands."}},
 					},
 				},
@@ -663,7 +631,7 @@ func buildClusterTree4K() flameNode {
 					},
 					{
 						ID: "c1_rast", Name: "P4 Raster", Category: "raster", Samples: 8916,
-						Note: "4-wide NEON V-Buffer raster across mid-frame high-poly bands.",
+						Note:     "4-wide NEON V-Buffer raster across mid-frame high-poly bands.",
 						Children: []flameNode{{ID: "c1_vr", Name: "4W V-Buffer", Category: "raster", Samples: 8916, Note: "Edge-equation rasterization."}},
 					},
 					{
@@ -702,7 +670,7 @@ func buildClusterTree4K() flameNode {
 					},
 					{
 						ID: "c2_rast", Name: "Raster", Category: "raster", Samples: 6039,
-						Note: "4-wide NEON V-Buffer raster on lower bands.",
+						Note:     "4-wide NEON V-Buffer raster on lower bands.",
 						Children: []flameNode{{ID: "c2_vr", Name: "4W V-Buffer", Category: "raster", Samples: 6039, Note: "Edge-equation rasterization."}},
 					},
 					{
@@ -740,7 +708,7 @@ func buildClusterTree4K() flameNode {
 					},
 					{
 						ID: "c0_rast", Name: "Raster", Category: "raster", Samples: 6330,
-						Note: "4-wide NEON V-Buffer raster on upper bands.",
+						Note:     "4-wide NEON V-Buffer raster on upper bands.",
 						Children: []flameNode{{ID: "c0_vr", Name: "4W V-Buffer", Category: "raster", Samples: 6330, Note: "Edge-equation rasterization."}},
 					},
 					{
@@ -757,35 +725,37 @@ func buildClusterTree4K() flameNode {
 	}
 }
 
-// Color palette for classic flamegraph bars — high-contrast deep hues legible in both dark & light themes.
+// flameHue is the token that colours each category. The legend, the bars and the
+// per-core chart below them agree on it.
+var flameHue = map[string]string{
+	"root":     "--n3d-phase-root",
+	"cluster1": "--n3d-core-big",
+	"cluster2": "--n3d-core-big-alt",
+	"cluster0": "--n3d-core-small",
+	"shading":  "--n3d-phase-shading",
+	"postfx":   "--n3d-phase-postfx",
+	"raster":   "--n3d-phase-raster",
+	"geom":     "--n3d-phase-geom",
+	"sync":     "--n3d-phase-sync",
+}
+
+// flameColor is a category's colour. Neighbours of one category step towards the
+// text colour, away from the ink, so every step keeps its label legible.
 func flameColor(category string, depth int, variant int) string {
-	switch category {
-	case "root":
-		return "#334155"
-	case "cluster1":
-		return "#2563eb"
-	case "cluster2":
-		return "#4f46e5"
-	case "cluster0":
-		return "#0d9488"
-	case "shading":
-		shades := []string{"#c2410c", "#d94e1f", "#ea580c", "#b45309", "#d95d1e", "#c84b18", "#9a3412"}
-		return shades[(depth+variant)%len(shades)]
-	case "postfx":
-		shades := []string{"#be185d", "#db2777", "#9d174d", "#c02669", "#a21caf"}
-		return shades[(depth+variant)%len(shades)]
-	case "raster":
-		shades := []string{"#a16207", "#ca8a04", "#b45309"}
-		return shades[(depth+variant)%len(shades)]
-	case "geom":
-		shades := []string{"#047857", "#059669", "#0f766e"}
-		return shades[(depth+variant)%len(shades)]
-	case "sync":
-		shades := []string{"#475569", "#64748b", "#52525b"}
-		return shades[(depth+variant)%len(shades)]
-	default:
-		return "#475569"
+	hue, ok := flameHue[category]
+	if !ok {
+		hue = "--n3d-phase-sync"
 	}
+	if category == "root" || strings.HasPrefix(category, "cluster") {
+		return "var(" + hue + ")"
+	}
+	switch (depth + variant) % 3 {
+	case 1:
+		return "color-mix(in srgb, var(--fw-fg) var(--n3d-shade-1), var(" + hue + "))"
+	case 2:
+		return "color-mix(in srgb, var(--fw-fg) var(--n3d-shade-2), var(" + hue + "))"
+	}
+	return "var(" + hue + ")"
 }
 
 // findPath returns the chain of nodes from root down to targetID (or nil if not found).
@@ -976,7 +946,15 @@ type flameViewModel struct {
 	Rects   []flameRect
 }
 
-func uarchFlamegraphSection(ctx context.Context) h.Node {
+func uarchFlamegraphSection(ctx context.Context) h.Node { return uarchFlamegraph(ctx, false) }
+
+// uarchFlamegraph is the flamegraph with its controls. Nested, it sits in a tab of a section
+// that already has a heading, so its own is one level down.
+func uarchFlamegraph(ctx context.Context, nested bool) h.Node {
+	pad, level, id := &sectionPadStyle, 2, "flamegraph"
+	if nested {
+		pad, level, id = &nestedStyle, 3, "flamegraph-tab"
+	}
 	workloadSig := rx.New("720p")
 	modeSig := rx.New("merged")
 	zoomSig := rx.New("root")
@@ -1021,7 +999,8 @@ func uarchFlamegraphSection(ctx context.Context) h.Node {
 		legendSwatch(&swatchRaster, "P4 · Raster (V-Buffer)"),
 		legendSwatch(&swatchGeom, "P1–P3 · Geom & Shadow"),
 		legendSwatch(&swatchSync, "Sync / Ticket Barrier"),
-		legendSwatch(&swatchPrime, "Cluster 1–2 Prime (4.45 GHz)"),
+		legendSwatch(&swatchPrime, "Cluster 1 Prime (4.45 GHz)"),
+		legendSwatch(&swatchPrime2, "Cluster 2 Prime (4.45 GHz)"),
 		legendSwatch(&swatchPerf, "Cluster 0 Perf (3.61 GHz)"),
 	)
 
@@ -1029,6 +1008,7 @@ func uarchFlamegraphSection(ctx context.Context) h.Node {
 	controls := h.Div(
 		flameControlsStyle.Sheet(),
 		kit.Segmented(ctx, kit.SegmentedOpts{
+			Wrap: true, Joined: true,
 			Common: kit.Common{ID: "flame-workload", Size: kit.SizeSm},
 			Label:  kit.Lit("PMU Workload Resolution"),
 			Value:  workloadSig,
@@ -1043,6 +1023,7 @@ func uarchFlamegraphSection(ctx context.Context) h.Node {
 			},
 		}),
 		kit.Segmented(ctx, kit.SegmentedOpts{
+			Wrap: true, Joined: true,
 			Common: kit.Common{ID: "flame-hierarchy", Size: kit.SizeSm},
 			Label:  kit.Lit("Flamegraph Hierarchy Mode"),
 			Value:  modeSig,
@@ -1070,8 +1051,7 @@ func uarchFlamegraphSection(ctx context.Context) h.Node {
 	// Bottom-up interactive SVG flamegraph:
 	// Wrapping the complete h.Svg inside h.ForValues guarantees every reactive zoom/toggle
 	// creates all SVG elements inside the proper SVG XML namespace (http://www.w3.org/2000/svg).
-	flameSVG := h.Div(
-		infographicBoxStyle.Sheet(),
+	flameSVG := frame("Interactive 18-Core Qualcomm Oryon Hardware PMU Compute Flamegraph",
 		h.ForValues(viewModelGetter, func(_ context.Context, vm flameViewModel) h.Node {
 			svgItems := []h.Item{
 				svgFullStyle.Sheet(),
@@ -1083,7 +1063,7 @@ func uarchFlamegraphSection(ctx context.Context) h.Node {
 					h.Attr("y", "24"),
 					h.Attr("fill", "var(--fw-muted)"),
 					h.Attr("font-size", "11.5"),
-					h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+					h.Attr("font-family", "var(--fw-font-code)"),
 					h.T(vm.Caption),
 				),
 				flameAxisLine(0.0, "0%"),
@@ -1116,7 +1096,7 @@ func uarchFlamegraphSection(ctx context.Context) h.Node {
 
 				frameID := r.ID
 				gItems := []h.Item{
-					flameBarCursorStyle.Sheet(),
+					clickableStyle.Sheet(),
 					h.Attr("opacity", opacity),
 					h.Attr("data-flame-id", frameID),
 					h.Click(func() {
@@ -1140,10 +1120,10 @@ func uarchFlamegraphSection(ctx context.Context) h.Node {
 						flameLabelNoSelStyle.Sheet(),
 						h.Attr("x", fmt.Sprintf("%.2f", r.X+6)),
 						h.Attr("y", fmt.Sprintf("%.2f", r.Y+23)),
-						h.Attr("fill", "#ffffff"),
+						h.Attr("fill", "var(--n3d-ink)"),
 						h.Attr("font-size", "11.5"),
-						h.Attr("font-weight", "600"),
-						h.Attr("font-family", "var(--fw-font-body, sans-serif)"),
+						h.Attr("font-weight", svgSemibold),
+						h.Attr("font-family", "var(--fw-font-body)"),
 						h.T(label),
 					))
 				}
@@ -1215,23 +1195,22 @@ func uarchFlamegraphSection(ctx context.Context) h.Node {
 		ShowValues:    false,
 		DataToggle:    true,
 		Legend:        charts.LegendBottom,
-		CategoryTitle: kit.Lit("Physical Oryon Core & Cluster (C0 Perf 3.61 GHz · C1/C2 Prime 4.45 GHz)"),
+		CategoryTitle: kit.Lit("Oryon core (C0 Perf 3.61 GHz · C1/C2 Prime 4.45 GHz)"),
 		ValueTitle:    kit.Lit("Share of Total 18-Core PMU Cycles (%)"),
 		FormatValue:   func(v float64) string { return fmt.Sprintf("%.2f%%", v) },
 	})
 
 	return h.Section(
-		h.ID("flamegraph"),
-		sectionPadStyle.Sheet(),
+		h.ID(id),
+		pad.Sheet(),
 		widgets.Stack(ctx, widgets.StackOpts{
 			Gap: widgets.GapLG,
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("01 · REAL 18-CORE HARDWARE PMU FLAMEGRAPH & PER-CORE COMPUTE"),
 						Title:        kit.Lit("Live-Sampled Qualcomm Oryon Silicon Flamegraph (425,305 PMU Samples)"),
 						Lead:         kit.Lit("Captured directly from all 18 Oryon cores via 18 per-CPU perf_event_open(PERF_COUNT_HW_CPU_CYCLES) ring buffers (0 lost samples) and symbolized against all 1,437 machine-code labels in neon3d_m1_obj.hex. Click any bar to zoom in, toggle 720p vs Native 4K UHD, or inspect the cluster-sharded view."),
-						HeadingLevel: 2,
+						HeadingLevel: level,
 					})
 				},
 				func(_ context.Context) h.Node { return controls },
@@ -1241,16 +1220,18 @@ func uarchFlamegraphSection(ctx context.Context) h.Node {
 				func(_ context.Context) h.Node { return perCoreChart },
 				func(ctx context.Context) h.Node {
 					return widgets.Callout(ctx, widgets.CalloutOpts{
-						Tone:  widgets.ToneInfo,
-						Title: kit.Lit("Three Empirical Proofs Revealed by the 18-Core Oryon Flamegraph"),
-						Text:  kit.Lit("(1) Exact Clock-Ratio Saturation: Prime cores average 6.21% cycles/core vs Perf's 5.12% (1.21x-1.23x), matching the exact 4.45 / 3.61 GHz frequency ratio while leaving 1 core free for Hyprland/OS (-j 17). (2) 4.7x Barrier Collapse at 4K: Sync/Ticket Barrier drops from 11.97% at 720p to 2.55% at Native 4K UHD (97.45% pure compute!). (3) Cluster-Sticky Spatial Locality: Switching to 'By Cluster' exposes Cluster 0 handling upper HDRI/ceiling bands while Clusters 1 & 2 absorb the shadow-heavy mid/lower bands — and P0 Jolt Physics + 24-Reg Lua JIT register just 0.006% of total silicon cycles."),
+						Variant: widgets.CalloutTint,
+						Tone:    widgets.ToneInfo,
+						Title:   kit.Lit("Three Empirical Proofs Revealed by the 18-Core Oryon Flamegraph"),
+						Body:    calloutClauses("(1) Exact Clock-Ratio Saturation: Prime cores average 6.21% cycles/core vs Perf's 5.12% (1.21x-1.23x), matching the exact 4.45 / 3.61 GHz frequency ratio while leaving 1 core free for Hyprland/OS (-j 17). (2) 4.7x Barrier Collapse at 4K: Sync/Ticket Barrier drops from 11.97% at 720p to 2.55% at Native 4K UHD (97.45% pure compute!). (3) Cluster-Sticky Spatial Locality: Switching to 'By Cluster' exposes Cluster 0 handling upper HDRI/ceiling bands while Clusters 1 & 2 absorb the shadow-heavy mid/lower bands — and P0 Jolt Physics + 24-Reg Lua JIT register just 0.006% of total silicon cycles."),
 					})
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Callout(ctx, widgets.CalloutOpts{
-						Tone:  widgets.ToneSuccess,
-						Title: kit.Lit("Flamegraph-Driven Optimization Pass (515 FPS 720p · 72 FPS Native 4K UHD · +9.1% 4K Speedup)"),
-						Text:  kit.Lit("Directly acting on the top PMU bars above yielded 7 targeted silicon wins in +736 bytes (98,768 B ELF64, 0 undefined insns): (1) L2-hot 4.1 MiB FP16 depth pyramid (OFF_DEPTH_HALF, 0.20% cost) cut P9 GTAO 3.04x at 4K (8.79% -> 2.89% — 29.5x ROI!); (2) Fused Bloom Stage 0 even during motion blur / muzzle flash eliminated the 33.2 MiB 4K DRAM pass & barrier (Bloom 5.77% -> 3.07%, 1.88x); (3) Single-load 4x4 shadow block + min/max early-exit + inlined zero-BL penumbra cut sample_shadow_pcf 1.72x at 4K; (4) Linear VFADD depth stepping + running pointers cut P4 Raster 1.20x; (5) Zero-SP-shift STP/LDP Q + hoisted row ptrs accelerated P7 CAS; (6) Separable 2D 3x3 min/max + 4K LDNP Q cut P5 TAA ops 42%; (7) 3-channel interleaved FP16 ACES + hoisted light constants saturated all 4 Oryon FP16 pipes. Result: 720p Ultra 472 -> 496–515 FPS (1.93 ms peak), Native 4K UHD 62 -> 68–72 FPS (13.84 ms peak), winning 9/9 interleaved runs."),
+						Variant: widgets.CalloutTint,
+						Tone:    widgets.ToneSuccess,
+						Title:   kit.Lit("Flamegraph-Driven Optimization Pass (515 FPS 720p · 72 FPS Native 4K UHD · +9.1% 4K Speedup)"),
+						Body:    calloutClauses("Directly acting on the top PMU bars above yielded 7 targeted silicon wins in +736 bytes (98,768 B ELF64, 0 undefined insns): (1) L2-hot 4.1 MiB FP16 depth pyramid (OFF_DEPTH_HALF, 0.20% cost) cut P9 GTAO 3.04x at 4K (8.79% -> 2.89% — 29.5x ROI!); (2) Fused Bloom Stage 0 even during motion blur / muzzle flash eliminated the 33.2 MiB 4K DRAM pass & barrier (Bloom 5.77% -> 3.07%, 1.88x); (3) Single-load 4x4 shadow block + min/max early-exit + inlined zero-BL penumbra cut sample_shadow_pcf 1.72x at 4K; (4) Linear VFADD depth stepping + running pointers cut P4 Raster 1.20x; (5) Zero-SP-shift STP/LDP Q + hoisted row ptrs accelerated P7 CAS; (6) Separable 2D 3x3 min/max + 4K LDNP Q cut P5 TAA ops 42%; (7) 3-channel interleaved FP16 ACES + hoisted light constants saturated all 4 Oryon FP16 pipes. Result: 720p Ultra 472 -> 496–515 FPS (1.93 ms peak), Native 4K UHD 62 -> 68–72 FPS (13.84 ms peak), winning 9/9 interleaved runs."),
 					})
 				},
 			},
@@ -1281,7 +1262,7 @@ func flameAxisLine(frac float64, label string) h.Node {
 			h.Attr("y", "246"),
 			h.Attr("fill", "var(--fw-muted)"),
 			h.Attr("font-size", "10.5"),
-			h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+			h.Attr("font-family", "var(--fw-font-code)"),
 			h.Attr("text-anchor", anchor),
 			h.T(label),
 		),

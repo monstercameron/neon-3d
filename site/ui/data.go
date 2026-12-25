@@ -431,6 +431,7 @@ var resBarValues = []charts.Values{
 var galleryImages = []widgets.GalleryImage{
 	{
 		Src:     "images/shoothouse_hero.png",
+		Thumb:   "images/shoothouse_hero_1280.webp",
 		Alt:     kit.Lit("NEON-3D Shoothouse 1920x1080 CPU render"),
 		Caption: kit.Lit("Shoothouse Hero · 1920x1080 --fx-ultra (191 FPS measured on N1X pure-PE)"),
 		Width:   1920,
@@ -438,6 +439,7 @@ var galleryImages = []widgets.GalleryImage{
 	},
 	{
 		Src:     "images/shoothouse_muzzle_flash.png",
+		Thumb:   "images/shoothouse_muzzle_flash_1280.webp",
 		Alt:     kit.Lit("Live dynamic HDR muzzle flash with Jolt physics and Lua JIT HUD"),
 		Caption: kit.Lit("Live --phys-sim 2.0 · HDR muzzle light, Jolt physics & Lua 3D casings (225 PTS x2)"),
 		Width:   1920,
@@ -445,6 +447,7 @@ var galleryImages = []widgets.GalleryImage{
 	},
 	{
 		Src:     "images/shoothouse_360_interior.png",
+		Thumb:   "images/shoothouse_360_interior_1280.webp",
 		Alt:     kit.Lit("360-degree interior view of the concrete Shoothouse"),
 		Caption: kit.Lit("360-Degree Interior · 3D Sutherland-Hodgman z_near=0.08 clipping"),
 		Width:   1280,
@@ -452,6 +455,7 @@ var galleryImages = []widgets.GalleryImage{
 	},
 	{
 		Src:     "images/ferrari_458_ultra.png",
+		Thumb:   "images/ferrari_458_ultra_1280.webp",
 		Alt:     kit.Lit("Ferrari 458 Italia rendered on CPU with clearcoat PBR"),
 		Caption: kit.Lit("Ferrari 458 Italia · 1920x1080 --fx-ultra (2.52x 4-wide SoA PBR)"),
 		Width:   1920,
@@ -459,6 +463,7 @@ var galleryImages = []widgets.GalleryImage{
 	},
 	{
 		Src:     "images/soldier_skeletal_ultra.png",
+		Thumb:   "images/soldier_skeletal_ultra_1280.webp",
 		Alt:     kit.Lit("Rigged Vanguard Soldier with 4-wide NEON skeletal animation"),
 		Caption: kit.Lit("Vanguard Soldier · 64B column-major bones (84.24 dB PSNR)"),
 		Width:   1280,
@@ -466,6 +471,7 @@ var galleryImages = []widgets.GalleryImage{
 	},
 	{
 		Src:     "images/camaro_fleet_10.png",
+		Thumb:   "images/camaro_fleet_10_1280.webp",
 		Alt:     kit.Lit("Fleet of ten Camaro 3D vehicles rendered simultaneously"),
 		Caption: kit.Lit("10-Vehicle Camaro Fleet · Instanced 64x64 TBDR binning"),
 		Width:   1280,

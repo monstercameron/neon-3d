@@ -207,9 +207,7 @@ objdump -D -b binary -m aarch64 --start-address=0x00b0 --stop-address=0x195b8 bu
 ### 4. Rebuild the GitHub Pages Report Locally
 ```bash
 cd site
-fw build --config fw.pages.json --profile release
-fw export --config fw.pages.json --target github-pages --out ../docs
-touch ../docs/.nojekyll
+go run ./cmd/export   # fw build + fw export, then adds the loading splash and prunes old bundles
 ```
 
 ---
