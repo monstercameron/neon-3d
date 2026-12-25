@@ -69,8 +69,8 @@ def move(g):
 def sights(g):
     """Aiming down sights: the front post covers the point of impact."""
     g.run(1.7); f = g.st(0x7B8); g.look_at(0, 1.0, 28.5); snap(g, "hip"); g.button(1, 273); g.run(.6); z = g.st(0x7B8); check(z > 1.3 and glob(g, "ads") == 1, f"zoom {f:.2f} -> {z:.2f}, ads = {glob(g,'ads'):.2f}")
-    im = g.rgb().astype(int); h, w, _ = im.shape; c = im[h//2-14:h//2+18, w//2-14:w//2+14].sum(-1); ys, xs = np.unravel_index(np.argsort(c.ravel())[-6:], c.shape); snap(g, "ads")
-    check(abs(xs.mean() - 14) < 4 and abs(ys.mean() - 14) < 9 and c.max() - np.median(c) > 90, f"lit front post sits on the point of aim (dx = {xs.mean()-14:.1f} px, dy = {ys.mean()-14:.1f} px)")
+    im = g.rgb().astype(int); h, w, _ = im.shape; c = im[h//2-14:h//2+18, w//2-14:w//2+14]; c = np.minimum(c[..., 1] - c[..., 0], c[..., 1] - c[..., 2]); ys, xs = np.unravel_index(np.argsort(c.ravel())[-4:], c.shape); snap(g, "ads")      # the green dot on the post
+    check(abs(xs.mean() - 14) < 4 and abs(ys.mean() - 14) < 7 and c.max() > 2, f"lit front post sits on the point of aim (dx = {xs.mean()-14:.1f} px, dy = {ys.mean()-14:.1f} px)")
     g.button(0, 273); g.run(.5); check(glob(g, "ads") < .02, "releases back to the hip")
 
 
