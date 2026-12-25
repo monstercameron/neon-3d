@@ -1579,3 +1579,131 @@ NeDO is a learned optimiser: a 113,574-parameter network looks at the energy gra
 - **Pictures:** every current picture on the site and in the README is retaken with this build; the progress strip keeps its old stages. The desert showroom (Ferrari, soldier, Camaros) keeps the `cinema` grade, because `film` flattens its low sun into the sky. The `sights` test looks for the green dot on the front post, which `film` turns teal like the wall behind it, so that one runs with `--grade off`.
 - **Sizes:** Oryon `179,016 B`, N1X `182,600 B`, Windows PE `200,704 B`, both hex targets `zero lint-offsets` clean. Ferrari, Soldier and torus knot keep their `CRC32C` at 720p and 4K.
 - **Not verified:** nothing was run on N1X / Windows. The NEON kernels it uses were run on Oryon only.
+
+## 64. Twelve Questions About Speed and Scale: Six Kept, Six Dropped
+
+Twelve topics, one at a time, by the same rules: search this log first, work out the best possible gain from a profile before writing code, stop below 2 %, then alternate the old and the new build for at least five rounds with a still and a moving camera, and look at the slowest 1 % of frames, the memory and the picture as well as the average. What did not win is not in the engine.
+
+| # | Topic | Evidence | Verdict |
+| :-- | :--- | :--- | :--- |
+| 12 | Scaling and stress tests | `bench.py`, `scale.py`; chart below | **Keep** |
+| 1 | Draw small, rebuild 4K | 4K frame `-44.8 %` still, `-34.6 %` moving; memory `-22 %` | **Keep** (`--upscale`, off by default) |
+| 2 | Cached shadows | parked Ferrari `-21.9 %`; the range already does it | **Keep** |
+| 6 | Triangle groups, level of detail | detail: `-17 %` to `-31 %` at a distance; groups: 2 % at best | **Keep** detail, drop groups |
+| 11 | Streaming without waiting | main thread stall `2.6 ms` -> `0.003 ms`; moving frames `-3.1 %` | **Keep** |
+| 4 | Large pages | no speed at 4K, but they wasted `502 MiB` | **Keep** the reverse: off for the triangle lists |
+| 3 | Overlapping frames | at most `0.35 ms` for input that is 2 to 19 ms older | Drop |
+| 5 | Quarter-resolution effects | smoke and light already are; reflections 1 to 3 % | Drop |
+| 7 | Early occlusion culling | hidden and visible triangles together cost 2.7 % of shading | Drop |
+| 8 | More objects | the table ends at 255; physics is next | Drop for now |
+| 9 | More lights | 20 slots; `0.050 ms` per big lamp | Drop for now |
+| 10 | Smaller data | 6 to 7 % if a quarter of the texture data came for free | Drop |
+
+All times are from the live game on a private Wayland socket, uncapped, 17 threads, on a machine at 90 to 95 °C after hours of this. Compare numbers within one row only.
+
+### 12. Scaling and stress tests: keep
+
+- **Idea:** without numbers for scale, every other topic is a guess.
+- **Built:** `NEON3D_PROF=1` puts a timer around every phase (off, the binary is the same to the byte), `NEON3D_FIXDT=1` gives every frame the same length so that two builds can be compared picture by picture, `NEON3D_OUT` writes a test build without touching the shipped one. `tests/range/bench.py` does profiles, A/B rounds and image differences; `tests/range/scale.py` generates scenes and draws the chart.
+
+![How the frame time grows](docs/images/scaling.png)
+
+| Sweep | typical frame, ms | slowest 1 % at the last step |
+| :-- | :-- | --: |
+| Resolution, the range, still | 360p `4.10` · 720p `11.02` · 1080p `22.10` · 1440p `36.69` · 3200 × 1800 `52.87` · 4K `71.85` | `77.55` |
+| Threads, the range, 720p | 1 `118.61` · 2 `62.65` · 4 `34.25` · 6 `23.81` · 8 `17.23` · 11 `12.80` · 14 `10.91` · 17 `9.81` | `11.81` |
+| Triangles, nine spheres, 720p | 1.8k `0.89` · 10.4k `1.07` · 49.3k `1.44` · 101k `1.72` · 202k `2.21` · 353k `2.80` · 501k `3.28` | `4.25` |
+| Crates in a heap, 720p | 1 `1.36` · 16 `1.48` · 32 `1.53` · 64 `1.74` · 128 `2.27` · 192 `2.56` · 250 `3.06` | `3.98` |
+| Lamps with 9 m reach, 720p | 1 `8.80` · 4 `8.83` · 8 `9.21` · 12 `9.50` · 16 `9.65` · 20 `9.60` | `12.00` |
+| Lamps with 3 m reach, 720p | 1 `8.62` · 4 `8.49` · 8 `8.78` · 12 `8.73` · 16 `8.75` · 20 `8.77` | `11.51` |
+
+- **Reading:** pixels are the cost of this engine, about 8.4 ms per million of them. Half a million triangles cost less than half a million pixels. 17 threads are 12.1 times as fast as one, on cores of two speeds. An earlier run of the same sweeps was 2 to 13 % faster in the range and 4 to 7 % slower with the spheres, so read the shape of the curves, not the second decimal. The crates came out 12 to 28 % slower in one run; six alternating rounds against the older build showed no such difference, and that sweep was repeated.
+- **Watts:** the battery meter only tells the truth on battery power, and this machine was plugged in. The tool then prints nothing instead of a wrong number. **Not measured.**
+- **Bug found by the first run:** a showroom scene froze after its second frame on this test socket. The frame callback got the Wayland id 20, and the engine took every event for id 20 for mouse movement. It checks for its own callback first now.
+
+### 1. Drawing at 1440p, showing 4K: keep, `--upscale <1.35..3>`
+
+- **Idea:** shade fewer pixels and rebuild the rest from earlier frames. The projection already moves by a fraction of a pixel per frame, so over 16 frames the small pixels land on most of the big ones.
+- **What did not work:** enlarging one frame, however cleverly (Catmull-Rom, Lanczos, contrast-adaptive sharpening). It gained nothing over what the compositor does for free. Only history adds detail.
+- **What did:** phase 13 (`scripts/emit_upscale.py`). Per window pixel: the nearest small pixel of this frame, weighted by its distance; a window-size history, limited to the range of the 3 × 3 small pixels around it, which is what stops ghosts without needing triangle ids; bloom, haze and grade are done small and added on top. Things that move 1 to 3 small pixels a frame fade over to the plain enlarged frame, motion blur hides the detail there.
+- **Evidence, 4K, `--upscale 1.5` against native, five rounds:**
+
+| | frame | slowest 1 % | memory |
+| :-- | --: | --: | --: |
+| still | `63.2` -> `34.9 ms` (`-44.8 %`) | `70.9` -> `40.9 ms` | `1575` -> `1230 MiB` |
+| moving | `60.7` -> `39.7 ms` (`-34.6 %`) | `94.8` -> `53.4 ms` | `1419` -> `1092 MiB` |
+
+  The rebuild itself takes `1.9` to `2.3 ms`. With `--upscale 2`, 4K runs at 43 to 48 FPS, and the laptop's own 2880 × 1800 panel at 71.
+- **Picture, against native 4K:** 33.4 dB still, 34.4 dB in a slow pan, 34 to 43 dB in a fast one. A plain enlarged 1440p frame has 28.5 and 29.7. Flicker from frame to frame is no higher than native. At a factor of 2 slanted edges get slightly serrated.
+- **Off by default,** because native is still the better picture. With it off nothing changes (`+0.1 %` still, `+0.8 %` moving at 720p, both noise).
+
+### 2. Shadows of things that stand still: keep
+
+- **Range:** its static shadows were already drawn once and kept; the moving ones take `0.1 ms`. Nothing to gain.
+- **Showroom:** a car that stands still casts the shadow of the last frame, so the shadow phase is skipped while its rotation does not change. Parked Ferrari at 720p: `2.44` -> `1.90 ms` (`-21.9 %`, rounds -20.1 to -31.7), slowest 1 % `4.18` -> `2.91 ms`. Turning: `-0.1 %`. Same picture.
+
+### 6. Level of detail: keep. Triangle groups: drop
+
+- **Groups:** of 128-triangle groups, sorted by direction as well as they can be, 16 % at most face away as a whole. That is 2 % of a frame. In the range, sorting and transforming take 4 % at 720p and under 1 % at 4K. Dropped before any engine code.
+- **Detail** (`scripts/emit_lod.py`, showroom models of 60,000 triangles and more): when most triangles are smaller than a pixel, vertices are snapped to a grid with cells of about a pixel (`--lod <pixels>`). Vertices that share cell, texture coordinate and normal direction become one; those that only share the cell move to one common place, so no cracks open; triangles without area go.
+- **Evidence, Ferrari, 358,788 triangles, 720p, five rounds:** distance 14: `3.24` -> `2.69 ms` (`-17.0 %`), distance 24: `2.59` -> `1.78 ms` (`-31.3 %`), slowest 1 % `3.52` -> `2.58 ms`. The picture stays within 44 to 46 dB.
+- **Close up it stays off.** There it saved 3 to 6 % and cost picture (37.7 dB, chunkier reflections on the bodywork), so grids finer than 724 cells are not used and the usual showroom view is unchanged to the bit.
+- **Price:** changing the grid takes one frame of `14 ms`, on the main thread. It happens twice on the way from near to far.
+- **Two mistakes of the prototype:** dropping triangles with the same three corners also dropped the back of two-sided panels, and merging front and back vertices cancelled their normals. Both left holes. The winding is part of the comparison now and the normal's octant part of the key.
+
+### 11. Streaming: keep
+
+- **Idea:** no drawing core should wait for a texture. Tiles were unpacked by the main thread at the start of a frame, up to six per frame, while 16 cores waited.
+- **Profile:** `0.1` to `0.27 ms` a frame at 720p on average, but `2.1 ms` in the slowest 1 % and `2.6 ms` at worst; at 4K a tile came in on 87 % of the frames of a still camera.
+- **Built:** the main thread only makes the list. Unpacking is five more work items next to the 240 screen tiles, taken first, each with a buffer of its own and its own position in the file (`pread`). A tile shows up one frame later than before.
+- **Evidence, 720p, five rounds:** main thread `0.003 ms`, never more. Moving: `11.84` -> `11.48 ms` (`-3.1 %`, all five rounds faster), slowest 1 % `16.15` -> `15.02 ms`. Still: no difference beyond noise (`+1.7 %`, rounds from -1.6 to +3.2). Same picture once loaded (71 to 99 dB), 47 dB and more while tiles come in.
+- **Whole rooms** are not streamed. There is only one room.
+
+### 4. Large pages: keep the reverse
+
+- **Frame buffers** on 2 MiB pages: `+0.1 %` still, `-0.0 %` moving at 4K. Nothing.
+- **Large pages switched off everywhere:** `+0.9 %` and `+0.2 %` at 4K, `+1.2 %` on the Ferrari, but `557 MiB` less memory. The access patterns have become so local that page size hardly shows.
+- **So who wastes it?** The triangle lists: every screen tile owns 256 KiB of address space and uses a few hundred bytes of it. On 2 MiB pages all of it became real memory. They alone are on 4 KiB pages now.
+- **Evidence, 4K, five rounds:** memory `1412` -> `910 MiB` still, `1279` -> `777 MiB` moving; time `+0.3 %` and `+0.4 %`, rounds on both sides of zero. The smallest scenes may pay a little: 250 crates at 720p, six rounds against the build before streaming and this, `3.09` -> `3.15 ms`, one crate no difference.
+- **Windows:** the PE file asks for memory with plain `VirtualAlloc`, which gives 4 KiB pages. By the Linux result that costs under 1 % at 4K, so large pages there are not worth the special privilege they need. **Not run on Windows.**
+
+### 3. Overlapping frames: drop
+
+- **What could be gained:** game logic takes `0.06 ms`, work only the main thread does `0.04 ms`. The cores wait for the last worker `0.66 ms` of a `9.4 ms` frame, half of it at the end of shading. Preparing the next frame in that gap could save its sorting and vertices, `0.35 ms` or 3.7 % at 720p, under 1 % at 4K.
+- **What it costs:** the next frame would have to read the mouse before this one is finished, about 2.5 ms earlier at 720p and 19 ms at 4K, and every vertex table would exist twice. Section 51 refused the same trade for physics, and the numbers have only got smaller since. Input delay was calculated from the profile, not measured, because nothing was built.
+
+### 5. Particles, light and glass: drop
+
+- Smoke and flames take `0.04 ms` at 720p, `0.3 ms` at 4K. The light in the air is already worked out per 4 × 4 pixels, a sixteenth of the resolution.
+- What is left are the floor reflections at half resolution: `0.18 ms` of 11 at 720p, `2.5` of 73 at 4K. A quarter of that would save 1.2 % and 2.6 %, less with `--upscale`, and pay with the sharpness of a wet floor.
+- Glass is one layer of the picture and bends the frame behind it. There is nothing to sort.
+
+### 7. Early occlusion culling: drop
+
+- Timers inside the workers: finding out which triangle is visible takes 2.7 % of the shading phase, for hidden and visible ones together. Sorting into tiles is another 2 % of a 720p frame, 0.5 % at 4K. Culling can only save the hidden part of that and has to pay for its own test. Shading only ever touches visible pixels already.
+
+### 8. More objects: drop for now
+
+- **At 1,000:** the loader stops at 255, silently: 1,000 crates load, 745 of them hang in the air. Entity tables, the 256-bit visibility mask and the pair test are all built for that number.
+- **Next:** physics runs on one core. 64 crates in a heap take `0.06 ms`, 250 take `0.36 ms`, it grows with about the 1.3th power. That makes over 2 ms at 1,000 and about 50 ms at 10,000 (extrapolated). 250 crates have 830 contacts, so the table of 2,048 is full at around 600.
+- **At 10,000:** the scene file is read up to 1 MiB, 9,362 records.
+- **Drawing is not the problem:** 10,000 crates, 120,000 triangles, take `4.3 ms` at 720p.
+- The range uses 228 entities. Whoever builds a bigger scene needs wider tables first, then a pair test that does not compare everything with everything, then physics on several cores.
+
+### 9. More lights: drop for now
+
+- **Slots:** 20, one bit each in a 32-bit mask per tile.
+- **Cost:** `0.050 ms` per lamp that reaches most of the picture, `0.011 ms` with a reach of 3 m, roughly a straight line from 1 to 20. By that line 64 big lamps add `3.2 ms` at 720p and 500 add `25 ms`; 500 small ones `5.5 ms` (extrapolated).
+- The range has 17. More need longer masks, and the culling loop is the easy part.
+
+### 10. Smaller data: drop
+
+- **Upper bound for textures:** every surface read one level coarser, a quarter of the data and no decoding: `-5.6 %` still, `-7.1 %` moving. Real block compression would have to unpack several texels per sample out of that, in the hottest loop of the engine. One level finer costs `+14 %`.
+- **Vertices:** positions and normals are 32 bytes. Sorting and transforming are 4 % of the range at 720p; at half a million triangles in the showroom they are 24 %, but level of detail takes more off that than smaller numbers would.
+
+### Around it
+
+- **Tests:** new `upscale` (detail, no trails after a fast turn, four window shapes) and `showroom` (the car turns, the mesh gets coarser and comes back).
+- **Results:** 21 of the 22 scenarios pass on the final build. **`soak` misses its limit:** the slowest 1 % is `17.2 ms` where 16.7 is allowed (typical frame `11.6 ms`). It missed by the same amount before these changes (`17.4 ms`), on the same hot machine.
+- **Sizes:** Oryon `185,992 B`, N1X `189,464 B`, Windows PE `207,360 B`. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K.
+- **Not verified:** nothing was run on N1X / Windows. N1X keeps unpacking tiles on the main thread.

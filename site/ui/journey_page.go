@@ -296,6 +296,7 @@ var journeySuperoptValues = []charts.Values{
 func journeyPage(ctx context.Context, rc *router.Context) h.Node {
 	smallRowsSig := rx.NewEqual(journeySmallTestRows, slices.Equal[[]SmallTestRow])
 	scoreRowsSig := rx.NewEqual(journeyScorecardRows, slices.Equal[[]ScorecardRow])
+	scaleRowsSig := rx.NewEqual(scaleRows, slices.Equal[[]ScorecardRow])
 
 	body := widgets.Container(ctx, widgets.ContainerOpts{
 		Tag: "main",
@@ -315,6 +316,9 @@ func journeyPage(ctx context.Context, rc *router.Context) h.Node {
 					journeySurvivorsSection,
 					func(ctx context.Context) h.Node {
 						return journeyScorecardSection(ctx, scoreRowsSig)
+					},
+					func(ctx context.Context) h.Node {
+						return journeyScaleSection(ctx, scaleRowsSig)
 					},
 					journeyRulesAndPostscriptSection,
 				},

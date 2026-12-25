@@ -114,7 +114,7 @@ class PulseSink:
 
 class Game:
     def __init__(self, binary="build/neon3d_m1_obj", res=(1280, 720), hz=60.0, scene=None, extra=(), threads=17, audio=True, cpus=None):
-        self.res, self.hz = res, hz
+        self.res, self.hz = res, hz; self.ecs = "--ecs" in (scene or SCENE)
         self.dir = tempfile.mkdtemp(prefix="wl_")
         self.sock_path = os.path.join(self.dir, "wl")
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); srv.bind(self.sock_path); srv.listen(1)
@@ -275,18 +275,24 @@ class Game:
     def png(self, path): write_png(path, self.rgb()); return path
 
     # --- world state (read-only peeks into the arena) ------------------------------------
+    def _at(self, addr, f): v = struct.unpack("<" + f, os.pread(self.mfd, struct.calcsize("<" + f), addr)); return v if len(v) > 1 else v[0]
+
+    def arenas(self):
+        """Every address where the arena could start: neighbouring mappings are joined first, because it has two page sizes."""
+        runs = []
+        for l in open(f"/proc/{self.p.pid}/maps"):
+            a, b = (int(x, 16) for x in l.split()[0].split("-"))
+            if runs and runs[-1][1] == a: runs[-1][1] = b
+            else: runs.append([a, b])
+        return (a for lo, hi in runs for a in range(lo, hi - ARENA + 1, 4096))
+
     def rd(self, off, n):
         if self.mfd is None:
-            maps = [l.split()[0].split("-") for l in open(f"/proc/{self.p.pid}/maps")]
-            # the arena is the first anonymous run covering ARENA bytes (THP/madvise may split it into adjacent VMAs)
-            segs = [(int(a, 16), int(b, 16)) for a, b in maps]; run = segs[0]
-            for s in segs[1:] + [(0, 0)]:
-                if run[1] - run[0] >= ARENA: break
-                run = (run[0], s[1]) if s[0] == run[1] else s
-            self.arena = run; self.mfd = os.open(f"/proc/{self.p.pid}/mem", os.O_RDONLY)
-            for a in range(run[0], run[1] - ARENA + 1, 4096):
-                if struct.unpack("<I", os.pread(self.mfd, 4, a + OFF_ECS_HDR))[0] in range(1, 257) and \
-                   struct.unpack("<f", os.pread(self.mfd, 4, a + OFF_ECS_HDR + 12))[0] == -1.25: self.base = a; break
+            self.mfd = os.open(f"/proc/{self.p.pid}/mem", os.O_RDONLY)
+            for a in self.arenas():
+                if self.ecs: ok = self._at(a + OFF_ECS_HDR, "I") in range(1, 257) and self._at(a + OFF_ECS_HDR + 12, "f") == -1.25
+                else: ok = self._at(a + OFF_STATE + 0x178, "2I") == self.res                  # no physics world to look for: frame size in the state block
+                if ok: self.base = a; break
         return os.pread(self.mfd, n, self.base + off)
 
     def f32(self, off, n=1): v = struct.unpack(f"<{n}f", self.rd(off, 4 * n)); return v if n > 1 else v[0]

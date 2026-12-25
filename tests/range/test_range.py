@@ -8,6 +8,7 @@ checks what the player would see - every number below comes from the running gam
 --cpus keeps one run on those cores, so that two halves of the suite can run side by side.
 """
 import argparse, re, sys
+import scipy.ndimage
 from harness import *
 
 _a = argparse.ArgumentParser(); _a.add_argument("out", nargs="?"); _a.add_argument("--only"); _a.add_argument("--cpus"); _a = _a.parse_args()
@@ -346,6 +347,33 @@ def impacts(g):
     _, P, _ = banner(g, 1); c = tuple(map(float, P[:, 11, 8])); hit("banner", (c[0], c[2] - 2.0), c, {8: 10, 9: 5}, {38}); hit("floor", (0, 8.0), (.3, -1.25, 9.4), {9: 5, 4: 12, 1: 2}, {31, 32}); hit("glancing", (0, 20.0), (0, -1.25, 25.5), {9: 5, 1: 3}, {39, 40})
 
 @test
+def upscale(g):
+    """--upscale 1.5: the rebuilt frame is sharper than an enlarged small one, leaves no trails, follows window resizes."""
+    g.run(1.7); g.look_at(0, 1.2, 12); g.run(.6); a = g.rgb().astype(float).mean(2); H, W = a.shape; c = a[H // 4:H * 3 // 4, W // 4:W * 3 // 4]
+    lo = scipy.ndimage.zoom(scipy.ndimage.zoom(c, 2 / 3, order=1), 1.5, order=1)[:c.shape[0], :c.shape[1]]; k = c[:lo.shape[0], :lo.shape[1]]; hf = float(np.abs(k - lo)[4:-4, 4:-4].mean())
+    check((H, W) == (g.res[1], g.res[0]) and hf > 1.2, f"{W}x{H} frame holds detail a 2/3 size one cannot ({hf:.2f} levels)")
+    crop = lambda: g.rgb().astype(float).mean(2)[H // 4:H * 3 // 4, W // 4:W * 3 // 4]; g.run(.6); w = float(np.abs(crop() - c).mean())         # what moves in the hall anyway
+    for i in range(12): g.mouse(60, 0); g.step()
+    for i in range(12): g.mouse(-60, 0); g.step()
+    g.run(.6); d = float(np.abs(crop() - c).mean()); check(d < 1.3 * w, f"nothing left behind after a fast turn and back ({d:.2f} levels, {w:.2f} without turning)")
+    for w, h in ((900, 500), (1920, 1080), (640, 360), (1280, 720)):
+        g._configure(w, h); g.run(.4); im = g.rgb(); a = im.shape[1] / im.shape[0]; check(abs(a * h / w - 1) < .02 and im.std() > 12 and im[:, -8:].std() > 2 and im[-8:].std() > 2, f"{w}x{h} window: {im.shape[1]}x{im.shape[0]} picture, filled to the edges")
+    snap(g, "upscale")
+upscale.extra = ("--upscale", "1.5")
+
+
+@test
+def showroom(g):
+    """A model without a game: it turns, the mesh gets coarser with distance and comes back, no first frame that hangs."""
+    u = lambda o: g.u32(0x0D920000 + o)
+    g.run(.5); a = g.rgb().astype(int); g.run(.5); b = g.rgb().astype(int); check(np.abs(a - b).mean() > .3, f"the car turns ({np.abs(a - b).mean():.2f} levels in half a second)")
+    n0, g0 = u(0x1AC), u(0x8F0); check(g0 == 0 and n0 > 300000, f"near: full mesh, {n0} triangles"); g.run(3.0, "Q"); n1, g1 = u(0x1AC), u(0x8F0); g.run(.3); far = g.rgb()
+    check(0 < g1 <= 724 and n1 < .75 * n0, f"far: grid {g1}, {n1} triangles"); red = far.astype(int); red = int(((red[..., 0] > 90) & (red[..., 0] > 1.7 * red[..., 1])).sum()); check(red > 1500, f"the car is still there ({red} red pixels)"); snap(g, "showroom_far")
+    g.run(4.5, "E"); check(u(0x8F0) == 0 and u(0x1AC) == n0, f"near again: {u(0x1AC)} triangles")
+showroom.scene = ["assets/ferrari_458.obj", "--tex", "assets/ferrari_mat.ppm", "--orm", "assets/ferrari_orm.ppm", "--normal", "assets/ferrari_normal.ppm", "--turntable", "--fx-ultra"]
+
+
+@test
 def soak(g):
     """Forty seconds of careless play: run, spin, spam everything."""
     r = np.random.default_rng(7); bad = 0
@@ -367,7 +395,7 @@ if __name__ == "__main__":
         if ONLY and t.__name__ not in ONLY: continue
         print(f"[{t.__name__}] {t.__doc__.strip()}")
         try:
-            with Game(cpus=CPUS, threads=len(CPUS) if CPUS else 17, extra=getattr(t, 'extra', ())) as g: t(g)
+            with Game(cpus=CPUS, threads=len(CPUS) if CPUS else 17, extra=getattr(t, 'extra', ()), scene=getattr(t, 'scene', None)) as g: t(g)
             check(g.exit in (0, -9), f"clean exit ({g.exit})")
         except Exception as ex: check(False, f"{t.__name__}: {type(ex).__name__}: {ex}")
     print(f"\n{len(FAILS)} failed" if FAILS else "\nall checks passed"); sys.exit(bool(FAILS))

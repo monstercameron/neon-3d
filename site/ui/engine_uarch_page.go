@@ -37,7 +37,7 @@ var phaseBudgetValues = []charts.Values{
 	},
 }
 
-// 179,016-Byte ELF64 Binary Anatomy (KiB per subsystem)
+// 185,992-Byte ELF64 Binary Anatomy (KiB per subsystem)
 var binaryAnatomyLabels = kit.Lits(
 	"P4 PBR + PCF + Tri-Cache",
 	"P5-P10 TAA/GTAO/Bloom/CAS",
@@ -52,14 +52,15 @@ var binaryAnatomyLabels = kit.Lits(
 	"Shooting Range Rebuild (VT, Volumetrics, Probe, FX, Lua/Physics)",
 	"NeDO Cloth (Neural Solver, Mesh, Fabric Shading)",
 	"Bullet Marks (Relief Decals)",
+	"Temporal Upscaling + Level of Detail",
 )
 
 var binaryAnatomyValues = []charts.Values{
 	{
 		Key:    "kib",
-		Name:   kit.Lit("Code Footprint Inside 174.8 KiB Binary (KiB)"),
+		Name:   kit.Lit("Code Footprint Inside 181.6 KiB Binary (KiB)"),
 		Slot:   3,
-		Values: []float64{25.2, 13.8, 15.2, 11.4, 8.8, 6.2, 5.1, 5.1, 3.2, 3.9, 54.1, 20.5, 2.3},
+		Values: []float64{25.2, 13.8, 15.2, 11.4, 8.8, 6.2, 5.1, 5.1, 3.2, 3.9, 54.1, 20.5, 2.3, 6.8},
 	},
 }
 
@@ -146,7 +147,7 @@ func pipelineInfographicSVG() h.Node {
 			h.Attr("aria-label", "NEON-3D 10-Phase 18-Core TBDR Engine Pipeline Infographic"),
 
 			// Title bar
-			svgMono(20, 26, "NEON-3D · 10-PHASE 18-CORE TILE-BASED DEFERRED PIPELINE (179,016 B ELF64 · ZERO GPU)", "var(--fw-muted)", 12, "start"),
+			svgMono(20, 26, "NEON-3D · 10-PHASE 18-CORE TILE-BASED DEFERRED PIPELINE (185,992 B ELF64 · ZERO GPU)", "var(--fw-muted)", 12, "start"),
 
 			// Stage 1: P0 Simulation
 			svgBox(20, 48, 200, 140, boxFill("--n3d-core-big-alt", "--fw-chart-fill-light"), "var(--n3d-core-big-alt)", 10),
@@ -369,15 +370,15 @@ func engineArchPage(ctx context.Context, rc *router.Context) h.Node {
 			})
 		},
 	})
-	return pageShell(ctx, rc, "architecture", "NEON-3D Core Engine Microarchitecture Infographic · 174.8 KiB ELF64", body)
+	return pageShell(ctx, rc, "architecture", "NEON-3D Core Engine Microarchitecture Infographic · 181.6 KiB ELF64", body)
 }
 
 func archHeaderSection(ctx context.Context) h.Node {
 	return h.Section(
 		pageTopStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-			Title:        kit.Lit("Inside the 179,016-Byte Machine-Code Engine"),
-			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (and a standalone 196.0 KiB pure-.hex PE32+ Win32 runtime on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — rebuilding byte for byte from source via vercel-labs/zerolang — into 506–515 FPS 720p and 67–72 FPS Native 4K CPU rendering with zero GPU and zero C/Clang/libc on both OSes."),
+			Title:        kit.Lit("Inside the 185,992-Byte Machine-Code Engine"),
+			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (and a standalone 202.5 KiB pure-.hex PE32+ Win32 runtime on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — rebuilding byte for byte from source via vercel-labs/zerolang — into 506–515 FPS 720p and 67–72 FPS Native 4K CPU rendering with zero GPU and zero C/Clang/libc on both OSes."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "to-uarch", Label: kit.Lit("Explore Oryon CPU uArch"), Href: "/uarch", Variant: kit.Primary},
@@ -392,7 +393,7 @@ func archHeaderSection(ctx context.Context) h.Node {
 
 func archStatStrip(ctx context.Context) h.Node {
 	return statStrip(ctx, "Core engine architecture invariants", []widgets.StatItem{
-		{Kind: kit.Lit("Footprint"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("179,016"), Unit: kit.Lit("bytes"), Note: kit.Lit("174.8 KiB Oryon ELF64 · 182,600 B N1X hex · 196.0 KiB Win64 PE")},
+		{Kind: kit.Lit("Footprint"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("185,992"), Unit: kit.Lit("bytes"), Note: kit.Lit("181.6 KiB Oryon ELF64 · 189,464 B N1X hex · 202.5 KiB Win64 PE")},
 		{Kind: kit.Lit("Pipeline"), Label: kit.Lit("Tile-Based Deferred (TBDR)"), Value: kit.Lit("64x64"), Unit: kit.Lit("px tiles"), Note: kit.Lit("32 KiB tile V-Buffer + Z · 100% L1d-resident per core")},
 		{Kind: kit.Lit("Cache hit"), Label: kit.Lit("16-Slot L1d Triangle Cache"), Value: kit.Lit("75.1%"), Unit: kit.Lit("hit rate"), Note: kit.Lit("Caches plane eqns (Ax+By+C) · skips 40+ reloads/quad")},
 		{Kind: kit.Lit("JIT core"), Label: kit.Lit("Embedded AArch64 Lua JIT"), Value: kit.Lit("1.1"), Unit: kit.Lit("KiB"), Note: kit.Lit("24 live FP regs (s8..s31) · 3.08 ns/particle · 100% exact")},
@@ -432,7 +433,7 @@ func archPhaseBudgetAndBinarySection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Title:        kit.Lit("Per-Phase Frame Budget & 174.8 KiB Binary Anatomy"),
+						Title:        kit.Lit("Per-Phase Frame Budget & 181.6 KiB Binary Anatomy"),
 						Lead:         kit.Lit("Profiling every phase in microseconds explains why our optimization precedence attacked Phase 4 shading first — while keeping the entire engine binary smaller than a single JPEG."),
 						HeadingLevel: 2,
 					})
@@ -458,7 +459,7 @@ func archPhaseBudgetAndBinarySection(ctx context.Context) h.Node {
 							},
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
-									Title:       kit.Lit("179,016-Byte ELF64 Code Footprint by Subsystem (KiB)"),
+									Title:       kit.Lit("185,992-Byte ELF64 Code Footprint by Subsystem (KiB)"),
 									Labels:      func(*rx.Track) []kit.Text { return binaryAnatomyLabels },
 									Series:      func(*rx.Track) []charts.Values { return binaryAnatomyValues },
 									Horizontal:  true,
