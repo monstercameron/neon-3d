@@ -2163,3 +2163,22 @@ The first walk at 720p said `+5.3 %`, in all five parts of the run. It did not c
 - **Calculated, not built:** the blur takes 45 samples per cell, but its weights are a row times a column, 14 would give the same to the bit. The whole pass, with laying the light on the floor, is 0.9 % of the frame, so that is half a percent at best.
 - **Checks:** all 145 play-through checks pass, the showroom keeps its `CRC32C` at 720p and 4K, two walks at 1080p end without a crash, the offsets check is clean, and two runs of this build give the same 60 pictures.
 - **Sizes:** Oryon `215,976 B` (it was `215,528`), N1X byte for byte the same, it keeps all its rays.
+
+## 77. Two That Did Not Make It: Vertices Four at a Time, and Cheap Tiles Last
+
+Nothing in the engine changed here. Both are written down so that nobody builds them a third time.
+
+**Vertices four at a time.** The 71,000 vertices of walls, floor and furniture go through the camera one by one, about 95 instructions each. Four at a time needs about 31 each and rounds the same way.
+
+- **It works:** 100 pictures are the same to the bit.
+- **It does not pay:** expected were 6.7 → 3 M cycles per frame, measured 5.9 → 5.7 standing still and 6.7 → 6.2 turning, of 250 to 350 for a whole frame. The phase took 0.184 and 0.191 ms before, 0.183 and 0.195 ms after, two runs each at 60 Hz.
+- **Why:** about two thirds of the one-by-one work did move over. But a round for four vertices takes roughly 125 cycles for about 110 instructions, on a core that can do several per cycle. The likely reason is memory: a vertex reads and writes over 100 bytes, some 8 MB per frame. That was concluded from the cycles, stalls were not counted.
+- **What would have to change** is the amount of data per vertex, not the arithmetic. The whole phase is 2 % of the cycles, so that is the ceiling.
+- **The frame time was not usable.** At 60 Hz the first run said `-30 %` standing still, later ones `-0.2` and `+3.4 %`. The old build against itself gave `+8.0` and `-11.2 %` in the same hour, usually it is below 1. The cause was not found. The decision rests on cycles and the time of the phase.
+
+**The 34 cheapest tiles last, from one pool for all cores.** It had lost when running as fast as possible. At 60 or 120 Hz the clock stays up and waiting costs real time, so it got a second try.
+
+- The wait at the end of shading halves, 0.120 → 0.058 ms. Shading as a whole stays at 2.19 → 2.22 ms, because the tiles get dearer: neighbours no longer share a cache.
+- Whole frame at 720p and 120 Hz `+0.2 %` still, `+0.4 %` slow turn; at 1080p and 60 Hz `-0.6` and `+0.5 %`. Same pictures. Dropped.
+
+**Calculated, not built:** the brightness plane of the temporal filter is worked out twice along tile edges (about 1 %), a slope in the fog march could be carried along instead of computed (about 0.4 %), and colour grading is already 16 pixels wide and waits for memory at 4K (0.7 % at best). All under the 2 % that a change has to promise.
