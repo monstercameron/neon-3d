@@ -20,8 +20,8 @@ OP_LOADK   = 0x01  # A, Bx     : R[A] = K[Bx]
 OP_MOV     = 0x02  # A, B      : R[A] = R[B]
 OP_GETG    = 0x03  # A, Bx     : R[A] = G[Bx]
 OP_SETG    = 0x04  # A, Bx     : G[Bx] = R[A]
-OP_GETARR  = 0x05  # A, B, C   : R[A] = ARR[C*64 + int(R[B])]
-OP_SETARR  = 0x06  # A, B, C   : ARR[C*64 + int(R[A])] = R[B]
+OP_GETARR  = 0x05  # A, B, C   : R[A] = ARR[C*256 + (int(R[B]) & 255)]
+OP_SETARR  = 0x06  # A, B, C   : ARR[C*256 + (int(R[A]) & 255)] = R[B]
 OP_ADD     = 0x07  # A, B, C   : R[A] = R[B] + R[C]
 OP_SUB     = 0x08  # A, B, C   : R[A] = R[B] - R[C]
 OP_MUL     = 0x09  # A, B, C   : R[A] = R[B] * R[C]
@@ -69,7 +69,8 @@ SYS_APIS = {
     "ecs.reset_entity":   (10, 1, 0),
     "ecs.reset_all":      (11, 0, 0),
     "phys.apply_impulse": (12, 7, 0),
-    "phys.explode":       (13, 5, 0),
+    "phys.explode":       (13, 5, 0),   # x,y,z, radius, blast impulse per area at the centre (Pa s)
+    "phys.shock":         (58, 7, 0),   # x,y,z, reach, strength, r0, r1: blast impulse for bodies the front passes between r0 and r1
     "phys.set_gravity":   (14, 1, 0),
     "phys.raycast":       (15, 1, 5),
     "fps.get_pos":        (16, 0, 3),
@@ -90,6 +91,31 @@ SYS_APIS = {
     "fps.is_grounded":    (31, 0, 1),
     "fps.move_collide":   (32, 4, 0),
     "fps.get_action":     (33, 0, 1),
+    # --- Showcase range APIs ---
+    "ecs.set_pose":       (34, 8, 0),   # eid, x,y,z, qx,qy,qz,qw   kinematic pose (exact motion vectors)
+    "ecs.warp":           (35, 4, 0),   # eid, x,y,z                teleport without a motion streak
+    "ecs.set_body":       (36, 3, 0),   # eid, flag, inv_mass       0 static, 1 dynamic, 3 kinematic
+    "ecs.get_quat":       (37, 1, 4),   # eid -> qx,qy,qz,qw
+    "ecs.set_mask":       (38, 2, 0),   # eid, component mask
+    "phys.impact":        (39, 1, 2),   # eid -> peak closing speed since last step (m/s), other eid (-1 floor)
+    "phys.ray":           (40, 6, 7),   # ox,oy,oz, dx,dy,dz -> eid, x,y,z, nx,ny,nz (exact OBB / cylinder)
+    "fx.add":             (41, 12, 0),  # kind, x0,y0,z0, x1,y1,z1, radius, r,g,b, alpha
+    "fx.decal":           (42, 11, 0),  # x,y,z, nx,ny,nz, radius, r,g,b, alpha
+    "hud.set_stats":      (43, 3, 0),   # seconds, magazine, reserve
+    "light.count":        (44, 1, 0),   # active light slots (max 16)
+    "ecs.get_half":       (45, 1, 3),   # eid -> hx,hy,hz
+    "hud.hit":            (46, 2, 0),   # seconds, kind (1 hit, 2 destroyed) crosshair feedback
+    "ecs.set_quat":       (47, 5, 0),   # eid, qx,qy,qz,qw
+    "fps.get_forward":    (48, 0, 3),   # unit view direction
+    "phys.set_surface":   (49, 4, 0),   # eid, vx,vy,vz conveyor-style surface velocity on a static body
+    "hud.set_reload":     (50, 1, 0),   # reload progress 0..1 (0 hides the ring)
+    "ecs.zero":           (51, 1, 0),   # eid: clear linear + angular velocity
+    "fps.set_viewmodel":  (52, 6, 0),   # x,y,z, pitch,yaw,roll    gun + arms overlay (ADS, sway, recoil)
+    "fps.set_zoom":       (53, 1, 0),   # focal multiplier (1 = hip)
+    "hud.crosshair":      (54, 2, 0),   # opacity 0..1, gap px at 720p
+    "ecs.get_material":   (57, 1, 4),   # eid -> mass kg, friction, bullet absorption 0..1, hardness 0..1
+    "fps.set_dof":        (56, 2, 0),   # focus distance (m), amount 0..1 (0 = off): soft rear sight and hands, slight falloff in the world
+    "light.beam":         (55, 10, 0),  # slot, x,y,z, reach (0 = off), r,g,b, cone cosine (<= 0 glows all round, > 0 shines down and casts shafts), tube half length (z)
 }
 
 def enc_abc(op, a, b=0, c=0):
@@ -147,6 +173,7 @@ class LuaCompiler:
         self.consts = []
         self.const_map = {}
         self.globals = {}
+        self.assigned = set()   # globals written somewhere (typo guard)
         self.arrays = {}
         self.funcs = {}
         self.func_fixups = []
@@ -189,7 +216,7 @@ class LuaCompiler:
 
     def get_array(self, name):
         if name not in self.arrays:
-            assert len(self.arrays) < 16, "Max 16 flat Lua arrays (16 x 64 floats)!"
+            assert len(self.arrays) < 32, "Max 32 flat Lua arrays (32 x 256 floats)!"
             self.arrays[name] = len(self.arrays)
         return self.arrays[name]
 
@@ -244,7 +271,85 @@ class LuaCompiler:
             self.code[idx] = enc_abx(OP_CALL, base_a, self.funcs[fname])
 
         self.optimize_bytecode()
+        self.thread_conditions()
+        assert len(self.code) <= 16378, f"{len(self.code)} bytecode ops exceed LUA_MAX_CODE"
+        assert len(self.globals) <= 256, f"{len(self.globals)} globals exceed the 256-entry table"
+        for name in self.globals:
+            assert name in self.assigned, f"global {name!r} is read but never assigned"
         return self.pack_binary()
+
+    # --- Short-circuit safety for the JIT's fused compare + branch ---
+    # The JIT folds `CMP A; JZ/JNZ A` into fcmp + b.cc: A is never written and the branch reads the FLAGS. So no other jump
+    # may land on that branch, and nobody may read A afterwards. Chained `and` / `or` do both, hence:
+    #   1) jump threading: a JZ/JNZ that lands on another JZ/JNZ of the same register goes straight to the final target;
+    #   2) a NOP between CMP and branch (blocks fusion, costs no native code) wherever A is still needed as a value.
+    def thread_conditions(self):
+        CMPS, CONDS = {OP_EQ, OP_NE, OP_LT, OP_LE}, {OP_JZ, OP_JNZ}
+        code = self.code; n = len(code)
+        F = lambda w: (w & 0xFF, (w >> 8) & 0xFF, (w >> 16) & 0xFF, (w >> 24) & 0xFF)
+        tgt = lambda pc: pc + 1 + dec_sbx(code[pc])
+        for pc in range(n):
+            op, a, _, _ = F(code[pc])
+            if op not in CONDS: continue
+            t = tgt(pc)
+            for _ in range(64):
+                if t >= n: break
+                op2, a2, _, _ = F(code[t])
+                if op2 == OP_JMP: t2 = tgt(t)
+                elif op2 in CONDS and a2 == a: t2 = tgt(t) if op2 == op else t + 1
+                else: break
+                if t2 == t: break
+                t = t2
+            code[pc] = enc_abx(op, a, t - (pc + 1))
+
+        def reads(w, r):
+            op, a, bb, c = F(w)
+            if op in (OP_SETG, OP_RET, OP_JZ, OP_JNZ): return r == a
+            if op in (OP_GETARR, OP_MOV, OP_NEG, OP_NOT): return r == bb
+            if op == OP_SETARR: return r in (a, bb)
+            if op in (OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_EQ, OP_NE, OP_LT, OP_LE): return r in (bb, c)
+            if op in (OP_FMADD, OP_FMSUB): return r in (a, bb, c)
+            if op == OP_MATH: return r == bb or (c in (5, 6) and r == bb + 1)
+            if op in (OP_CALL, OP_SYS): return a <= r < a + 12
+            if op == OP_FORLOOP: return a <= r <= a + 2
+            return False
+
+        def live(pc, r):  # may R[r] still be read from here on?
+            todo, seen = [pc], set()
+            while todo:
+                p = todo.pop()
+                if p in seen or p >= n: continue
+                if len(seen) > 400: return True
+                seen.add(p); w = code[p]; op, a, _, _ = F(w)
+                if reads(w, r): return True
+                if op == OP_RET: continue
+                if op == OP_JMP: todo.append(tgt(p)); continue
+                if op in CONDS or op == OP_FORLOOP: todo += [p + 1, tgt(p)]; continue
+                if op in (OP_CALL, OP_SYS) and r >= a: continue
+                if op not in (OP_NOP, OP_SETG, OP_SETARR) and a == r: continue
+                todo.append(p + 1)
+            return False
+
+        landed = {tgt(pc) for pc in range(n) if F(code[pc])[0] in CONDS | {OP_JMP, OP_FORLOOP}}
+        guard = set()
+        for pc in range(n - 1):
+            op, a, _, _ = F(code[pc]); op2, a2, _, _ = F(code[pc + 1])
+            if op in CMPS and op2 in CONDS and a == a2 and (pc + 1 in landed or live(pc + 2, a) or live(tgt(pc + 1), a)):
+                guard.add(pc + 1)
+        new_pc, k = [0] * (n + 1), 0
+        for pc in range(n):
+            if pc in guard: k += 1
+            new_pc[pc] = k; k += 1
+        new_pc[n] = k
+        out = []
+        for pc in range(n):
+            if pc in guard: out.append(enc_abc(OP_NOP, 0))
+            w = code[pc]; op, a, _, _ = F(w)
+            if op in CONDS | {OP_JMP, OP_FORLOOP}: w = enc_abx(op, a, new_pc[tgt(pc)] - (new_pc[pc] + 1))
+            elif op == OP_CALL: w = enc_abx(op, a, new_pc[(w >> 16) & 0xFFFF])
+            out.append(w)
+        self.code = out
+        self.funcs = {f: new_pc[p] for f, p in self.funcs.items()}
 
     # --- Basic-Block-Safe Peephole Optimizer (FMA Fusion, Dead MOV & Self-MOV Elimination!) ---
     def optimize_bytecode(self):
@@ -501,7 +606,7 @@ class LuaCompiler:
                 self.emit(enc_abc(OP_MOV, loc, r_tmp))
             else:
                 r_val = self.parse_expr_reg()
-                self.emit(enc_abx(OP_SETG, r_val, self.get_global(nm)))
+                self.assigned.add(nm); self.emit(enc_abx(OP_SETG, r_val, self.get_global(nm)))
             self.reg_top = saved
             return
 
@@ -517,7 +622,7 @@ class LuaCompiler:
             if loc is not None:
                 self.emit(enc_abc(OP_MOV, loc, r))
             else:
-                self.emit(enc_abx(OP_SETG, r, self.get_global(nm)))
+                self.assigned.add(nm); self.emit(enc_abx(OP_SETG, r, self.get_global(nm)))
         self.reg_top = saved
 
     def parse_if(self):

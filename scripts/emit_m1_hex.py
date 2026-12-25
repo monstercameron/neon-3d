@@ -23,7 +23,7 @@ from emit_ecs_jolt import (
     ECS_MASK, ECS_POS, ECS_PREV_POS, ECS_ROT_MAT, ECS_PREV_MAT, ECS_MOVED, ECS_VIS_MASK
 )
 from emit_lua_vm import (
-    emit_lua_vm_subsystem, OFF_LUA_VM, LUA_LIGHT_OV
+    emit_lua_vm_subsystem, OFF_LUA_VM, LUA_LIGHT_OV, LUA_BEAMS, LUA_MAX_BEAMS, OFF_FX, FX_KIND, FX_P0, FX_P1, FX_RADIUS, FX_RGB, FX_ALPHA, FX_KIND_DECAL, FX_KIND_SHOCK
 )
 
 # Target silicon profile: "oryon" (default, Qualcomm 18-core Linux) or "n1x" (NVIDIA RTX Spark N1X 20-core X925+A725)
@@ -69,6 +69,7 @@ class A64HexBuilder:
     def frintm(self, sd, sn): self.emit(0x1E254000 | (sn << 5) | sd, f"frintm s{sd}, s{sn}")
     def fcvtas_w_s(self, wd, sn): self.emit(0x1E240000 | (sn << 5) | wd, f"fcvtas w{wd}, s{sn}")
     def stp_s(self, st1, st2, rn, off=0): assert off % 4 == 0; self.emit(0x2D000000 | (((off // 4) & 0x7F) << 15) | (st2 << 10) | (rn << 5) | st1, f"stp s{st1}, s{st2}, [x{rn}, #{off}]")
+    def ldp_w(self, wt1, wt2, rn, off=0): assert off % 4 == 0; self.emit(0x29400000 | (((off // 4) & 0x7F) << 15) | (wt2 << 10) | (rn << 5) | wt1, f"ldp w{wt1}, w{wt2}, [x{rn}, #{off}]")
     def ldp_s(self, st1, st2, rn, off=0): assert off % 4 == 0; self.emit(0x2D400000 | (((off // 4) & 0x7F) << 15) | (st2 << 10) | (rn << 5) | st1, f"ldp s{st1}, s{st2}, [x{rn}, #{off}]")
     def ldr_w_lsl2(self, wt, rn, rm): self.emit(0xB8607800 | (rm << 16) | (rn << 5) | wt, f"ldr w{wt}, [x{rn}, x{rm}, lsl #2]")
     def str_w_lsl2(self, wt, rn, rm): self.emit(0xB8207800 | (rm << 16) | (rn << 5) | wt, f"str w{wt}, [x{rn}, x{rm}, lsl #2]")
@@ -112,12 +113,16 @@ class A64HexBuilder:
                       f"mov {'w' if w else 'x'}{rd}, {'w' if w else 'x'}{rm}")
 
     def add_imm(self, rd, rn, imm, shift12=0, w=False, s=False):
+        assert 0 <= imm <= 0xFFF, f"add_imm range: {imm:#x}"
         self.emit(((0 if w else 1) << 31) | ((1 if s else 0) << 29) | (0b100010 << 23) | (shift12 << 22) | ((imm & 0xFFF) << 10) | (rn << 5) | rd,
                   f"add{'s' if s else ''} {'w' if w else 'x'}{rd}, {'w' if w else 'x'}{rn}, #0x{imm:x}")
     def sub_imm(self, rd, rn, imm, shift12=0, w=False, s=False):
+        assert 0 <= imm <= 0xFFF, f"sub_imm range: {imm:#x}"
         self.emit(((0 if w else 1) << 31) | (1 << 30) | ((1 if s else 0) << 29) | (0b100010 << 23) | (shift12 << 22) | ((imm & 0xFFF) << 10) | (rn << 5) | rd,
                   f"sub{'s' if s else ''} {'w' if w else 'x'}{rd}, {'w' if w else 'x'}{rn}, #0x{imm:x}")
-    def cmp_imm(self, rn, imm, w=False): self.sub_imm(31, rn, imm, w=w, s=True)
+    def cmp_imm(self, rn, imm, w=False):
+        if imm > 0xFFF and imm & 0xFFF == 0: self.sub_imm(31, rn, imm >> 12, shift12=1, w=w, s=True)
+        else: self.sub_imm(31, rn, imm, w=w, s=True)
 
     def add_reg(self, rd, rn, rm, lsl=0, w=False, s=False):
         self.emit(((0 if w else 1) << 31) | ((1 if s else 0) << 29) | (0b01011000 << 21) | (rm << 16) | ((lsl & 63) << 10) | (rn << 5) | rd,
@@ -356,6 +361,7 @@ class A64HexBuilder:
     def vfmul_el(self, vd, vn, vm, i): self.emit(0x4F809000 | ((i & 1) << 21) | (vm << 16) | ((i >> 1) << 11) | (vn << 5) | vd, f"fmul v{vd}.4s, v{vn}.4s, v{vm}.s[{i}]")
     def vfmla_el(self, vd, vn, vm, i): self.emit(0x4F801000 | ((i & 1) << 21) | (vm << 16) | ((i >> 1) << 11) | (vn << 5) | vd, f"fmla v{vd}.4s, v{vn}.4s, v{vm}.s[{i}]")
     def vfmls_el(self, vd, vn, vm, i): self.emit(0x4F805000 | ((i & 1) << 21) | (vm << 16) | ((i >> 1) << 11) | (vn << 5) | vd, f"fmls v{vd}.4s, v{vn}.4s, v{vm}.s[{i}]")
+    def sxtw(self, xd, wn): self.emit(0x93407C00 | (wn << 5) | xd, f"sxtw x{xd}, w{wn}")
     def ldur_q(self, qt, rn, off): assert -256 <= off < 256; self.emit(0x3CC00000 | ((off & 0x1FF) << 12) | (rn << 5) | qt, f"ldur q{qt}, [x{rn}, #{off}]")
     def vumin_4s(self, vd, vn, vm): self.emit(0x6EA06C00 | (vm << 16) | (vn << 5) | vd, f"umin v{vd}.4s, v{vn}.4s, v{vm}.4s")
     def vumax_4s(self, vd, vn, vm): self.emit(0x6EA06400 | (vm << 16) | (vn << 5) | vd, f"umax v{vd}.4s, v{vn}.4s, v{vm}.4s")
@@ -374,6 +380,7 @@ class A64HexBuilder:
     def fmul(self, sd, sn, sm): self.emit(0x1E200800 | (sm << 16) | (sn << 5) | sd, f"fmul s{sd}, s{sn}, s{sm}")
     def fdiv(self, sd, sn, sm): self.emit(0x1E201800 | (sm << 16) | (sn << 5) | sd, f"fdiv s{sd}, s{sn}, s{sm}")
     def fmadd(self, sd, sn, sm, sa): self.emit(0x1F000000 | (sm << 16) | (sa << 10) | (sn << 5) | sd, f"fmadd s{sd}, s{sn}, s{sm}, s{sa}")
+    def fnmsub(self, sd, sn, sm, sa): self.emit(0x1F208000 | (sm << 16) | (sa << 10) | (sn << 5) | sd, f"fnmsub s{sd}, s{sn}, s{sm}, s{sa}") # sn*sm - sa
     def fmsub(self, sd, sn, sm, sa): self.emit(0x1F008000 | (sm << 16) | (sa << 10) | (sn << 5) | sd, f"fmsub s{sd}, s{sn}, s{sm}, s{sa}")
     def fneg(self, sd, sn): self.emit(0x1E214000 | (sn << 5) | sd, f"fneg s{sd}, s{sn}")
     def fabs(self, sd, sn): self.emit(0x1E20C000 | (sn << 5) | sd, f"fabs s{sd}, s{sn}")
@@ -513,8 +520,9 @@ OFF_SKEL_FILE   = 0x0DC00000  #   4 MiB raw loaded .skl ("NSKL") binary skeletal
 OFF_TRI_SETUP   = 0x0E000000  #  32 MiB 64B-aligned per-triangle setup cache lines (524k tris!)
 OFF_WPOOL       = 0x10000000  #  18 * 64 KiB = 1.125 MiB per-worker L1d tile_z + tile_vbuf + tri_cache + stack!
 OFF_SM_BINS     = 0x10200000  #  16 MiB u32[64][65536] per-band (16-row) shadow triangle lists
-OFF_LIGHTS      = 0x11300000  #   4 KiB 8 x 64B dynamic Point/Spot Light structs (L1d hot!)
+OFF_LIGHTS      = 0x11300000  #   4 KiB 20 x 64B Point/Spot Light structs, +1280: 5 x 192B SoA groups, +2240: has_spot (L1d hot!)
 OFF_CL_QUEUES   = 0x11301000  # 192 B (3 x 64B cache-isolated cluster work-stealing queues!)
+MAX_LIGHTS = 20; OFF_L_SOA = 1280; OFF_L_SPOT = 2240
 OFF_TILE_LMASK  = 0x11304000  #  16 KiB u32[4096] per-64x64-tile active-light bitmask (RBIT+CLZ scan!)
 OFF_BLOOM_0     = 0x56000000  #  16 MiB Dual-Filter Kawase Level 1 (up to 4K W/2 x H/2 RGBA32F HDR!)
 OFF_BLOOM_1     = 0x57000000  #   4 MiB Dual-Filter Kawase Level 2 (up to 4K W/4 x H/4 RGBA32F HDR!)
@@ -534,6 +542,14 @@ OFF_SMAP_STAT   = 0x58900000  #   4 MiB static world 1024x1024 shadow depth cach
 OFF_SM_OCC_STAT = 0x58D00000  #   4 KiB static dilated 64x64 shadow occupancy cache
 OFF_SM_DIRTY    = 0x58D01000  #  64 B   per-band dynamic-shadow dirty flags (0=clean static, 1=needs restore)
 OFF_GTAO_HALF   = 0x58E00000  #   4 MiB half-res W/2 x H/2 L2-resident GTAO cache (up to 4K!)
+OFF_VOL         = 0x59600000  #  16 MiB volumetric light: +0 header + compact lights, +0x1000 R|G|B|Z f32 planes of 4x4-px cells
+OFF_VT          = 0x5B600000  # 256 KiB virtual texture: +0 file header + tile directory, +VT_RES residency, +VT_USED last-use stamps, +VT_LUT, +VT_BUF one packed tile
+VT_DIR = 16; VT_RES = 0x3000; VT_USED = 0x4000; VT_LUT = 0x6000; VT_BUF = 0x8000
+VT_TILES = 1344; VT_L1 = 1024; VT_L2 = 1280                # tiles of 256x256 texels: 32x32 of the 8192 level, then 16x16 (4096), then 8x8 (2048, always resident)
+VT_SPAN0 = 0x30000000; VT_SPAN = 0x3C000000                 # address space of the two streamed levels (12 bytes per texel); only touched pages are backed by memory
+VT_BUDGET = 512; VT_PER_FRAME = 6                          # resident tiles of the finest level (768 KiB each), uploads per frame
+OFF_ENV         = 0x5B700000  # 2 MiB light probe of the range: 4 roughness levels x 128 x 256 x f32 RGBA (scripts/env_probe.py)
+OFF_REFL        = 0x5A600000  #  16 MiB floor reflections: +0 (frame size, stride), +0x1000 half-res RGBA8 (sqrt of the added light / 3, reflectance / 1.1; 0 = no floor)
 OFF_DEPTH_HALF  = 0x59200000  #   4 MiB half-res W/2 x H/2 L2-resident FP16 depth pyramid (4x less GTAO traffic!)
 
 # Inside each 64B OFF_TRI_SETUP[t] cache line:
@@ -570,12 +586,17 @@ TC_PNX = 0x11C; TC_PNY = 0x120; TC_PNZ = 0x124
 TC_PZ0 = 0x128; TC_PZ1 = 0x12C; TC_PZ2 = 0x130
 # Per-triangle cache slot fields (16-slot direct-mapped L1d TRI_CACHE at wscratch+0x8000, 512B/slot = 8 KiB!)
 TC_MIP = 0x194; TC_INVA = 0x198; TC_TAG = 0x1A0
+LOD_SHARP = (127 << 23) + (1 << 22)       # rho^2 = 1 in IEEE bits + 0.5: level = floor(0.5 log2 rho^2 - 0.25 (- 0.5))
+DETAIL_X = 4.0                                # detail tile density relative to the 2048 atlas
+TC_VMIN = 0x1B0; TC_G = 0x1B4                # u32 finest level whose tiles are all resident; f32[6] screen gradients of u/z, v/z, 1/z, times 8192
+TC_BOX = 0x1D0; TC_AN = 0x1E0                 # f32[4] UV box (u min, u max, v min, v max); scratch of the anisotropic filter: axis u, v, position, step, taps, log2 taps
+TC_PU  = 0x1A4; TC_PV  = 0x1A8 # f32 UV units per metre along T / B (parallax mapping)
 # Per-tile / per-quad scratchpad on Phase 4 worker stack ([sp, #16..#303], L1d hottest!)
 SP_TILE_W = 16; SP_TILE_H = 20; SP_MAX_MAG = 24; SP_MAX_VEL = 28; SP_LMASK = 32; SP_FULL = 36; SP_MODE8 = 40
 SP_IDS = 48; SP_MASK = 64; SP_PWX = 80; SP_PWY = 96; SP_PWZ = 112
 SP_DALB_R = 128; SP_DALB_G = 144; SP_DALB_B = 160
 SP_ODEL_R = 176; SP_ODEL_G = 192; SP_ODEL_B = 208
-SP_LD_R   = 224; SP_LD_G   = 240; SP_LD_B   = 256
+SP_VIEW   = 224  # per-quad unit view vector (P -> eye) for p4q_lights
 SP_DIFFK  = 272
 
 # State offsets relative to x27 = arena + OFF_STATE:
@@ -708,7 +729,7 @@ ST_GRID_VID    = 0x4C0  # 256 B: u32[64]
 # Layer 2 Color Correction / Grading Shader Uniforms (0x5C0..0x61F, read-only during Phase 7):
 ST_GRADE_ON      = 0x5C0  # u32: 0=off/bypass, 1=active
 ST_GRADE_SPLIT   = 0x5C4  # u32: 1=--grade-split 50/50 before/after live wipe
-ST_GRADE_PRESET  = 0x5C8  # u32: 0=off, 1=cinema, 2=cyberpunk, 3=noir, 4=warm, 5=emerald
+ST_GRADE_PRESET  = 0x5C8  # u32: 0=off, 1=cinema, 2=cyberpunk, 3=noir, 4=warm, 5=emerald, 6=range (--fps)
 ST_GRADE_OV_MASK = 0x5CC  # u32: bit0=exp, bit1=con, bit2=sat, bit3=vig, bit4=temp, bit5=tint
 ST_GRADE_GAIN_R  = 0x5D0  # f32 (12 contiguous shader uniforms: gainRGB, sat, con, vig, shadRGB, hiRGB)
 ST_GRADE_GAIN_G  = 0x5D4
@@ -772,13 +793,41 @@ ST_FUSED_BLOOM0  = 0x778  # u32: 1 when Phase 5 fuses L1d-hot Bloom Stage 0 (ski
 ST_FUSED_GTAO    = 0x77C  # u32: 1 when Phase 5 fuses Half-Res GTAO (skips Phase 9 barrier!)
 ST_BUF_ID_BASE   = 0x6F0  # u32: active trio of wl_buffer IDs (9 initially, strictly sequential via ST_NEXT_WL_ID!)
 ST_NEXT_WL_ID    = 0x6F4  # u32: strictly monotonic Wayland client object new_id allocator (spec-compliant!)
-ST_FOV_SCALE     = 0x6F8  # f32: focal_len / min(W,H) = 0.5/tan(fov/2) (1.15 showroom, 0.65 wide FPS = 75v/108h!)
+ST_FOV_SCALE     = 0x6F8  # f32: focal_len / min(W,H) = 0.5/tan(fov/2) (1.15 showroom, 0.975 FPS = 54v/85h!)
 ST_FOV_SET       = 0x6FC  # u32: 1 if user passed explicit --fov <deg>
 ST_MUZZLE_SEED   = 0x750  # u32: Xorshift32 per-shot muzzle flash PRNG seed (random shape/scale/hue/sparks!)
 ST_MUZZLE_MAX    = 0x754  # f32: initial muzzle flash duration (s) for normalized temporal envelope
 ST_MUZZLE_LOCK   = 0x758  # u32: 1 if CLI --muzzle-t locked timer for deterministic headless capture
 ST_CLIP_T        = 0x75C  # u32: atomic scratch triangle allocator for 3D near-plane triangle clipping!
-ST_PPM_ROW       = 0x780  # 48 KiB (0x700 = ST_ITEMS_DONE line, 0x740 = ST_SLEEPERS/IDLE/MAIN_WAIT line)
+# Showcase Range State (0x780..0xEFF):
+ST_WL_SOCK_PTR   = 0x780  # u64: optional CLI --wl-socket <path> compositor socket override (0 = default!)
+ST_LUA_DT        = 0x788  # f32: dt passed to the current on_update (ecs.set_pose derives velocity from it)
+ST_HUD_TIME      = 0x78C  # f32: stopwatch seconds (hud.set_stats)
+ST_HUD_MAG       = 0x790  # u32: rounds in magazine
+ST_HUD_RES       = 0x794  # u32: reserve rounds
+ST_HUD_STATS_ON  = 0x798  # u32: 1 once Lua calls hud.set_stats -> icon panel + small white crosshair
+ST_HUD_HIT_A     = 0x79C  # f32: hit-marker opacity this frame (hud.hit)
+ST_HUD_HIT_K     = 0x7A0  # u32: hit-marker kind (1 hit, 2 destroyed)
+ST_HUD_RELOAD    = 0x7A4  # f32: reload ring progress 0..1 (0 = hidden)
+ST_FX_PASS       = 0x7A8  # u32: Phase 11 pass (0 = decals + wet-floor reflections before TAA, 1 = particles after TAA)
+ST_FX_N          = 0x7AC  # u32: camera-space FX records prepared for this frame
+ST_VM_ON         = 0x7B0  # u32: 1 once Lua calls fps.set_viewmodel (procedural ADS / sway / recoil overlay on every bone)
+ST_VM_DIRTY      = 0x7B4  # u32: overlay changed since the last skinned pose
+ST_FPS_ZOOM      = 0x7B8  # f32: focal multiplier (1 = hip fire, > 1 = aiming), 0 = never set
+ST_XH_ALPHA      = 0x7BC  # f32: crosshair opacity
+ST_VM_M          = 0x7C0  # 4 x f32[4]: overlay columns c0, c1, c2, t (camera space: +x right, +y up, +z forward)
+ST_HUD_CODES     = 0x800  # u8[32]: glyph codes of the stats panel
+ST_XH_GAP        = 0x820  # f32: crosshair gap in px at 720p (grows with movement / recoil)
+ST_DOF_LUA       = 0x828  # f32: aiming depth of field 0..1 (fps.set_dof); > 0 switches Phase 8 to the first-person lens
+ST_VT_FD         = 0x840  # u32: open .n3vt file + 1 (0 = no virtual texture)
+ST_VT_FRAME      = 0x844  # u32: frame stamp of the tile requests
+ST_VT_NRES       = 0x848  # u32: resident tiles of level 0
+ST_MIPB          = 0x850  # u64[7]: base addresses of the 8192..128 texel levels (first-person sampler)
+ST_AO_EARLY      = 0x824  # u32: 1 = Phase 11 computed AO and applies it under the volumetric light (Phases 5 / 7 / 9 skip it)
+FPS_FOCAL = 0.975; VM_FOCAL = 0.975 / FPS_FOCAL   # focal lengths of the first-person view in units of min(W, H); viewmodel relative to the world
+MZ_CORE, MZ_BLOOM, MZ_ROOM = 1.7, 0.62, 3.2   # muzzle flash energy: flame, lens bloom, light on the room
+VM_SLICE         = 0.32   # depth-buffer scale of the viewmodel once Lua drives it (fps.set_viewmodel)
+ST_PPM_ROW       = 0xF00  # 48 KiB (0x700 = ST_ITEMS_DONE line, 0x740 = ST_SLEEPERS/IDLE/MAIN_WAIT line)
 
 b = A64HexBuilder(base_va=0x00b0)
 def st_ldr(rt, field, w=False): b.ldr_u(rt, 27, field, w=w)
@@ -825,6 +874,7 @@ st_str(0, ST_RELPTR_NAME, w=True); st_str(0, ST_PTRCON_NAME, w=True)
 b.movz(1, 512, w=True); st_str(1, ST_EXT_TEX_SZ, w=True)
 b.movz(1, 7, w=True);   st_str(1, ST_EXT_TEX_BSH, w=True)
 b.movz(1, 6, w=True); st_str(1, ST_NUM_LIGHTS, w=True)
+st_str(31, ST_VT_FD, w=True); st_str(31, ST_VT_FRAME, w=True); st_str(31, ST_VT_NRES, w=True)
 st_str(31, ST_EXT_TEX_PTR)
 st_str(31, ST_EXT_ORM_PTR)
 st_str(31, ST_EXT_NRM_PTR)
@@ -897,6 +947,7 @@ b.cmp_imm(2, ord('f'), w=True); b.bcc("eq", "arg_chk_f")
 b.cmp_imm(2, ord('l'), w=True); b.bcc("eq", "arg_chk_l")
 b.cmp_imm(2, ord('m'), w=True); b.bcc("eq", "arg_chk_m")
 b.cmp_imm(2, ord('a'), w=True); b.bcc("eq", "arg_chk_a")
+b.cmp_imm(2, ord('w'), w=True); b.bcc("eq", "arg_wl_socket")
 b.cmp_imm(2, ord('t'), w=True); b.bcc("ne", "arg_next")
 b.ldrb_u(3, 10, 3)
 b.cmp_imm(3, ord('a'), w=True); b.bcc("eq", "arg_taa")
@@ -1024,6 +1075,11 @@ b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
 b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
 st_str(10, ST_LUA_PTR); b.b("arg_next")
 
+b.label("arg_wl_socket")
+b.add_imm(16, 16, 1); b.cmp_reg(16, 15); b.bcc("hs", "args_done")
+b.add_imm(1, 14, 8); b.add_reg(2, 1, 16, lsl=3); b.ldr_u(10, 2, 0)
+st_str(10, ST_WL_SOCK_PTR); b.b("arg_next")
+
 b.label("arg_lights");    b.movz(0, 1, w=True); st_str(0, ST_LIGHTS_ON, w=True); b.b("arg_next")
 b.label("arg_no_lights"); st_str(31, ST_LIGHTS_ON, w=True); b.b("arg_next")
 b.label("arg_emissive");  b.movz(0, 1, w=True); st_str(0, ST_EMISSIVE_ON, w=True); b.b("arg_next")
@@ -1075,17 +1131,22 @@ b.movz(0, 1, w=True)
 st_str(0, ST_LIGHTS_ON, w=True); st_str(0, ST_EMISSIVE_ON, w=True)
 st_str(0, ST_GTAO_ON, w=True);   st_str(0, ST_BLOOM_ON, w=True)
 b.load_f32(0, 0.56, tmp_w=0); st_str_s(0, ST_BLOOM_INT)
-b.load_f32(0, 0.50, tmp_w=0); st_str_s(0, ST_CAS_AMT)
-b.load_f32(0, 0.16, tmp_w=0); st_str_s(0, ST_CA_AMT)
-b.load_f32(0, 0.28, tmp_w=0); st_str_s(0, ST_GRAIN_AMT)
+st_ldr(0, ST_FPS_ON, w=True); b.cmp_imm(0, 0, w=True)
+b.load_f32(0, 0.50, tmp_w=0); b.load_f32(1, 0.24, tmp_w=0); b.fcsel(0, 1, 0, 1); st_str_s(0, ST_CAS_AMT) # keep resolved edges resolved
+b.load_f32(0, 0.16, tmp_w=0); b.load_f32(1, 0.03, tmp_w=0) # first person keeps edges clean
+st_ldr(0, ST_FPS_ON, w=True); b.cmp_imm(0, 0, w=True); b.fcsel(0, 1, 0, 1); st_str_s(0, ST_CA_AMT)
+st_ldr(0, ST_FPS_ON, w=True); b.cmp_imm(0, 0, w=True)
+b.load_f32(0, 0.28, tmp_w=0); b.load_f32(1, 0.07, tmp_w=0); b.fcsel(0, 1, 0, 1); st_str_s(0, ST_GRAIN_AMT)
 b.b("arg_next")
 
 b.label("arg_fps")
 b.movz(0, 1, w=True); st_str(0, ST_FPS_ON, w=True)
+b.movz(0, 80, w=True); st_str(0, ST_SHUTTER_DEG, w=True) # short shutter: aiming stays readable
+b.movz(0, 6, w=True); st_str(0, ST_GRADE_PRESET, w=True) # indoor range grade (a later --grade still wins)
 b.load_f32(0, 0.0, tmp_w=0); st_str_s(0, ST_CAM_SPIN)
-# Wide AAA FPS camera FOV by default (0.65 -> 75 deg vFOV / 108 deg hFOV on 16:9!) unless user set --fov!
+# First-person lens: focal = 0.975 min(W, H) = 54 deg vertical, 85 deg horizontal on 16:9 (fitted to the concept render) unless --fov is given
 st_ldr(0, ST_FOV_SET, w=True); b.cbnz(0, "arg_next")
-b.load_f32(0, 0.65, tmp_w=0); st_str_s(0, ST_FOV_SCALE)
+b.load_f32(0, FPS_FOCAL, tmp_w=0); st_str_s(0, ST_FOV_SCALE)
 b.b("arg_next")
 
 b.label("arg_fov")
@@ -1544,10 +1605,11 @@ b.load_f32(4, 0.0, tmp_w=6)
 st_ldr_s(3, ST_HIT_SPARK_T); b.fsub(3, 3, 0); b.fmax(3, 3, 4); st_str_s(3, ST_HIT_SPARK_T)
 st_ldr(6, ST_ACTION_CLIP, w=True); b.cbz(6, "fps_no_act")
 st_ldr_s(3, ST_ACTION_T); b.fadd(3, 3, 0); st_str_s(3, ST_ACTION_T)
-b.load_f32(4, 0.46, tmp_w=7); b.cmp_imm(6, 3, w=True); b.bcc("eq", "fps_act_chk")
-b.load_f32(4, 3.16, tmp_w=7)
-b.label("fps_act_chk")
+st_ldr(7, ST_SKEL_CLIPS, w=True); b.cmp_reg(6, 7, w=True); b.bcc("hs", "fps_act_end")
+b.mov_imm64(7, OFF_SKEL_FILE + 32); b.add_reg(7, 19, 7); b.add_reg(7, 7, 6, lsl=4) # clip record: start, frames, fps
+b.ldr_u(6, 7, 4, w=True); b.sub_imm(6, 6, 1, w=True); b.scvtf_s_w(4, 6); b.ldr_s(5, 7, 8); b.fdiv(4, 4, 5)
 b.fcmp(3, 4); b.bcc("lt", "fps_no_act")
+b.label("fps_act_end")
 st_str(31, ST_ACTION_CLIP, w=True) # finished one-shot Fire/Reload -> return to Idle/Walk/Run!
 b.label("fps_no_act")
 
@@ -1630,7 +1692,7 @@ b.fmul(7, 11, 1); b.fmsub(7, 12, 0, 7); b.fmul(7, 7, 10)
 st_ldr_s(8, ST_PLR_X); b.fadd(8, 8, 6)
 b.load_f32(2, -13.5, tmp_w=6); b.fmax(8, 8, 2); b.load_f32(2, 13.5, tmp_w=6); b.fmin(8, 8, 2); st_str_s(8, ST_PLR_X)
 st_ldr_s(8, ST_PLR_Z); b.fadd(8, 8, 7)
-b.load_f32(2, -9.5, tmp_w=6); b.fmax(8, 8, 2); b.load_f32(2, 23.0, tmp_w=6); b.fmin(8, 8, 2); st_str_s(8, ST_PLR_Z)
+b.load_f32(2, -9.5, tmp_w=6); b.fmax(8, 8, 2); b.load_f32(2, 64.0, tmp_w=6); b.fmin(8, 8, 2); st_str_s(8, ST_PLR_Z)
 b.fmov_s_s(0, 9) # restore dt in s0!
 
 b.label("fk_dof_keys")
@@ -2028,6 +2090,7 @@ b.cmp_imm(2, 6, w=True); b.bcc("eq", "phase6_mblur")
 b.cmp_imm(2, 7, w=True); b.bcc("eq", "phase7_grade")
 b.cmp_imm(2, 8, w=True); b.bcc("eq", "phase8_dof")
 b.cmp_imm(2, 9, w=True); b.bcc("eq", "phase9_gtao")
+b.cmp_imm(2, 11, w=True); b.bcc("eq", "phase11_fx")
 b.b("phase10_bloom")
 
 # =========================================================================
@@ -2771,6 +2834,9 @@ b.cmp_imm(0, 0); b.bcc("lt", "let_fail")
 b.mov(10, 0)
 b.mov(0, 10); b.mov(1, 19); b.mov_imm64(2, 16*1024*1024); b.movz(8, 63); b.svc(0)
 b.mov(17, 0) # x17 = bytes read (786 KiB for 512x512, 12.6 MiB for 2048x2048!)
+b.ldr_u(0, 19, 0, w=True); b.mov_imm32(1, 0x5456334E); b.cmp_reg(0, 1, w=True); b.bcc("ne", "let_ppm") # "N3VT": albedo, ORM, normal and height of a virtual texture
+b.mov(0, 10); b.bl("vt_open"); b.ldp_post(29, 30, 31, 16); b.ret()
+b.label("let_ppm")
 b.mov(0, 10); b.movz(8, 57); b.svc(0)
 # Auto-detect texture resolution: >= 12 MiB -> 2048x2048 (bshift=9), else 512x512 (bshift=7)!
 b.mov_imm32(0, 512); b.movz(1, 7, w=True)
@@ -2895,6 +2961,7 @@ b.add_imm(10, 10, 3)
 # Micro-bump: smooth 128 for glossy paint/glass/chrome (rough < 44); tactile weave/grain for carbon/leather/rubber!
 b.movz(8, 128, w=True)
 b.cmp_imm(6, 44, w=True); b.bcc("lo", "leo_morton")
+st_ldr(0, ST_FPS_ON, w=True); b.cbnz(0, "leo_morton") # the range ships real normal + height maps
 b.add_reg(0, 14, 15, w=True); b.movz(1, 3, w=True); b.and_reg(0, 0, 1, w=True)
 b.movz(8, 144, w=True); b.movz(1, 112, w=True)
 b.cmp_imm(0, 2, w=True); b.csel(8, 8, 1, 11, w=True)
@@ -2916,6 +2983,169 @@ b.label("leo_ny")
 b.add_imm(14, 14, 1, w=True); b.b("leo_y")
 b.label("leo_done")
 b.ldp_post(29, 30, 31, 16); b.ret()
+
+# =========================================================================
+# VIRTUAL TEXTURE (.n3vt). The two fine levels (8192, 4096) are address space only: the MMU is the page table, so a texture fetch costs
+# exactly what it costs on an ordinary texture. Tiles are 256x256 texels = 64 block rows of 12 KiB (three 4 KiB pages), so they can be
+# filled and dropped one by one. Triangle setup (p4_tc_fill) checks the tiles under a triangle's UV box, stamps the ones it wants and
+# notes the finest level that is complete; vt_stream unpacks a few requested tiles per frame. Nothing ever waits for the disk mid-frame.
+# File: "N3VT", version, size, tiles | VT_TILES x (u32 offset, u32 bytes; 0 = not stored) | packed tiles.
+# Packed 4x4 block (texels in Morton order): RGB0 RGB1 [16 x 2 bit] | (AO rough metal)0 ()1 [16 x 2 bit] | x0 x1 [16 x 3 bit] | y0 y1 [16 x 3 bit] |
+# height0 height1 [16 x 2 bit]. Equal end points: the indices are left out. Metal carries the detail-tile number, so it is picked, not blended.
+# =========================================================================
+b.label("vt_open")                 # x0 = fd (kept open), the first 16 MiB of the file are at the arena base
+b.stp_pre(29, 30, 31, -16)
+b.add_imm(0, 0, 1, w=True); st_str(0, ST_VT_FD, w=True)
+b.mov_imm64(1, OFF_VT); b.add_reg(1, 19, 1); b.mov(2, 19); b.mov_imm32(3, VT_DIR + VT_TILES * 8 + 8)
+b.label("vto_cp"); b.ldr_u(0, 2, 0); b.str_u(0, 1, 0); b.add_imm(2, 2, 8); b.add_imm(1, 1, 8); b.sub_imm(3, 3, 8, s=True); b.bcc("ne", "vto_cp")
+# reserve the streamed levels (no memory behind them yet) and keep 4 KiB pages: a tile must not drag its neighbours in
+b.movz(0, 0); b.mov_imm64(1, VT_SPAN); b.movz(2, 3); b.mov_imm32(3, 0x4022); b.movn(4, 0); b.movz(5, 0); b.movz(8, 222); b.svc(0) # MAP_PRIVATE | ANONYMOUS | NORESERVE
+st_str(0, ST_MIPB); b.mov_imm64(1, VT_SPAN0); b.add_reg(1, 0, 1); st_str(1, ST_MIPB + 8)
+b.mov_imm64(1, VT_SPAN); b.movz(2, 15); b.movz(8, 233); b.svc(0) # MADV_NOHUGEPAGE
+# residency: 1 = on disk, 0 = not in the file
+b.mov_imm64(1, OFF_VT); b.add_reg(1, 19, 1); b.add_imm(2, 1, VT_DIR); b.mov_imm32(3, VT_RES); b.add_reg(3, 1, 3); b.mov_imm32(4, VT_USED); b.add_reg(4, 1, 4); b.mov_imm32(5, VT_TILES)
+b.label("vto_res"); b.ldr_u(0, 2, 4, w=True); b.add_imm(2, 2, 8); b.cmp_imm(0, 0, w=True); b.movz(6, 1, w=True); b.csel(0, 6, 31, 1, w=True); b.strb_u(0, 3); b.add_imm(3, 3, 1)
+b.str_u(31, 4, 0, w=True); b.add_imm(4, 4, 4); b.sub_imm(5, 5, 1, s=True); b.bcc("ne", "vto_res")
+# two tables: index byte -> TBL control of four RGBA texels (16 B), index byte -> four palette numbers (4 B)
+b.mov_imm32(2, VT_LUT); b.add_reg(2, 1, 2); b.add_imm(3, 2, 1, shift12=1); b.movz(4, 0, w=True); b.mov_imm32(6, 0x04040404); b.mov_imm32(7, 0x03020100); b.movz(9, 3, w=True)
+b.label("vto_lut"); b.movz(5, 0, w=True)
+for k in range(4):
+    b.lsr_imm(0, 4, 2 * k, w=True) if k else b.mov(0, 4, w=True)
+    b.and_reg(0, 0, 9, w=True); b.orr_reg(5, 5, 0, lsl=8 * k, w=True); b.madd(0, 0, 6, 7, w=True); b.str_u(0, 2, 4 * k, w=True)
+b.str_u(5, 3, 0, w=True); b.add_imm(2, 2, 16); b.add_imm(3, 3, 4); b.add_imm(4, 4, 1, w=True); b.cmp_imm(4, 256, w=True); b.bcc("ne", "vto_lut")
+b.mov_imm32(0, 2048); st_str(0, ST_EXT_TEX_SZ, w=True); b.movz(0, 9, w=True); st_str(0, ST_EXT_TEX_BSH, w=True); b.movz(0, 1, w=True); st_str(0, ST_NRM_ON, w=True)
+b.stp_pre(20, 21, 31, -16); b.mov_imm32(20, VT_L2)
+b.label("vto_l2"); b.mov(0, 20, w=True); b.bl("vt_load"); b.add_imm(20, 20, 1, w=True); b.mov_imm32(1, VT_TILES); b.cmp_reg(20, 1, w=True); b.bcc("ne", "vto_l2")
+b.mov_imm64(20, OFF_VT + VT_DIR + VT_TILES * 8); b.add_reg(20, 19, 20)            # light probe
+st_ldr(0, ST_VT_FD, w=True); b.sub_imm(0, 0, 1, w=True); b.ldr_u(1, 20, 0, w=True); b.movz(2, 0); b.movz(8, 62); b.svc(0)
+st_ldr(0, ST_VT_FD, w=True); b.sub_imm(0, 0, 1, w=True); b.mov_imm64(1, OFF_ENV); b.add_reg(1, 19, 1); b.ldr_u(2, 20, 4, w=True); b.movz(3, 63); b.bl("rw_exact")
+b.ldp_post(20, 21, 31, 16); b.ldp_post(29, 30, 31, 16); b.ret()
+
+b.label("vt_addr")                 # w0 = tile -> x1 = first texel block, x2 = bytes per block row. Clobbers x3, x4
+b.mov_imm32(3, VT_L1); b.cmp_reg(0, 3, w=True); b.bcc("hs", "vta_1")
+st_ldr(1, ST_MIPB); b.movz(4, 5, w=True); b.b("vta_go")
+b.label("vta_1"); b.sub_reg(0, 0, 3, w=True); b.cmp_imm(0, VT_L2 - VT_L1, w=True); b.bcc("hs", "vta_2")
+st_ldr(1, ST_MIPB + 8); b.movz(4, 4, w=True); b.b("vta_go")
+b.label("vta_2"); b.sub_imm(0, 0, VT_L2 - VT_L1, w=True); b.mov_imm64(1, OFF_EXT_ALB); b.add_reg(1, 19, 1); b.movz(4, 3, w=True)
+b.label("vta_go")
+b.mov_imm32(3, 12288); b.lsl_reg(2, 3, 4)                                  # row = 12 KiB x tiles per row
+b.emit(0x1AC02400 | (4 << 16) | (0 << 5) | 5, "lsr w5, w0, w4")            # tile y
+b.lsl_reg(6, 5, 4, w=True); b.sub_reg(0, 0, 6, w=True)                     # tile x
+b.madd(1, 0, 3, 1); b.lsl_imm(5, 5, 6); b.madd(1, 5, 2, 1); b.ret()
+
+b.label("vt_load")                 # w0 = tile: read it, unpack it, mark it resident. Clobbers x0..x17, v0..v31
+b.stp_pre(29, 30, 31, -16); b.stp_pre(20, 21, 31, -16); b.stp_pre(22, 23, 31, -16)
+b.mov(20, 0, w=True); b.mov_imm64(21, OFF_VT); b.add_reg(21, 19, 21)
+b.add_reg(1, 21, 20, lsl=3); b.ldr_u(22, 1, VT_DIR, w=True); b.ldr_u(23, 1, VT_DIR + 4, w=True); b.cbz(23, "vtl_ret")
+st_ldr(0, ST_VT_FD, w=True); b.sub_imm(0, 0, 1, w=True); b.mov(1, 22); b.movz(2, 0); b.movz(8, 62); b.svc(0)  # lseek(SEEK_SET)
+st_ldr(0, ST_VT_FD, w=True); b.sub_imm(0, 0, 1, w=True); b.mov_imm32(1, VT_BUF); b.add_reg(1, 21, 1); b.mov(2, 23); b.movz(3, 63); b.bl("rw_exact"); b.cbnz(0, "vtl_ret")
+b.mov(0, 20, w=True); b.bl("vt_addr"); b.mov(14, 2)
+b.mov_imm32(0, VT_BUF); b.add_reg(0, 21, 0); b.mov_imm32(15, VT_LUT); b.add_reg(15, 21, 15); b.add_imm(16, 15, 1, shift12=1)
+b.mov_imm32(9, 0x00FF00FF); b.mov_imm32(10, 0x00200020); b.movz(11, 43, w=True); b.movz(12, 21, w=True)
+V = lambda op, txt: b.emit(op, txt)
+b.adr(2, "vt_w3"); b.ldr_q(20, 2, 0); b.ldr_q(21, 2, 16); b.movz(2, 32, w=True); b.dup_8h(22, 2)
+b.mov_imm32(2, 65025); b.dup_4s(23, 2); b.movz(2, 256, w=True); b.dup_4s(24, 2); b.movz(2, 255, w=True); b.dup_8h(25, 2)
+LDUR = lambda rt, rn, off: b.emit(0xB8400000 | (off << 12) | (rn << 5) | rt, f"ldur w{rt}, [x{rn}, #{off}]")
+UBFX = lambda rd, rn, lsb, wd: b.emit(0x53000000 | (lsb << 16) | ((lsb + wd - 1) << 10) | (rn << 5) | rd, f"ubfx w{rd}, w{rn}, #{lsb}, #{wd}")
+b.movz(13, 64, w=True)             # block rows
+b.label("vtl_y"); b.mov(17, 1); b.movz(7, 64, w=True)
+b.label("vtl_x")
+for plane, (dst, alpha) in enumerate(((0, 0xFF000000), (64, 0x80000000))):
+    L = f"vtl_c{plane}"
+    LDUR(2, 0, 0); LDUR(3, 0, 3); b.lsl_imm(2, 2, 8, w=True); b.lsr_imm(2, 2, 8, w=True); b.lsl_imm(3, 3, 8, w=True); b.lsr_imm(3, 3, 8, w=True); b.mov_imm32(4, alpha)
+    b.orr_reg(5, 2, 4, w=True); b.dup_4s(0, 5); b.cmp_reg(2, 3, w=True); b.bcc("ne", L)
+    b.add_imm(0, 0, 6); b.stp_q(0, 0, 17, dst); b.stp_q(0, 0, 17, dst + 32); b.b(L + "_done")
+    b.label(L)
+    b.orr_reg(5, 3, 4, w=True); b.ins_s_w(0, 3, 5)
+    b.and_reg(5, 2, 9, w=True); b.and_reg(6, 3, 9, w=True); b.lsr_imm(8, 2, 8, w=True); b.lsr_imm(21, 3, 8, w=True)   # R_B and G halves of both ends
+    for lane, wa, wb in ((1, 11, 12), (2, 12, 11)):
+        # (a * wa + b * wb + 32) >> 6 on two bytes at a time
+        b.madd(20, 5, wa, 10, w=True); b.madd(20, 6, wb, 20, w=True); b.lsr_imm(20, 20, 6, w=True); b.and_reg(20, 20, 9, w=True)
+        b.and_reg(22, 8, 9, w=True); b.madd(22, 22, wa, 10, w=True); b.and_reg(23, 21, 9, w=True); b.madd(22, 23, wb, 22, w=True); b.lsr_imm(22, 22, 6, w=True); b.and_reg(22, 22, 9, w=True)
+        b.orr_reg(20, 20, 22, lsl=8, w=True)
+        if plane:                  # metal comes from the nearer end
+            src = 2 if lane == 1 else 3
+            b.lsr_imm(23, src, 16, w=True); b.emit(0x33101C00 | (23 << 5) | 20, "bfi w20, w23, #16, #8")
+        b.orr_reg(20, 20, 4, w=True); b.ins_s_w(0, lane, 20)
+    LDUR(5, 0, 6); b.add_imm(0, 0, 10)
+    for j in range(4): UBFX(6, 5, 8 * j, 8); b.lsl_imm(6, 6, 4); b.ldr_q_reg(1 + j, 15, 6); b.vtbl_16b(1 + j, 0, 1 + j)
+    b.stp_q(1, 2, 17, dst); b.stp_q(3, 4, 17, dst + 32)
+    b.label(L + "_done")
+for ch, vd in ((0, 4), (1, 5)):    # normal x, y: eight levels
+    L = f"vtl_n{ch}"
+    b.ldrb_u(2, 0, 0); b.ldrb_u(3, 0, 1); b.cmp_reg(2, 3, w=True); b.bcc("ne", L)
+    b.emit(0x4E010C00 | (2 << 5) | vd, f"dup v{vd}.16b, w2"); b.add_imm(0, 0, 2); b.b(L + "_done")
+    b.label(L)
+    b.dup_8h(6, 2); b.dup_8h(7, 3); b.vmul_8h(6, 6, 20); b.vmla_8h(6, 7, 21); b.vadd_8h(6, 6, 22); b.emit(0x6F1A04C6, "ushr v6.8h, v6.8h, #6"); b.vxtn_8b(6, 6)
+    b.ldr_u(2, 0, 0); b.add_imm(0, 0, 8); b.lsr_imm(2, 2, 16)
+    for h in (0, 1):               # 8 x 3 bits -> 8 bytes
+        r = 3 + h
+        b.emit(0xD3405C00 | (2 << 5) | r, f"ubfx x{r}, x2, #0, #24") if h == 0 else b.lsr_imm(r, 2, 24)
+        b.orr_reg(r, r, r, lsl=20)
+        b.mov_imm64(5, 0x00000FFF00000FFF); b.and_reg(r, r, 5); b.orr_reg(r, r, r, lsl=10); b.mov_imm64(5, 0x003F003F003F003F); b.and_reg(r, r, 5); b.orr_reg(r, r, r, lsl=5); b.mov_imm64(5, 0x0707070707070707); b.and_reg(r, r, 5)
+    b.emit(0x9E670000 | (3 << 5) | vd, f"fmov d{vd}, x3"); b.emit(0x4E181C00 | (4 << 5) | vd, f"ins v{vd}.d[1], x4"); b.vtbl_16b(vd, 6, vd)
+    b.label(L + "_done")
+b.ldrb_u(2, 0, 0); b.ldrb_u(3, 0, 1); b.cmp_reg(2, 3, w=True); b.bcc("ne", "vtl_h")
+b.emit(0x4E010C00 | (2 << 5) | 6, "dup v6.16b, w2"); b.add_imm(0, 0, 2); b.b("vtl_h_done")
+b.label("vtl_h")
+b.madd(4, 2, 11, 31, w=True); b.madd(4, 3, 12, 4, w=True); b.add_imm(4, 4, 32, w=True); b.lsr_imm(4, 4, 6, w=True); b.madd(5, 2, 12, 31, w=True); b.madd(5, 3, 11, 5, w=True); b.add_imm(5, 5, 32, w=True); b.lsr_imm(5, 5, 6, w=True)
+b.orr_reg(2, 2, 4, lsl=8, w=True); b.orr_reg(2, 2, 5, lsl=16, w=True); b.orr_reg(2, 2, 3, lsl=24, w=True); b.fmov_s_w(7, 2); LDUR(5, 0, 2); b.add_imm(0, 0, 6)
+for j in range(4): UBFX(6, 5, 8 * j, 8); b.ldr_w_lsl2(6, 16, 6); b.ins_s_w(6, j, 6)
+b.vtbl_16b(6, 7, 6)
+b.label("vtl_h_done")
+# z = sqrt(1 - x^2 - y^2), all in 8-bit units
+for half, (a_, b_) in enumerate(((0, 1), (2, 3))):
+    (b.vuxtl_8h if half == 0 else b.vuxtl2_8h)(16, 4); (b.vuxtl_8h if half == 0 else b.vuxtl2_8h)(17, 5)
+    for v in (16, 17): b.vadd_8h(v, v, v); b.vsub_8h(v, v, 25)
+    for q, t in ((0, a_), (1, b_)):
+        b.vorr(26 + t, 23, 23)
+        for v in (16, 17): b.emit((0x4E60A000 if q else 0x0E60A000) | (v << 16) | (v << 5) | (26 + t), f"smlsl{'2' if q else ''} v{26 + t}.4s, v{v}, v{v}")
+b.emit(0x6F00E400 | 18, "movi v18.2d, #0")
+for t in range(4): v = 26 + t; b.vsmax_4s(v, v, 18); b.vscvtf_4s(v, v); b.vfsqrt(v, v); b.vfcvtzs(v, v); b.vadd_4s(v, v, 24); b.vushr_4s(v, v, 1)
+for lo, hi in ((26, 27), (28, 29)): b.vuqxtn_4h(lo, lo); b.vuqxtn2_8h(lo, hi)
+b.vuqxtn_8b(7, 26); b.vuqxtn2_16b(7, 28)
+ZIP2_16B = lambda d, n, m: b.emit(0x4E007800 | (m << 16) | (n << 5) | d, f"zip2 v{d}.16b, v{n}.16b, v{m}.16b")
+b.vzip1_16b(16, 4, 5); ZIP2_16B(17, 4, 5); b.vzip1_16b(18, 7, 6); ZIP2_16B(19, 7, 6)
+for d, n, m, op in ((0, 16, 18, 0x4E403800), (1, 16, 18, 0x4E407800), (2, 17, 19, 0x4E403800), (3, 17, 19, 0x4E407800)): b.emit(op | (m << 16) | (n << 5) | d, f"zip v{d}.8h, v{n}.8h, v{m}.8h")
+b.stp_q(0, 1, 17, 128); b.stp_q(2, 3, 17, 160)
+b.add_imm(17, 17, 192); b.sub_imm(7, 7, 1, w=True); b.cbnz(7, "vtl_x")
+b.add_reg(1, 1, 14); b.sub_imm(13, 13, 1, w=True); b.cbnz(13, "vtl_y")
+b.label("vtl_ret")
+b.ldp_post(22, 23, 31, 16); b.ldp_post(20, 21, 31, 16); b.ldp_post(29, 30, 31, 16); b.ret()
+b.align(16)
+b.label("vt_w3"); b.data(struct.pack("<8H", 64, 55, 46, 37, 27, 18, 9, 0), "weights of end 0"); b.data(struct.pack("<8H", 0, 9, 18, 27, 37, 46, 55, 64), "weights of end 1")
+
+b.label("vt_stream")               # once per frame, before the workers start: serve last frame's requests, coarse level first
+st_ldr(0, ST_VT_FD, w=True); b.cbz(0, "vts_none")
+b.stp_pre(29, 30, 31, -16); b.stp_pre(20, 21, 31, -16); b.stp_pre(22, 23, 31, -16); b.stp_pre(24, 25, 31, -16)
+b.mov_imm64(20, OFF_VT); b.add_reg(20, 19, 20); st_ldr(21, ST_VT_FRAME, w=True); b.movz(22, VT_PER_FRAME, w=True); b.mov_imm32(23, VT_L1)
+b.label("vts_lp")
+b.mov_imm32(1, VT_RES); b.add_reg(1, 20, 1); b.ldrb_reg(0, 1, 23); b.cmp_imm(0, 1, w=True); b.bcc("ne", "vts_next")
+b.mov_imm32(1, VT_USED); b.add_reg(1, 20, 1); b.ldr_w_lsl2(0, 1, 23); b.cmp_reg(0, 21, w=True); b.bcc("ne", "vts_next"); b.cbz(21, "vts_next")
+b.mov_imm32(2, VT_L1); b.cmp_reg(23, 2, w=True); b.bcc("hs", "vts_go")
+st_ldr(0, ST_VT_NRES, w=True); b.cmp_imm(0, VT_BUDGET, w=True); b.bcc("lo", "vts_room"); b.bl("vt_evict"); b.cbz(0, "vts_next")
+b.label("vts_room"); st_ldr(0, ST_VT_NRES, w=True); b.add_imm(0, 0, 1, w=True); st_str(0, ST_VT_NRES, w=True)
+b.label("vts_go"); b.mov(0, 23, w=True); b.bl("vt_load")
+b.mov_imm32(1, VT_RES); b.add_reg(1, 20, 1); b.movz(0, 2, w=True); b.strb_reg(0, 1, 23)
+b.sub_imm(22, 22, 1, w=True); b.cbz(22, "vts_done")
+b.label("vts_next")                # 1024..1279, then 0..1023
+b.add_imm(23, 23, 1, w=True); b.mov_imm32(2, VT_L2); b.cmp_reg(23, 2, w=True); b.csel(23, 31, 23, 0, w=True); b.mov_imm32(2, VT_L1); b.cmp_reg(23, 2, w=True); b.bcc("ne", "vts_lp")
+b.label("vts_done")
+b.add_imm(21, 21, 1, w=True); st_str(21, ST_VT_FRAME, w=True)
+b.ldp_post(24, 25, 31, 16); b.ldp_post(22, 23, 31, 16); b.ldp_post(20, 21, 31, 16); b.ldp_post(29, 30, 31, 16)
+b.label("vts_none"); b.ret()
+
+b.label("vt_evict")                # drop the level-0 tile unused for longest (at least 30 frames) -> w0 = 1 if a slot is free now
+b.stp_pre(29, 30, 31, -16)
+b.mov_imm32(1, VT_RES); b.add_reg(1, 20, 1); b.mov_imm32(2, VT_USED); b.add_reg(2, 20, 2); b.movz(3, 0, w=True); b.sub_imm(4, 21, 30, w=True); b.movn(5, 0, w=True)
+b.label("vte_lp"); b.ldrb_reg(0, 1, 3); b.cmp_imm(0, 2, w=True); b.bcc("ne", "vte_n"); b.ldr_w_lsl2(0, 2, 3); b.sub_reg(6, 0, 4, w=True, s=True); b.bcc("ge", "vte_n"); b.mov(4, 0, w=True); b.mov(5, 3, w=True)
+b.label("vte_n"); b.add_imm(3, 3, 1, w=True); b.cmp_imm(3, VT_L1, w=True); b.bcc("ne", "vte_lp")
+b.movz(0, 0, w=True); b.add_imm(31, 5, 1, w=True, s=True); b.bcc("eq", "vte_ret")
+b.movz(0, 1, w=True); b.strb_reg(0, 1, 5); st_ldr(0, ST_VT_NRES, w=True); b.sub_imm(0, 0, 1, w=True); st_str(0, ST_VT_NRES, w=True)
+b.mov(0, 5, w=True); b.bl("vt_addr"); b.mov(9, 1); b.mov(10, 2); b.movz(11, 64, w=True)
+b.label("vte_row"); b.mov(0, 9); b.mov_imm32(1, 12288); b.movz(2, 4); b.movz(8, 233); b.svc(0); b.add_reg(9, 9, 10); b.sub_imm(11, 11, 1, w=True); b.cbnz(11, "vte_row")  # MADV_DONTNEED
+b.movz(0, 1, w=True)
+b.label("vte_ret"); b.ldp_post(29, 30, 31, 16); b.ret()
 
 # =========================================================================
 # load_ext_nrm: Load optional 512x512 P6 PPM tangent-space normal map (--normal <path>)
@@ -2961,7 +3191,15 @@ b.and_reg(3, 14, 2, w=True); b.orr_reg(1, 1, 3, lsl=1, w=True)
 b.movz(2, 2, w=True); b.and_reg(3, 15, 2, w=True); b.orr_reg(1, 1, 3, lsl=1, w=True)
 b.and_reg(3, 14, 2, w=True); b.orr_reg(1, 1, 3, lsl=2, w=True)
 b.add_reg(16, 0, 1, lsl=2)
-b.mov_imm32(0, 0xFF000000)
+b.movz(3, 255, w=True)
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "len_pack")
+# First-person range: blue = height (255 = surface). Move it to alpha and rebuild blue = sqrt(1 - x^2 - y^2).
+b.mov(3, 7, w=True)
+b.load_f32(3, 1.0 / 127.5, tmp_w=0); b.load_f32(4, 1.0, tmp_w=0); b.load_f32(5, 0.0, tmp_w=0); b.load_f32(6, 127.5, tmp_w=0)
+b.scvtf_s_w(0, 5); b.fnmsub(0, 0, 3, 4); b.scvtf_s_w(1, 6); b.fnmsub(1, 1, 3, 4)
+b.fmsub(2, 0, 0, 4); b.fmsub(2, 1, 1, 2); b.fmax(2, 2, 5); b.fsqrt(2, 2); b.fmadd(2, 2, 6, 6); b.fcvtzs_w_s(7, 2)
+b.label("len_pack")
+b.lsl_imm(0, 3, 24, w=True)
 b.orr_reg(0, 0, 5, w=True); b.orr_reg(0, 0, 6, lsl=8, w=True); b.orr_reg(0, 0, 7, lsl=16, w=True)
 b.str_reg(0, 13, 16, w=True)
 b.add_imm(15, 15, 1, w=True); b.b("len_x")
@@ -2992,6 +3230,7 @@ for src_off, dst_off, dst_b in (
     b.mov_imm64(1, dst_off); b.add_reg(1, 19, 1) # x1 = dst base
     b.movz(2, dst_b, w=True)                     # w2 = dst_b
     b.bl("downsample_morton_level")
+for k, off in enumerate((OFF_EXT_ALB, OFF_EXT_MIP1, OFF_EXT_MIP2, OFF_EXT_MIP3, OFF_EXT_MIP4)): b.mov_imm64(0, off); b.add_reg(0, 19, 0); st_str(0, ST_MIPB + 16 + 8 * k)
 b.label("bem_done")
 b.ldp_post(29, 30, 31, 16); b.ret()
 
@@ -3196,6 +3435,7 @@ b.orr_reg(11, 11, 13, lsl=32)          # x11 = (clip << 32) | f_bits
 st_ldr(0, ST_TAA_VALID, w=True); b.cbz(0, "usb_cold")
 st_ldr(1, ST_SKEL_LAST_KEY)
 b.cmp_reg(11, 1, w=False); b.bcc("ne", "usb_pingpong")
+st_ldr(1, ST_VM_DIRTY, w=True); b.cbnz(1, "usb_pingpong")
 # Pose is bit-identical to previous frame -> ZERO LERP, ZERO transpose, ZERO prev-bone skinning!
 st_ldr(0, ST_BONE_CUR_OFF); st_str(0, ST_BONE_PREV_OFF)
 b.movz(0, 0, w=True); st_str(0, ST_SKEL_NEED_PREV, w=True)
@@ -3248,7 +3488,7 @@ b.veor(3, 3, 3)                        # v3 = [0, 0, 0, 0] for 4x4 transpose!
 
 # 5) 4-Wide NEON Per-Joint LERP + 4x4 Column-Major Transpose (48B row-major -> 64B cache-line [col0,col1,col2,colT]!)
 b.label("usb_lerp")
-b.cbz(8, "usb_ret")
+b.cbz(8, "usb_ov")
 b.ldr_q(0, 1, 0); b.ldr_q(1, 1, 16); b.ldr_q(2, 1, 32); b.add_imm(1, 1, 48)
 b.ldr_q(5, 2, 0); b.ldr_q(6, 2, 16); b.ldr_q(7, 2, 32); b.add_imm(2, 2, 48)
 b.vfsub(5, 5, 0); b.vfmla(0, 5, 4)     # v0 = row0 = [m00, m01, m02, tx]
@@ -3263,6 +3503,19 @@ b.vtrn2_2d(8, 6, 8)                    # colT = [ tx,  ty,  tz, 0]
 b.stp_q_post(0, 1, 7, 32)
 b.stp_q_post(2, 8, 7, 32)
 b.sub_imm(8, 8, 1, w=True); b.b("usb_lerp")
+b.label("usb_ov")
+# Lua viewmodel overlay (ADS, sway, recoil): bone' = M * bone. Lives in the bones, so motion vectors stay exact.
+st_str(31, ST_VM_DIRTY, w=True)
+st_ldr(0, ST_VM_ON, w=True); b.cbz(0, "usb_ret"); st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "usb_ret")
+b.add_imm(0, 27, ST_VM_M); b.ldp_q(16, 17, 0, 0); b.ldp_q(18, 19, 0, 32)
+st_ldr(8, ST_SKEL_JOINTS, w=True); st_ldr(7, ST_BONE_CUR_OFF); b.add_reg(7, 19, 7)
+b.label("usb_ov_lp")
+b.ldp_q(0, 1, 7, 0); b.ldp_q(2, 3, 7, 32)
+for c in range(4):
+    b.vfmul_el(4 + c, 16, c, 0); b.vfmla_el(4 + c, 17, c, 1); b.vfmla_el(4 + c, 18, c, 2)
+b.vfadd(7, 7, 19)
+b.stp_q_post(4, 5, 7, 32); b.stp_q_post(6, 7, 7, 32)
+b.sub_imm(8, 8, 1, w=True); b.cbnz(8, "usb_ov_lp")
 b.label("usb_ret")
 b.ret()
 
@@ -3295,6 +3548,12 @@ emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, {
     "ST_MUZZLE_T": ST_MUZZLE_T, "ST_MUZZLE_MAX": ST_MUZZLE_MAX, "ST_ACTION_CLIP": ST_ACTION_CLIP, "ST_ACTION_T": ST_ACTION_T,
     "ST_SKEL_CLIP": ST_SKEL_CLIP, "ST_KEY_MASK": ST_KEY_MASK,
     "ST_HIT_SPARK_T": ST_HIT_SPARK_T, "ST_HIT_X": ST_HIT_X, "ST_HIT_Y": ST_HIT_Y, "ST_HIT_Z": ST_HIT_Z,
+    "ST_LUA_DT": ST_LUA_DT, "ST_NUM_LIGHTS": ST_NUM_LIGHTS,
+    "ST_HUD_TIME": ST_HUD_TIME, "ST_HUD_MAG": ST_HUD_MAG, "ST_HUD_RES": ST_HUD_RES, "ST_HUD_STATS_ON": ST_HUD_STATS_ON,
+    "ST_VM_ON": ST_VM_ON, "ST_VM_DIRTY": ST_VM_DIRTY, "ST_VM_M": ST_VM_M, "ST_FPS_ZOOM": ST_FPS_ZOOM,
+    "ST_DOF_LUA": ST_DOF_LUA, "ST_DOF_ON": ST_DOF_ON, "ST_DOF_FOCUS": ST_DOF_FOCUS,
+    "ST_XH_ALPHA": ST_XH_ALPHA, "ST_XH_GAP": ST_XH_GAP,
+    "ST_HUD_HIT_A": ST_HUD_HIT_A, "ST_HUD_HIT_K": ST_HUD_HIT_K, "ST_HUD_RELOAD": ST_HUD_RELOAD,
 })
 
 # =========================================================================
@@ -3423,11 +3682,11 @@ st_ldr_s(3, ST_SINY);  st_ldr_s(4, ST_COSY)
 b.load_f32(5, 0.92, tmp_w=0); b.fadd(5, 5, 10); b.fmadd(0, 3, 5, 0); b.fmadd(2, 4, 5, 2)
 b.load_f32(5, -0.14, tmp_w=0); b.fadd(1, 1, 5); b.fadd(1, 1, 10)
 b.str_s(0, 10, 0); b.str_s(1, 10, 4); b.str_s(2, 10, 8)
-b.load_f32(5, 10.5, tmp_w=0); b.load_f32(6, 1.0/(10.5*10.5), tmp_w=0); b.str_s(5, 10, 48); b.str_s(6, 10, 12)
+b.load_f32(5, 13.0, tmp_w=0); b.load_f32(6, 1.0/(13.0*13.0), tmp_w=0); b.str_s(5, 10, 48); b.str_s(6, 10, 12)
 # HDR Muzzle RGB: incandescent white-gold <-> fiery amber-orange variance per shot!
-b.load_f32(5, 32.0, tmp_w=0); b.fmul(5, 5, 8); b.str_s(5, 10, 16)
-b.load_f32(5, 14.5, tmp_w=0); b.load_f32(6, 8.5, tmp_w=0); b.fmadd(5, 9, 6, 5); b.fmul(5, 5, 8); b.str_s(5, 10, 20)
-b.load_f32(5, 3.0,  tmp_w=0); b.load_f32(6, 5.5, tmp_w=0); b.fmadd(5, 9, 6, 5); b.fmul(5, 5, 8); b.str_s(5, 10, 24)
+b.load_f32(5, MZ_ROOM * 32.0, tmp_w=0); b.fmul(5, 5, 8); b.str_s(5, 10, 16)
+b.load_f32(5, MZ_ROOM * 16.5, tmp_w=0); b.load_f32(6, MZ_ROOM * 7.0, tmp_w=0); b.fmadd(5, 9, 6, 5); b.fmul(5, 5, 8); b.str_s(5, 10, 20)
+b.load_f32(5, MZ_ROOM * 4.5,  tmp_w=0); b.load_f32(6, MZ_ROOM * 5.0, tmp_w=0); b.fmadd(5, 9, 6, 5); b.fmul(5, 5, 8); b.str_s(5, 10, 24)
 b.load_f32(5, -2.0, tmp_w=0); b.str_s(5, 10, 28)
 b.label("utl_fps_nomuz")
 # Realistic overhead industrial shoothouse HDR bay lights (aligned cleanly under all 10 ceiling LED tubes!)
@@ -3479,11 +3738,15 @@ b.label("utl_proj_start")
 # Apply live Lua dynamic light overrides (light.set_pos / light.set_color) when ST_LUA_ON != 0!
 st_ldr(0, ST_LUA_ON, w=True); b.cbz(0, "utl_no_lua_ov")
 b.mov_imm64(1, OFF_LUA_VM + LUA_LIGHT_OV); b.add_reg(1, 19, 1)
-b.movz(2, 0, w=True) # k = 0..5
+b.movz(2, 0, w=True) # k = 0..ST_NUM_LIGHTS-1
+# Slot 0 doubles as the muzzle flash / impact spark: leave it alone while either one is burning
+st_ldr_s(0, ST_MUZZLE_T); st_ldr_s(1, ST_HIT_SPARK_T); b.fmax(0, 0, 1); b.fcmp_zero(0); b.bcc("le", "utl_lov_lp")
+b.add_imm(1, 1, 48); b.movz(2, 1, w=True)
 b.label("utl_lov_lp")
-b.cmp_imm(2, 6, w=True); b.bcc("hs", "utl_no_lua_ov")
+st_ldr(5, ST_NUM_LIGHTS, w=True); b.cmp_reg(2, 5, w=True); b.bcc("hs", "utl_no_lua_ov")
 b.add_reg(3, 10, 2, lsl=6) # &OFF_LIGHTS[k]
 b.ldr_u(4, 1, 0, w=True); b.cbz(4, "utl_lov_col")
+b.load_f32(0, -2.0, tmp_w=4); b.str_s(0, 3, 28) # Lua lights are omni
 b.ldr_s(0, 1, 4);  b.str_s(0, 3, 0)
 b.ldr_s(0, 1, 8);  b.str_s(0, 3, 4)
 b.ldr_s(0, 1, 12); b.str_s(0, 3, 8)
@@ -3572,7 +3835,7 @@ b.add_imm(6, 6, 1, w=True); b.b("utl_ty")
 b.label("utl_nl")
 b.add_imm(5, 5, 1, w=True); b.b("utl_l")
 
-# 4) Transpose lights [0..7] into 2x 192B 4-Wide SoA Light Blocks at OFF_LIGHTS+512 (+704) + has_spot at +896!
+# 4) Transpose lights [0..19] into 5x 192B 4-Wide SoA Light Blocks at OFF_LIGHTS+1280 + has_spot at +2240!
 # Enables 4-lights-at-once NEON geometry/attenuation/culling in p4q_lights (4x fewer ops, zero scalar stalls!)
 b.label("utl_pack_soa")
 b.movz(16, 0, w=True) # w16 = has_spot (0 = all omni, e.g. Shoothouse!)
@@ -3580,8 +3843,8 @@ b.load_f32(10, -1.0, tmp_w=0)
 b.load_f32(11, 1e30, tmp_w=0)
 b.load_f32(12, -2.0, tmp_w=0)
 b.load_f32(9, 0.0, tmp_w=0)
-for grp in range(2):
-    b.add_imm(2, 10, 512 + grp * 192) # x2 = SoA block base
+for grp in range(MAX_LIGHTS // 4):
+    b.add_imm(2, 10, OFF_L_SOA + grp * 192) # x2 = SoA block base
     for lane in range(4):
         k = grp * 4 + lane
         b.movz(5, k, w=True)
@@ -3597,7 +3860,7 @@ for grp in range(2):
             src_s = 11 if fidx == 3 else (12 if fidx == 7 else 9)
             b.str_s(src_s, 2, fidx * 16 + lane * 4)
         b.label(f"utl_soa_n_{k}")
-b.str_u(16, 10, 896, w=True) # OFF_LIGHTS + 896 = has_spot!
+b.str_u(16, 10, OFF_L_SPOT, w=True) # has_spot!
 
 b.label("utl_done")
 b.ldp_post(29, 30, 31, 16); b.ret()
@@ -4084,6 +4347,8 @@ b.label("tess_next"); b.add_imm(11, 11, 1); b.b("tess_tri")
 
 b.label("tess_done")
 st_str(22, ST_NOODLE_VERTS, w=True); st_str(23, ST_NOODLE_TRIS, w=True)
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "fl_show"); st_ldr(1, ST_ECS_PTR); b.cbnz(1, "fl_done") # first-person scenes bring their own floor (the ECS itself loads later)
+b.label("fl_show")
 b.mov(10, 22)
 b.adr(11, "floor_xs"); b.adr(12, "floor_zs")
 b.mov_imm64(13, OFF_VERTS);  b.add_reg(13, 19, 13)
@@ -4229,6 +4494,8 @@ st_ldr(0, ST_RENDER_W, w=True); st_ldr(1, ST_RENDER_H, w=True)
 st_ldr(2, ST_WIN_W, w=True);    st_ldr(3, ST_WIN_H, w=True)
 b.cmp_reg(2, 3, w=True); b.csel(4, 2, 3, 3, w=True)
 b.scvtf_s_w(5, 4); st_ldr_s(6, ST_FOV_SCALE); b.fmul(5, 5, 6)
+st_ldr_s(6, ST_FPS_ZOOM); b.fcmp_zero(6); b.bcc("le", "rf_zoom_ok"); b.fmul(5, 5, 6)
+b.label("rf_zoom_ok")
 b.scvtf_s_w(6, 0); b.scvtf_s_w(7, 2); b.fdiv(6, 6, 7); b.fmul(6, 5, 6); st_str_s(6, ST_FOCAL_X)
 b.scvtf_s_w(6, 1); b.scvtf_s_w(7, 3); b.fdiv(6, 6, 7); b.fmul(6, 5, 6); st_str_s(6, ST_FOCAL_Y)
 b.scvtf_s_w(6, 0); b.load_f32(7, 0.5); b.fmul(6, 6, 7); st_str_s(6, ST_CX_UNJIT)
@@ -4237,7 +4504,8 @@ b.scvtf_s_w(5, 1); b.fmul(5, 5, 7);                     st_str_s(5, ST_CY_UNJIT)
 # Apply 8-sample Halton(2,3) sub-pixel jitter when TAA is ON (0.0 when --no-taa)
 b.load_f32(0, 0.0); b.load_f32(1, 0.0)
 st_ldr(2, ST_TAA_ON, w=True); b.cbz(2, "rf_jit_set")
-st_ldr(3, ST_TAA_FRAME, w=True); b.movz(4, 7, w=True); b.and_reg(3, 3, 4, w=True)
+st_ldr(3, ST_TAA_FRAME, w=True); st_ldr(4, ST_FPS_ON, w=True); b.lsl_imm(4, 4, 3, w=True); b.add_imm(4, 4, 7, w=True) # 8 phases, 16 in first person
+b.and_reg(3, 3, 4, w=True)
 b.adr(4, "halton_jitter"); b.add_reg(4, 4, 3, lsl=3)
 b.ldr_s(0, 4, 0); b.ldr_s(1, 4, 4)
 b.label("rf_jit_set")
@@ -4271,6 +4539,7 @@ b.label("clr_sm_cnt")
 b.stp_q_post(0, 1, 2, 32); b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "clr_sm_cnt")
 
 b.label("rf_phases")
+b.bl("vt_stream")           # virtual texture: unpack the tiles last frame asked for
 b.bl("update_skel_bones")   # Sub-frame 4-wide NEON bone matrix LERP (< 2 us!)
 b.bl("update_tiled_lights") # 6 Dynamic Point/Spot Lights + 64x64 tile bitmask culling (< 3 us!)
 b.bl("ecs_cull_frustum")    # Shared Physics ECS_BP_SOA -> 256-bit Graphics Frustum Visibility Mask (< 0.4 us!)
@@ -4316,16 +4585,28 @@ st_ldr(0, ST_CAS_AMT, w=True); st_ldr(1, ST_CA_AMT, w=True); b.orr_reg(0, 0, 1, 
 st_ldr(0, ST_DOF_ON, w=True); b.cbnz(0, "rf_swap_a")
 st_ldr(0, ST_FB_PTR); st_ldr(1, ST_DOF_TMP); st_str(1, ST_FB_PTR); st_str(0, ST_DOF_TMP)
 b.label("rf_swap_a")
+st_str(31, ST_AO_EARLY, w=True)
 st_str(31, ST_ANY_VEL, w=True) # cleared before Phase 4; set if any tile has non-zero motion!
 st_ldr(1, ST_NUM_TILES, w=True)
 b.movz(0, 4, w=True); b.bl("dispatch_phase") # Phase 4: L1d V-Buffer (4-Wide NEON) + Baked Floor LUT + PBR
+# Phase 11 pass 0 (FPS range): surface decals + screen-space wet-floor reflections, before TAA so jitter resolves
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "rf_skip_fx0")
+b.bl("fx_prepare")
+st_str(31, ST_FX_PASS, w=True)
+b.bl("vol_prepare"); b.bl("refl_prepare")
+b.mov_imm64(0, OFF_VOL); b.add_reg(0, 19, 0); b.ldr_u(0, 0, 0, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.cmp_imm(0, 0, w=True); b.csel(0, 31, 1, 0, w=True); st_str(0, ST_AO_EARLY, w=True)
+st_ldr(1, ST_NUM_TILES, w=True); b.movz(0, 11, w=True); b.bl("dispatch_phase")
+# Phase 11 pass 2: composite the reflections and the scattered light gathered by pass 0 (both are blurred across tile borders)
+b.movz(0, 2, w=True); st_str(0, ST_FX_PASS, w=True)
+st_ldr(1, ST_NUM_TILES, w=True); b.movz(0, 11, w=True); b.bl("dispatch_phase")
+b.label("rf_skip_fx0")
 
 # Compute Phase 5 Fusion Flags (kills up to THREE 17-core barriers + 33.2 MiB 4K DRAM read!):
 #   - ST_FUSED_GTAO   = 1 iff TAA ON && GTAO ON
 #   - ST_FUSED_BLOOM0 = 1 iff TAA ON && BLOOM ON && DoF OFF (even when MBlur or Muzzle ON! Phase 6 re-extracts ONLY blurred tiles!)
 st_str(31, ST_FUSED_GTAO, w=True); st_str(31, ST_FUSED_BLOOM0, w=True)
 st_ldr(0, ST_TAA_ON, w=True); b.cbz(0, "rf_skip_taa")
-st_ldr(1, ST_GTAO_ON, w=True); st_str(1, ST_FUSED_GTAO, w=True)
+st_ldr(1, ST_GTAO_ON, w=True); st_ldr(2, ST_AO_EARLY, w=True); b.eor_reg(1, 1, 2, w=True); st_str(1, ST_FUSED_GTAO, w=True)
 st_ldr(1, ST_BLOOM_ON, w=True); b.cbz(1, "rf_p5_go")
 st_ldr(1, ST_DOF_ON, w=True); b.cbnz(1, "rf_p5_go")
 b.movz(1, 1, w=True); st_str(1, ST_FUSED_BLOOM0, w=True)
@@ -4347,7 +4628,7 @@ b.label("rf_skip_mb")
 
 # Phase 9: Half-Res GTAO (0-cost barrier skip when already fused inside Phase 5!)
 st_ldr(0, ST_GTAO_ON, w=True); b.cbz(0, "rf_skip_gtao")
-st_ldr(0, ST_FUSED_GTAO, w=True); b.cbnz(0, "rf_skip_gtao")
+st_ldr(0, ST_FUSED_GTAO, w=True); st_ldr(1, ST_AO_EARLY, w=True); b.orr_reg(0, 0, 1, w=True); b.cbnz(0, "rf_skip_gtao")
 st_ldr(1, ST_NUM_TILES, w=True)
 b.movz(0, 9, w=True); b.bl("dispatch_phase")
 b.label("rf_skip_gtao")
@@ -4358,6 +4639,12 @@ st_ldr(1, ST_NUM_TILES, w=True)
 b.movz(0, 8, w=True); b.bl("dispatch_phase")
 b.label("rf_skip_dof")
 
+# Phase 11 pass 1: Lua particles (sparks, shards, smoke, casings) on top of the resolved frame (no TAA ghosting)
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "rf_skip_fx1")
+st_ldr(0, ST_FX_N, w=True); b.cbz(0, "rf_skip_fx1")
+b.movz(0, 1, w=True); st_str(0, ST_FX_PASS, w=True)
+st_ldr(1, ST_NUM_TILES, w=True); b.movz(0, 11, w=True); b.bl("dispatch_phase")
+b.label("rf_skip_fx1")
 # Barrel-Anchored Randomized HDR Muzzle Flash Shader (runs right before Kawase HDR Bloom Stage 0!)
 b.bl("draw_hdr_muzzle_flash")
 
@@ -4640,10 +4927,13 @@ b.load_f32(23, -1.0, tmp_w=0); b.b("p1_fvm_prj")
 b.label("p1_fvm_ok")
 b.fast_rcp(23, 17, 7)
 b.label("p1_fvm_prj")
-# Dedicated AAA viewmodel FOV multiplier (1.50x world focal -> crisp 54-deg gun framing inside wide 108-deg world FOV!)
-b.load_f32(7, 1.50, tmp_w=0)
+# Viewmodel focal relative to the world's (0.975 min(W, H) either way: hands and hall share one lens)
+b.load_f32(7, VM_FOCAL, tmp_w=0)
 b.fmul(1, 15, 28); b.fmul(1, 1, 7); b.fmadd(1, 1, 23, 30)
 b.fmul(2, 16, 29); b.fmul(2, 2, 7); b.fmsub(2, 2, 23, 31)
+st_ldr(0, ST_VM_ON, w=True); b.cbz(0, "p1_fvm_slice"); b.fcmp_zero(23); b.bcc("le", "p1_fvm_slice")
+b.load_f32(7, 1.0 / VM_SLICE, tmp_w=0); b.fmul(23, 23, 7)
+b.label("p1_fvm_slice")
 b.fmul(7, 20, 23)
 b.str_s(1, 12, 0); b.str_s(2, 12, 4); b.str_s(23, 12, 8); b.str_s(7, 12, 12)
 # World position for lighting: rotY(xc, zc, +yaw) + PLR_POS -> (s3=wx, s5=wy, s6=wz) + OFF_WPOS!
@@ -4657,7 +4947,7 @@ b.str_s(3, 0, 0); b.str_s(5, 0, 4); b.str_s(6, 0, 8)
 st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True); b.cbz(0, "p1_fvm_noprev")
 b.fmov_s_s(0, 19); b.dup_s_el(1, 19, 1); b.dup_s_el(2, 19, 2)
 b.load_f32(7, 0.08, tmp_w=0); b.fmax(2, 2, 7)
-b.load_f32(10, 1.50, tmp_w=0)
+b.load_f32(10, VM_FOCAL, tmp_w=0)
 b.fmul(9, 0, 28);  b.fmul(9, 9, 10);  b.fmul(9, 9, 23)
 b.fmul(11, 1, 29); b.fmul(11, 11, 10); b.fmul(11, 11, 23)
 b.fmul(12, 2, 23)
@@ -5689,6 +5979,7 @@ b.add_imm(2, 1, 16); b.ldr_q_reg(1, 21, 2)
 b.dup_4s(2, 0); b.vcmeq_4s(3, 0, 2); b.vcmeq_4s(4, 1, 2); b.vand(3, 3, 4)
 b.uminv_4s(5, 3); b.fmov_w_s(2, 5); b.cbz(2, "p4_sx4_v0")
 st_ldr(2, ST_EXT_TEX_PTR); b.cbz(2, "p4_sx4_v0") # external textured scenes only
+st_ldr(2, ST_FPS_ON, w=True); b.cbnz(2, "p4_sx4_v0") # first person: per-pixel lighting, bilinear normals, parallax
 b.movz(2, 1, w=True); b.str_u(2, 31, SP_MODE8, w=True)
 b.add_reg(16, 4, 9, lsl=2)
 b.adr(17, "p4q_pool")
@@ -5733,6 +6024,9 @@ b.b("p4_tile_done")
 #   Live GPRs: x4=row_off w6=tile_w w7=ly w8=tile_h w9=lx w10=cached tri x11 x13 x16=px byte_off x17=pool x18=dst
 # =========================================================================
 P4Q_POOL = []
+FPS_SUN = (1.55, 1.60, 1.70)  # shadow-casting overhead bay key (cool white)
+ENV_GAIN = 1.6; GLASS_BEND = 1.6; GLASS_GAIN = 3.4; GLASS_BASE = 0.05; GLASS_KD = 0.22   # light probe reflections; light passing through bottles
+FPS_AMB = ((0.20, 0.22), (0.205, 0.235), (0.215, 0.27)) # indoor bounce per channel: (from below, extra from above) - near neutral
 def KV(vd, *vals, fmt="f"):
     raw = struct.pack("<4" + fmt, *vals)
     if raw not in P4Q_POOL: P4Q_POOL.append(raw)
@@ -5748,6 +6042,11 @@ def KB(vd, *vals):
     assert len(raw) == 16
     if raw not in P4Q_POOL: P4Q_POOL.append(raw)
     b.ldr_q(vd, 17, P4Q_POOL.index(raw) * 16)
+def foot(u, v, z, o):
+    """s[o..o+3] = du/dx, du/dy, dv/dx, dv/dy in texels of the 8192 level"""
+    b.ldr_s(o + 4, 24, TC_G + 16); b.ldr_s(o + 5, 24, TC_G + 20)
+    for i, c in ((0, u), (1, v)):
+        for j in (0, 1): b.ldr_s(o + 2 * i + j, 24, TC_G + 8 * i + 4 * j); b.fmsub(o + 2 * i + j, c, o + 4 + j, o + 2 * i + j); b.fmul(o + 2 * i + j, o + 2 * i + j, z)
 def tc_q(vd, off):
     if off % 16 == 0: b.ldr_q(vd, 24, off)
     elif off < 256:   b.ldur_q(vd, 24, off)
@@ -5940,7 +6239,9 @@ b.vushr_4s(7, 4, 16); b.vand(7, 7, 6); b.vmul_4s(7, 7, 5); b.vushr_4s(7, 7, 8); 
 b.vbit(20, 0, 3)
 b.b("p4q_tx_srgb")
 
-b.label("p4q_tx_2k")              # 2048x2048 with Pre-Cached 4x4-Morton Mip Pyramid (0..4, per-tri LOD in TC_MIP!)
+b.label("p4q_tx_2k")
+st_ldr(1, ST_FPS_ON, w=True); b.cbnz(1, "p4q_tx_fps")
+b.label("p4q_tx_2k_go")           # 2048x2048 with Pre-Cached 4x4-Morton Mip Pyramid (0..4, per-tri LOD in TC_MIP!)
 b.ldr_u(1, 24, TC_MIP, w=True); b.cbnz(1, "p4q_tx_mip")
 K(2, 2048.0); b.vfmul(0, 0, 2); b.vfmul(1, 1, 2)
 b.vfcvtms_4s(2, 0); b.vfcvtms_4s(3, 1); KI(4, 2047)
@@ -6054,6 +6355,201 @@ for k, (sx, sy, xb, yb, wx, wy) in enumerate(((28, 30, 26, 24, 8, 9), (29, 30, 2
 b.vushr_4s(22, 20, 16); KI(4, 0xFFFF); b.vand(20, 20, 4); b.vand(21, 21, 4); K(4, 1.0 / (256.0 * 255.0))
 b.b("p4q_tx_sq")
 
+# First-person sampler: parallax occlusion march, then 4-tap bilinear albedo + normal at the triangle's mip level
+MORTON44 = struct.unpack("<4I", bytes(4 * ((x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2) for y in range(4) for x in range(4)))
+POM_STEPS = 8; POM_DEPTH = 0.035  # layers, metres covered by the 8-bit height
+b.label("p4q_tx_fps")
+# Footprint of the group (second lane) as an ellipse in texel space: M M^T = [a b; b c], long axis^2 = larger eigenvalue, short axis^2 = area^2 / long^2.
+b.dup_s_el(9, 0, 1); b.dup_s_el(10, 1, 1); b.dup_s_el(11, 19, 1); foot(9, 10, 11, 2)
+b.fmul(8, 2, 2); b.fmadd(8, 3, 3, 8); b.fmul(9, 2, 4); b.fmadd(9, 3, 5, 9); b.fmul(10, 4, 4); b.fmadd(10, 5, 5, 10)        # a, b, c
+b.fmul(11, 2, 5); b.fmsub(11, 3, 4, 11); b.fmul(11, 11, 11)                                                             # area^2
+b.load_f32(12, 0.5, tmp_w=0); b.fsub(13, 8, 10); b.fmul(13, 13, 12); b.fmul(2, 13, 13); b.fmadd(2, 9, 9, 2); b.fsqrt(2, 2); b.fadd(3, 8, 10); b.fmadd(3, 3, 12, 2) # s3 = long^2
+b.load_f32(4, 1e-9, tmp_w=0); b.fadd(3, 3, 4); b.fdiv(4, 11, 3)                                                          # s4 = short^2
+b.fsub(5, 3, 10); b.fsub(7, 3, 8); b.fcmp(8, 10); b.fcsel(5, 5, 9, 10); b.fcsel(7, 9, 7, 10)                             # long axis (unnormalised): (l - c, b) or (b, l - a)
+b.fmul(12, 5, 5); b.fmadd(12, 7, 7, 12); b.load_f32(13, 1e-20, tmp_w=0); b.fadd(12, 12, 13); b.fdiv(12, 3, 12); b.fsqrt(12, 12); b.fmul(5, 5, 12); b.fmul(7, 7, 12) # times its length
+b.str_s(5, 24, TC_AN); b.str_s(7, 24, TC_AN + 4)
+st_ldr(0, ST_TAA_FRAME, w=True); b.lsr_imm(2, 16, 4, w=True); b.eor_reg(2, 2, 7, w=True); b.lsr_imm(1, 0, 1, w=True); b.eor_reg(1, 1, 2, w=True); b.eor_reg(0, 0, 2, w=True) # w0: checkerboard, flips every frame; w1: every other
+b.movz(2, 1, w=True); b.and_reg(1, 1, 2, w=True); b.and_reg(0, 0, 2, w=True); b.add_reg(5, 1, 0, lsl=1, w=True); b.scvtf_s_w(14, 5)       # s14: phase 0..3 over four frames
+b.load_f32(8, 2.6, tmp_w=2); b.fmul(8, 8, 4); b.fcmp(3, 8); b.movz(2, 0, w=True); b.bcc("le", "p4q_an_n")                  # one tap up to 1.6 : 1
+b.movz(2, 1, w=True)                                                                      # else two; four phases over four frames make them eight
+b.label("p4q_an_n")
+b.str_u(2, 24, TC_AN + 20, w=True); b.movz(5, 1, w=True); b.lsl_reg(5, 5, 2, w=True); b.str_u(5, 24, TC_AN + 16, w=True)
+b.scvtf_s_w(8, 5); b.load_f32(9, 1.0 / 36.0, tmp_w=5); b.fmul(9, 3, 9); b.fmax(4, 4, 9)                                   # up to 6 : 1 stays as sharp as the short axis allows
+b.load_f32(9, 1.0, tmp_w=5); b.fdiv(9, 9, 8); b.str_s(9, 24, TC_AN + 12)                                                 # step
+b.load_f32(11, 0.125, tmp_w=5); b.load_f32(10, 0.25, tmp_w=5)
+b.load_f32(12, 0.5, tmp_w=5); b.fmadd(10, 14, 10, 11); b.fmul(10, 10, 9); b.fsub(10, 10, 12); b.str_s(10, 24, TC_AN + 8)   # first tap at (phase + .5) / 4n - .5
+# level 0..6 = 8192..128 texels: floor(log2 rho - 0.25 (- 0.5)); neighbouring groups and frames alternate, TAA turns that into a blend of two levels
+b.fmov_w_s(1, 4); b.lsl_imm(0, 0, 23, w=True); b.mov_imm32(2, LOD_SHARP); b.sub_reg(1, 1, 2, w=True); b.sub_reg(1, 1, 0, w=True); b.asr_imm(1, 1, 24)
+b.ldr_u(0, 24, TC_VMIN, w=True); b.cmp_reg(1, 0, w=True); b.csel(1, 0, 1, 11, w=True); b.movz(0, 6, w=True); b.cmp_reg(1, 0, w=True); b.csel(1, 0, 1, 12, w=True)
+b.str_u(1, 24, TC_MIP, w=True)                                            # level of this group, read again by the relief and detail steps
+b.adr(2, "vt_mip_table"); b.add_reg(2, 2, 1, lsl=4)
+b.add_imm(5, 27, ST_MIPB); b.add_reg(5, 5, 1, lsl=3); b.ldr_u(5, 5, 0); b.add_imm(3, 5, 128) # x5 = level base, x3 = its normal + height plane
+b.ldr_s(6, 2, 4); b.dup_4s_s(6, 6); b.vfmul(0, 0, 6); b.vfmul(1, 1, 6)   # texel coordinates
+b.ldr_u(0, 2, 8, w=True); b.dup_4s(31, 0); b.ldr_u(0, 2, 12, w=True); b.dup_4s(30, 0) # v31 = wrap mask, v30 = block-row shift
+KV(29, *MORTON44, fmt="I")
+def pom_depth(vd, u, v):
+    """vd = depth 0..1 below the surface at texel (u, v); clobbers v2..v5, x0"""
+    b.vfcvtms_4s(2, u); b.vfcvtms_4s(3, v); b.vand(2, 2, 31); b.vand(3, 3, 31)
+    KI(4, 3); b.vand(5, 2, 4); b.vand(4, 3, 4); b.vshl_4s(4, 4, 2); b.vorr(5, 5, 4); b.vtbl_16b(5, 29, 5); KI(4, 0xFF); b.vand(5, 5, 4)
+    b.vushr_4s(3, 3, 2); b.vushl_4s(3, 3, 30); b.vushr_4s(2, 2, 2); b.vorr(2, 2, 3); b.vshl_4s(3, 2, 1); b.vadd_4s(2, 2, 3); b.vshl_4s(2, 2, 6); b.vadd_4s(5, 5, 2)
+    if IS_N1X: b.sve_ld1w_uxtw(vd, 0, 3, 5)
+    else:
+        for lane in range(4): b.umov_s(0, 5, lane); b.ldr_reg(0, 3, 0, w=True); b.ins_s_w(vd, lane, 0)
+    b.vushr_4s(vd, vd, 24); b.vucvtf_4s(vd, vd); K(4, -1.0 / 255.0); K(5, 1.0); b.vfmla(5, vd, 4); b.vorr(vd, 5, 5)
+KI(28, 0)                                                               # v28 = self-shadow of the relief
+def pom_depth_bl(vd, u, v):
+    """bilinear pom_depth; also clobbers v24..v27"""
+    K(2, 0.5); b.vfsub(24, u, 2); b.vfsub(25, v, 2); b.vfcvtms_4s(26, 24); b.vscvtf_4s(26, 26); b.vfcvtms_4s(27, 25); b.vscvtf_4s(27, 27); b.vfsub(24, 24, 26); b.vfsub(25, 25, 27)  # fractions, corner
+    b.sub_imm(31, 31, 32); b.stp_q(0, 1, 31, 0)
+    pom_depth(0, 26, 27); K(2, 1.0); b.vfadd(26, 26, 2); pom_depth(1, 26, 27); b.vfsub(1, 1, 0); b.vfmla(0, 1, 24)
+    K(2, 1.0); b.vfadd(27, 27, 2); pom_depth(1, 26, 27); K(2, 1.0); b.vfsub(26, 26, 2); pom_depth(vd, 26, 27); b.vfsub(1, 1, vd); b.vfmla(vd, 1, 24)
+    b.vfsub(vd, vd, 0); b.vfmul(vd, vd, 25); b.vfadd(vd, vd, 0); b.ldp_q(0, 1, 31, 0); b.add_imm(31, 31, 32)
+st_ldr(1, ST_NRM_ON, w=True); b.cbz(1, "p4q_pom_done")
+b.ldr_u(1, 24, TC_MIP, w=True); b.cmp_imm(1, 4, w=True); b.bcc("hi", "p4q_pom_done")                     # far surfaces: the normal map carries the relief
+pom_depth(14, 0, 1)
+b.fmaxv_4s(2, 14); b.load_f32(3, 0.004, tmp_w=0); b.fcmp(2, 3); b.bcc("le", "p4q_pom_done") # flat at the surface: nothing to march
+for v, st_f, slot in ((7, ST_PLR_X, SP_PWX), (8, ST_PLR_Y, SP_PWY), (9, ST_PLR_Z, SP_PWZ)):
+    st_ldr_s(v, st_f); b.dup_4s_s(v, v); b.ldr_q(2, 31, slot); b.vfsub(v, v, 2)      # V = eye - P
+tri_interp(10, TC_NX0); tri_interp(11, TC_NY0); tri_interp(12, TC_NZ0)
+b.vfmul(10, 10, 7); b.vfmla(10, 11, 8); b.vfmla(10, 12, 9)               # V.N
+tc_q(2, TC_TX); b.vfmul_el(11, 7, 2, 0); b.vfmla_el(11, 8, 2, 1); b.vfmla_el(11, 9, 2, 2)
+tc_q(3, TC_BX); b.vfmul_el(12, 7, 3, 0); b.vfmla_el(12, 8, 3, 1); b.vfmla_el(12, 9, 3, 2)
+K(2, 1e-3); b.vfmax(10, 10, 2); v_rcp(13, 10, 2)
+K(2, 2.4); b.vfneg(3, 2)                                                 # limit the slide on grazing surfaces
+for v, tc in ((11, TC_PU), (12, TC_PV)):
+    b.vfmul(v, v, 13); b.vfmin(v, v, 2); b.vfmax(v, v, 3)
+    b.ldr_s(4, 24, tc); b.load_f32(5, POM_DEPTH, tmp_w=0); b.fmul(4, 4, 5); b.vfmul(v, v, 6); b.vfmul_el(v, v, 4, 0) # texels for the full depth
+b.vfmul(2, 7, 7); b.vfmla(2, 8, 8); b.vfmla(2, 9, 9); b.fminv_4s(2, 2); b.load_f32(3, 2.2, tmp_w=0); b.fcmp(2, 3); b.bcc("lt", "p4q_pom_near") # closer than 1.5 m
+K(2, 0.004); b.vfcmge(15, 2, 14)                                         # v15 = finished lanes
+b.vorr(13, 14, 14); KI(20, 0); KI(21, 0); K(22, 1.0 / POM_STEPS); KI(23, 0) # v13 = previous gap, v20 = hit depth, v21 = layer, v23 = previous layer
+b.movz(1, POM_STEPS, w=True)
+b.label("p4q_pom_step")
+b.vfadd(21, 21, 22)
+b.vorr(7, 0, 0); b.vfmls(7, 11, 21); b.vorr(8, 1, 1); b.vfmls(8, 12, 21)
+pom_depth(9, 7, 8)
+b.vfsub(9, 9, 21)                                                        # gap = surface depth - ray depth (<= 0: hit)
+KI(2, 0); b.vfcmge(10, 2, 9); b.vbic(10, 10, 15)
+b.vfsub(3, 13, 9); K(4, 1e-4); b.vfmax(3, 3, 4); v_rcp(4, 3, 5); b.vfmul(4, 4, 13); b.vorr(3, 23, 23); b.vfmla(3, 4, 22) # secant
+b.vbit(20, 3, 10); b.vorr(15, 15, 10)
+b.uminv_4s(2, 15); b.fmov_w_s(0, 2); b.cbnz(0, "p4q_pom_hit")
+b.vorr(13, 9, 9); b.vorr(23, 21, 21)
+b.sub_imm(1, 1, 1, w=True); b.cbnz(1, "p4q_pom_step")
+b.label("p4q_pom_hit")
+b.b("p4q_pom_slide")
+b.label("p4q_pom_near")
+pom_depth_bl(14, 0, 1)
+K(2, 0.004); b.vfcmge(15, 2, 14)                                         # v15 = finished lanes
+b.vorr(13, 14, 14); KI(20, 0); KI(21, 0); K(22, 1.0 / POM_STEPS); KI(23, 0) # v13 = previous gap, v20 = hit depth, v21 = layer, v23 = previous layer
+b.movz(1, POM_STEPS, w=True)
+b.label("p4q_pomn_step")
+b.vfadd(21, 21, 22)
+b.vorr(7, 0, 0); b.vfmls(7, 11, 21); b.vorr(8, 1, 1); b.vfmls(8, 12, 21)
+pom_depth_bl(9, 7, 8)
+b.vfsub(9, 9, 21)                                                        # gap = surface depth - ray depth (<= 0: hit)
+KI(2, 0); b.vfcmge(10, 2, 9); b.vbic(10, 10, 15)
+b.vfsub(3, 13, 9); K(4, 1e-4); b.vfmax(3, 3, 4); v_rcp(4, 3, 5); b.vfmul(4, 4, 13); b.vorr(3, 23, 23); b.vfmla(3, 4, 22) # secant
+b.vbit(20, 3, 10); b.vorr(15, 15, 10)
+b.uminv_4s(2, 15); b.fmov_w_s(0, 2); b.cbnz(0, "p4q_pomn_hit")
+b.vorr(13, 9, 9); b.vorr(23, 21, 21)
+b.sub_imm(1, 1, 1, w=True); b.cbnz(1, "p4q_pomn_step")
+b.label("p4q_pomn_hit")
+b.label("p4q_pom_slide")
+b.vfmls(0, 11, 20); b.vfmls(1, 12, 20)
+# towards the light: anything between the point and the open surface that stands higher than the ray throws a shadow
+tri_interp(10, TC_NX0); tri_interp(11, TC_NY0); tri_interp(12, TC_NZ0)
+v_dot_k(13, 10, 11, 12, 0.16032, 0.96193, -0.22044, 2); K(2, 0.24); b.vfmax(13, 13, 2); v_rcp(14, 13, 2)
+KV(2, 0.16032, 0.96193, -0.22044, 0.0)
+for vt, tcb, tcp in ((11, TC_TX, TC_PU), (12, TC_BX, TC_PV)):
+    tc_q(3, tcb); b.vfmul(3, 3, 2); b.dup_s_el(4, 3, 1); b.dup_s_el(5, 3, 2); b.fadd(3, 3, 4); b.fadd(3, 3, 5)
+    b.ldr_s(4, 24, tcp); b.load_f32(5, POM_DEPTH, tmp_w=0); b.fmul(4, 4, 5); b.fmul(3, 3, 4); b.vfmul_el(vt, 14, 3, 0); b.vfmul(vt, vt, 6)   # texels per unit of depth climbed
+b.vorr(21, 20, 20); K(22, 0.2); b.vfmul(22, 22, 20); KI(15, 0)              # v21 = ray depth, v22 = climb per step
+for k in range(4):
+    b.vfsub(21, 21, 22); b.vfsub(10, 20, 21); b.vorr(7, 0, 0); b.vfmla(7, 11, 10); b.vorr(8, 1, 1); b.vfmla(8, 12, 10)
+    pom_depth(9, 7, 8); b.vfsub(9, 21, 9); b.vfmax(15, 15, 9)
+K(2, 9.0); b.vfmul(28, 15, 2); K(2, 1.0); b.vfmin(28, 28, 2)
+b.label("p4q_pom_done")
+# 1 or 2 bilinear taps along the long axis of the footprint, kept inside the triangle's UV box (neighbours in the atlas never bleed in)
+b.sub_imm(31, 31, 160); b.stp_q(0, 1, 31, 0); b.stp_q(28, 31, 31, 32); b.stp_q(30, 6, 31, 64); KI(2, 0); b.stp_q(2, 2, 31, 96); b.stp_q(2, 2, 31, 128)
+b.label("p4q_an_tap")
+b.ldp_q(0, 1, 31, 0); b.ldp_q(28, 31, 31, 32); b.ldp_q(30, 6, 31, 64); KV(29, *MORTON44, fmt="I")
+b.ldr_q(2, 24, TC_AN); b.dup_s_el(3, 2, 2); K(4, 1.0 / 8192.0); b.fmul(3, 3, 4); b.vfmul_el(3, 6, 3, 0); b.vfmla_el(0, 3, 2, 0); b.vfmla_el(1, 3, 2, 1)
+b.ldr_q(4, 24, TC_BOX); b.vfmul(4, 4, 6)
+for v, lo in ((0, 0), (1, 2)): b.dup_4s_el(5, 4, lo); b.vfmax(v, v, 5); b.dup_4s_el(5, 4, lo + 1); b.vfmin(v, v, 5)
+K(2, 0.5); b.vfsub(0, 0, 2); b.vfsub(1, 1, 2)
+b.vfcvtms_4s(2, 0); b.vfcvtms_4s(3, 1)
+b.vscvtf_4s(6, 2); b.vfsub(0, 0, 6); b.vscvtf_4s(6, 3); b.vfsub(1, 1, 6); K(6, 16.0)
+b.vfmul(0, 0, 6); b.vfcvtzs(0, 0); b.vfmul(1, 1, 6); b.vfcvtzs(1, 1)     # fx, fy in 1/16
+KI(6, 1); b.vadd_4s(7, 3, 6); b.vadd_4s(6, 2, 6); b.vand(6, 6, 31); b.vand(7, 7, 31); b.vand(2, 2, 31); b.vand(3, 3, 31)
+KI(5, 16); b.vsub_4s(8, 5, 0); b.vsub_4s(9, 5, 1)
+KI(4, 3); b.vorr(13, 29, 29)
+b.vushr_4s(24, 3, 2); b.vushl_4s(24, 24, 30); b.vushr_4s(25, 7, 2); b.vushl_4s(25, 25, 30)
+b.vushr_4s(26, 2, 2); b.vushr_4s(27, 6, 2)
+b.vand(28, 2, 4); b.vand(29, 6, 4)
+b.vand(30, 3, 4); b.vshl_4s(30, 30, 2); b.vand(31, 7, 4); b.vshl_4s(31, 31, 2)
+for k, (sx, sy, xb, yb, wx, wy) in enumerate(((28, 30, 26, 24, 8, 9), (29, 30, 27, 24, 0, 9), (28, 31, 26, 25, 8, 1), (29, 31, 27, 25, 0, 1))):
+    b.vorr(10, sx, sy); b.vtbl_16b(10, 13, 10); KI(5, 0xFF); b.vand(10, 10, 5)
+    b.vorr(4, xb, yb); b.vshl_4s(5, 4, 1); b.vadd_4s(4, 4, 5); b.vshl_4s(4, 4, 6); b.vadd_4s(10, 10, 4)
+    if IS_N1X:
+        b.sve_ld1w_uxtw(11, 0, 5, 10); b.sve_ld1w_uxtw(15, 0, 3, 10)
+        if k == 0: b.add_imm(2, 5, 64); b.sve_ld1w_uxtw(14, 0, 2, 10)
+    else:
+        for lane in range(4):
+            b.umov_s(0, 10, lane); b.add_reg(2, 5, 0); b.add_reg(1, 3, 0)
+            b.emit(0x0D408000 | (lane >> 1 << 30) | ((lane & 1) << 12) | (2 << 5) | 11, "ld1 {{v11.s}}[%d], [x2]" % lane); b.emit(0x0D408000 | (lane >> 1 << 30) | ((lane & 1) << 12) | (1 << 5) | 15, "ld1 {{v15.s}}[%d], [x1]" % lane)
+            if k == 0: b.add_imm(2, 2, 64); b.emit(0x0D408000 | (lane >> 1 << 30) | ((lane & 1) << 12) | (2 << 5) | 14, "ld1 {{v14.s}}[%d], [x2]" % lane)
+    b.vmul_4s(12, wx, wy); KI(5, 0x00FF00FF)
+    for src, rb, ga in ((11, 20, 21), (15, 22, 23)):
+        b.vand(4, src, 5); b.vushr_4s(src, src, 8); b.vand(src, src, 5)
+        op = b.vmul_4s if k == 0 else b.vmla_4s
+        op(rb, 4, 12); op(ga, src, 12)
+b.ldr_u(0, 24, TC_AN + 20, w=True); b.cbz(0, "p4q_an_1")
+b.movn(1, 0, w=True); b.lsr_imm(1, 1, 16, w=True); b.emit(0x1AC02400 | (0 << 16) | (1 << 5) | 1, "lsr w1, w1, w0"); b.orr_reg(1, 1, 1, lsl=16, w=True); b.dup_4s(4, 1); b.sub_reg(0, 31, 0, w=True); b.dup_4s(6, 0)
+b.ldp_q(8, 9, 31, 96); b.ldp_q(10, 11, 31, 128)
+for v, acc in ((20, 8), (21, 9), (22, 10), (23, 11)): b.vushl_4s(v, v, 6); b.vand(v, v, 4); b.vadd_4s(v, v, acc)
+b.stp_q(20, 21, 31, 96); b.stp_q(22, 23, 31, 128)
+b.ldr_s(2, 24, TC_AN + 8); b.ldr_s(3, 24, TC_AN + 12); b.fadd(2, 2, 3); b.str_s(2, 24, TC_AN + 8)
+b.ldr_u(0, 24, TC_AN + 16, w=True); b.sub_imm(0, 0, 1, w=True); b.str_u(0, 24, TC_AN + 16, w=True); b.cbnz(0, "p4q_an_tap")
+b.label("p4q_an_1"); KI(5, 0x00FF00FF)
+b.vushr_4s(22, 22, 8); b.vand(22, 22, 5); b.vbic(23, 23, 5); b.vorr(15, 22, 23)  # filtered normal, repacked to bytes
+b.vushr_4s(22, 20, 16); KI(4, 0xFFFF); b.vand(20, 20, 4); b.vand(21, 21, 4)
+b.ldp_q(0, 1, 31, 0); b.ldr_q(28, 31, 32); b.add_imm(31, 31, 160)
+# --- detail layer: a second tile at 4x density (grain, fibre, scratches, weave) for surfaces within arm's reach.
+#     Its number sits in the low three bits of the metal channel, texels are (tone, normal x, normal y), 128 = neutral.
+b.ldr_u(1, 24, TC_MIP, w=True); b.cmp_imm(1, 2, w=True); b.bcc("hi", "p4q_det_done")
+b.vushr_4s(6, 14, 16); KI(2, 7); b.vand(6, 6, 2); KI(3, 5); b.vcmhi_4s(7, 3, 6); b.vand(6, 6, 7)   # v6 = tile 1..4 (0 = none)
+b.umaxv_4s(2, 6); b.fmov_w_s(0, 2); b.cbz(0, "p4q_det_done")
+for v, st_f, slot in ((7, ST_PLR_X, SP_PWX), (8, ST_PLR_Y, SP_PWY), (9, ST_PLR_Z, SP_PWZ)):
+    st_ldr_s(v, st_f); b.dup_4s_s(v, v); b.ldr_q(2, 31, slot); b.vfsub(v, v, 2)
+tri_interp(10, TC_NX0); tri_interp(11, TC_NY0); tri_interp(12, TC_NZ0)
+b.vfmul(10, 10, 7); b.vfmla(10, 11, 8); b.vfmla(10, 12, 9); b.vfabs(10, 10); K(2, 0.02); b.vfmax(10, 10, 2) # V.N
+b.vfmul(11, 7, 7); b.vfmla(11, 8, 8); b.vfmla(11, 9, 9); v_rcp(12, 10, 2); b.vfmul(11, 11, 12)               # d / cos
+b.ldr_s(2, 24, TC_PU); b.load_f32(3, 2048.0 * DETAIL_X * 0.62, tmp_w=0); b.fmul(2, 2, 3); st_ldr_s(3, ST_FOCAL_Y); b.fdiv(2, 2, 3) # detail texels per pixel
+b.vfmul_el(11, 11, 2, 0); K(12, 2.0); b.vfsub(12, 12, 11); K(2, 1.0); b.vfmin(12, 12, 2); KI(2, 0); b.vfmax(12, 12, 2)        # v12 = fade: full below 1, gone at 2
+b.fmaxv_4s(2, 12); b.fcmp_zero(2); b.bcc("le", "p4q_det_done")
+b.adr(2, "vt_mip_table"); b.ldr_u(1, 24, TC_MIP, w=True); b.add_reg(2, 2, 1, lsl=4); b.ldr_s(2, 2, 0); b.vfmul_el(0, 0, 2, 0); b.vfmul_el(1, 1, 2, 0); b.mov_imm64(5, OFF_EXT_ALB); b.add_reg(5, 19, 5); b.vfcvtms_4s(0, 0); b.vfcvtms_4s(1, 1); KI(2, 255); b.vand(0, 0, 2); b.vand(1, 1, 2)
+KI(2, 1); b.vsub_4s(3, 6, 2)
+KI(4, 0); b.vsmax_4s(3, 3, 4); b.vand(4, 3, 2); b.vushr_4s(5, 3, 1); b.vshl_4s(4, 4, 8); b.vshl_4s(5, 5, 8); KI(2, 1024); b.vorr(4, 4, 2); b.vorr(5, 5, 2); b.vadd_4s(0, 0, 4); b.vadd_4s(1, 1, 5)
+KV(29, *MORTON44, fmt="I"); KI(4, 3); b.vand(2, 0, 4); b.vand(3, 1, 4); b.vshl_4s(3, 3, 2); b.vorr(2, 2, 3); b.vtbl_16b(2, 29, 2); KI(4, 0xFF); b.vand(2, 2, 4)
+b.vushr_4s(3, 1, 2); b.vshl_4s(3, 3, 9); b.vushr_4s(4, 0, 2); b.vorr(3, 3, 4); b.vshl_4s(4, 3, 1); b.vadd_4s(3, 3, 4); b.vshl_4s(3, 3, 6); b.vadd_4s(2, 2, 3)
+for lane in range(4): b.umov_s(0, 2, lane); b.ldr_reg(0, 5, 0, w=True); (b.fmov_s_w(7, 0) if lane == 0 else b.ins_s_w(7, lane, 0))
+KI(4, 0xFF); K(5, 128.0)
+KI(3, 0); b.vcmhi_4s(6, 6, 3); b.vand(12, 12, 6)
+b.vand(8, 7, 4); b.vushr_4s(9, 7, 8); b.vand(9, 9, 4); b.vushr_4s(10, 7, 16); b.vand(10, 10, 4)
+for v in (8, 9, 10): b.vucvtf_4s(v, v); b.vfsub(v, v, 5); b.vfmul(v, v, 12)
+K(2, 1.55 / 128.0); K(3, 1.0); b.vfmla(3, 8, 2)                                                       # tone, applied to linearised-by-squaring albedo
+for v in (20, 21, 22): b.vucvtf_4s(v, v); b.vfmul(v, v, 3); b.vfcvtzs(v, v)
+b.vand(2, 15, 4); b.vushr_4s(3, 15, 8); b.vand(3, 3, 4); b.vucvtf_4s(2, 2); b.vucvtf_4s(3, 3); b.vfadd(2, 2, 9); b.vfadd(3, 3, 10)
+K(9, 255.0); KI(10, 0)
+for v in (2, 3): b.vfmin(v, v, 9); b.vfmax(v, v, 10); b.vfcvtzs(v, v)
+KI(4, 0xFFFF); b.vbic(15, 15, 4); b.vshl_4s(3, 3, 8); b.vorr(15, 15, 2); b.vorr(15, 15, 3)
+b.label("p4q_det_done")
+b.fmaxv_4s(2, 28); b.fcmp_zero(2); b.bcc("le", "p4q_nosh")
+K(2, 1.0); K(3, 0.46); b.vfmls(2, 28, 3)
+for v in (20, 21, 22): b.vucvtf_4s(v, v); b.vfmul(v, v, 2); b.vfcvtzs(v, v)
+b.label("p4q_nosh")
+K(4, 1.0 / (256.0 * 255.0))
+b.b("p4q_tx_sq")
+
 b.label("p4q_tx_proc")            # procedural 256x256 material set (obj_id & 1)
 K(2, 256.0); b.vfmul(0, 0, 2); b.vfmul(1, 1, 2); b.vfcvtms_4s(0, 0); b.vfcvtms_4s(1, 1)
 KI(2, 255); b.vand(0, 0, 2); b.vand(1, 1, 2); v_morton(2, 0, 1, 6, 3, 4, False)
@@ -6091,7 +6587,7 @@ b.label("p4q_nobump")
 v_norm3_fast(26, 27, 28)
 st_ldr(1, ST_NRM_ON, w=True); b.cbz(1, "p4q_tbn_done"); st_ldr(1, ST_EXT_TEX_PTR); b.cbz(1, "p4q_tbn_done")
 # Early-skip ALL 24 TBN + rsqrt instructions when all 4 lanes have flat normal (0xFFFF8080)!
-KI(0, 0xFFFF8080); b.vcmeq_4s(0, 15, 0); b.uminv_4s(1, 0); b.fmov_w_s(1, 1); b.cbnz(1, "p4q_tbn_done")
+KI(0, 0x00FFFFFF); b.vand(0, 15, 0); KI(1, 0x00FF8080); b.vcmeq_4s(0, 0, 1); b.uminv_4s(1, 0); b.fmov_w_s(1, 1); b.cbnz(1, "p4q_tbn_done")
 K(7, 2.0 / 255.0); K(5, 1.0)
 for v, sh in ((8, 0), (9, 8), (10, 16)): v_byte(v, 15, sh, 7, 6); b.vfsub(v, v, 5)
 K(5, 0.25); b.vfmax(10, 10, 5)
@@ -6113,6 +6609,16 @@ b.fmaxv_4s(1, 14); b.fcmp_zero(1); b.bcc("gt", "p4q_do_pcf")
 KI(15, 0); b.b("p4q_pcf_done")
 b.label("p4q_do_pcf")
 K(0, 1.0); b.vfsub(0, 0, 14); K(1, 0.055); K(13, 0.022); b.vfmla(13, 0, 1) # slope bias
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4q_bias_ok")                       # hall: 3.3 cm texels and a near-vertical key, walls need the true tangent
+tri_interp(0, TC_NX0); tri_interp(1, TC_NY0); tri_interp(2, TC_NZ0); v_dot_k(3, 0, 1, 2, 0.16032, 0.96193, -0.22044, 4) # of the true surface: a bumpy bias frays the shadow edge
+K(0, 0.12); b.vfmax(0, 0, 3); v_rcp(1, 0, 2); b.vfmul(1, 1, 1); K(0, -0.999); b.vfadd(1, 1, 0); b.vfsqrt(1, 1); K(0, 0.052); K(13, 0.018); b.vfmla(13, 1, 0)
+for i, (n0, n1, n2) in enumerate(((TC_NX0, TC_NX1, TC_NX2), (TC_NZ0, TC_NZ1, TC_NZ2))):
+    b.ldr_s(4, 24, n0); b.ldr_s(5, 24, n1); b.ldr_s(6, 24, n2); b.fsub(5, 5, 4); b.fsub(6, 6, 4); b.fabs(5, 5); b.fabs(6, 6); b.fmax(5, 5, 6)
+    if i == 0: b.fmov_s_s(7, 5)
+    else: b.fadd(7, 7, 5)
+b.load_f32(4, 0.2, tmp_w=0); b.fcmp(7, 4); b.bcc("lt", "p4q_bias_ok")       # flat or finely tessellated: fine as it is
+K(4, 0.30); b.vfcmgt(4, 4, 3); K(5, 0.8); b.vand(4, 4, 5); b.vfmax(13, 13, 4)
+b.label("p4q_bias_ok")
 b.bl("p4q_shadow")
 st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4q_pcf_done")
 b.vfcmgt_z(0, 14); b.vand(15, 15, 0)                                    # FPS: back-facing lanes are self-shadowed
@@ -6120,6 +6626,9 @@ b.label("p4q_pcf_done")
 b.vfmul(14, 14, 15)                                                     # v14 = NdotL * vis
 K(0, 0.5); b.vorr(7, 0, 0); b.vfmla(7, 27, 0)                           # v7 = hemi
 for v, alo, aspan in ((10, 0.13, 0.38), (11, 0.15, 0.42), (12, 0.22, 0.56)): K(v, alo); K(1, aspan); b.vfmla(v, 7, 1) # v10..v12 = amb
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4q_amb_ok")
+for v, (alo, aspan) in zip((10, 11, 12), FPS_AMB): K(v, alo); K(1, aspan); b.vfmla(v, 7, 1)
+b.label("p4q_amb_ok")
 K(0, 0.68); K(1, 0.32); b.vfmla(1, 15, 0); b.vorr(15, 1, 1)             # v15 = ibl_occ
 
 # 6) View vector -> NdotV (v13), R (v16..v18), NdotH (v9)
@@ -6163,6 +6672,28 @@ b.vfsub(0, 3, 24); b.vfmul(0, 0, 0); b.vfmul(9, 9, 0)                   # roughn
 K(0, 0.08); b.vfcmgt(13, 0, 25); K(0, 0.62); b.vfcmgt(0, 24, 0); b.vand(13, 13, 0)
 b.ldr_q(0, 31, SP_MASK); b.vbic(0, 0, 13); b.umaxv_4s(0, 0); b.fmov_w_s(0, 0); b.cbz(0, "p4q_env_ok")
 
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4q_hdri")
+def env_tap(rgh):
+    """Light probe along (v16, v17, v18) at roughness v[rgh] -> v0, v1, v3. The texel and the level are picked at random around the exact spot;
+    TAA averages that into a trilinear lookup. Clobbers v2, v7, v16..v18, v29..v31, x0..x2"""
+    st_ldr(0, ST_TAA_FRAME, w=True); b.lsr_imm(1, 16, 4, w=True); b.add_reg(0, 0, 1, w=True); b.add_reg(0, 0, 7, lsl=1, w=True); b.movz(1, 3, w=True); b.and_reg(0, 0, 1, w=True); b.adr(1, "env_jit"); b.add_reg(1, 1, 0, lsl=5); b.ldr_q(30, 1, 0); b.ldr_q(31, 1, 16)
+    b.vfabs(0, 16); b.vfabs(1, 18); b.vfmin(2, 0, 1); b.vfmax(3, 0, 1); K(7, 1e-6); b.vfadd(3, 3, 7); b.vfcmgt(0, 0, 1); b.vfrecpe(7, 3); b.vfmul(2, 2, 7)
+    K(1, 1.0); b.vfsub(3, 2, 1); K(7, 0.125); K(1, -0.03415); b.vfmla(7, 3, 1); b.vfmul(2, 2, 7); K(3, 0.25); b.vfsub(3, 3, 2); b.vbit(2, 3, 0)
+    K(1, 0.5); b.vfsub(3, 1, 2); b.vfcmlt_z(0, 18); b.vbit(2, 3, 0); b.vfneg(3, 2); b.vfcmlt_z(0, 16); b.vbit(2, 3, 0)
+    b.vfadd(2, 2, 1); b.vfadd(2, 2, 1); K(3, 256.0); b.vfmul(2, 2, 3); b.vfadd(2, 2, 30); b.vfcvtms_4s(2, 2); KI(3, 255); b.vand(2, 2, 3)           # column
+    b.vfadd(1, 1, 1); b.vfsub(1, 1, 17); K(3, 64.0); b.vfmul(1, 1, 3); b.vfadd(1, 1, 31); b.vfcvtms_4s(1, 1); KI(3, 0); b.vsmax_4s(1, 1, 3); KI(7, 127); b.vsmin_4s(1, 1, 7); b.vshl_4s(1, 1, 8); b.vorr(2, 2, 1) # row
+    K(0, 0.08); b.vfsub(0, rgh, 0); K(1, 1.0 / 0.22); b.vfmul(0, 0, 1); b.vfadd(0, 0, 30); K(1, 0.5); b.vfadd(0, 0, 1); b.vfcvtms_4s(0, 0); b.vsmax_4s(0, 0, 3); KI(7, 3); b.vsmin_4s(0, 0, 7); b.vshl_4s(0, 0, 15); b.vorr(2, 2, 0) # level
+    b.mov_imm64(1, OFF_ENV); b.add_reg(1, 19, 1)
+    if IS_N1X:
+        b.vshl_4s(2, 2, 4); b.sve_ld1w_uxtw(0, 0, 1, 2); b.add_imm(0, 1, 4); b.sve_ld1w_uxtw(1, 0, 0, 2); b.add_imm(0, 1, 8); b.sve_ld1w_uxtw(3, 0, 0, 2)
+    else:
+        for lane, v in enumerate((0, 1, 3, 7)): b.umov_s(0, 2, lane); b.add_reg(0, 1, 0, lsl=4); b.ldr_q(v, 0, 0)
+        b.vtrn1_4s(16, 0, 1); b.vtrn2_4s(17, 0, 1); b.vtrn1_4s(18, 3, 7); b.vtrn2_4s(2, 3, 7); b.vtrn1_2d(0, 16, 18); b.vtrn1_2d(1, 17, 2); b.vtrn2_2d(3, 16, 18)
+env_tap(24)
+K(2, ENV_GAIN); b.vfmul(0, 0, 2); b.vfmul(1, 1, 2); b.vfmul(3, 3, 2); b.b("p4q_env_mix")
+b.align(16)
+b.label("env_jit")
+for q_ in ((0, 2, 3, 1), (3, 1, 0, 2), (1, 3, 2, 0), (2, 0, 1, 3)): b.data(struct.pack("<8f", *[(k + .5) / 4 - .5 for k in q_], *[((k * 2 + 1) % 4 + .5) / 4 - .5 for k in q_[::-1]]), "jitter")
 b.label("p4q_hdri")               # 4x equirect HDRI taps along R (branchless octant atan2)
 b.vfabs(0, 16); b.vfabs(1, 18)
 b.vfmin(2, 0, 1); b.vfmax(3, 0, 1); K(7, 1e-6); b.vfadd(3, 3, 7)
@@ -6186,8 +6717,12 @@ else:
     for lane, v in enumerate((0, 1, 3, 7)): b.umov_s(0, 2, lane); b.add_reg(0, 1, 0, lsl=4); b.ldr_q(v, 0, 0)
     b.vtrn1_4s(16, 0, 1); b.vtrn2_4s(17, 0, 1); b.vtrn1_4s(18, 3, 7); b.vtrn2_4s(2, 3, 7)
     b.vtrn1_2d(0, 16, 18); b.vtrn1_2d(1, 17, 2); b.vtrn2_2d(3, 16, 18)      # RGB0 AoS -> SoA
+b.label("p4q_env_mix")
 b.vbif(4, 0, 13); b.vbif(5, 1, 13); b.vbif(6, 3, 13)                    # keep the proxy on matte lanes
 b.label("p4q_env_ok")
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4q_kd_ok"); K(0, 5.5 / 255.0); b.vfcmgt(0, 25, 0); K(1, 6.5 / 255.0); b.vfcmgt(1, 1, 25); b.vand(0, 0, 1); K(1, 1.0); K(2, GLASS_KD); b.vbit(1, 2, 0) # glass scatters little
+for a_ in (20, 21, 22): b.vfmul(a_, a_, 1)
+b.label("p4q_kd_ok")
 
 # 7) PBR combine: v4..v6 = env -> linear HDR RGB
 K(23 + 6, 1.0)                                                          # v29 = 1.0
@@ -6197,11 +6732,12 @@ b.vfmul(15, 23, 15)                                                     # v15 = 
 K(0, 0.48); b.vfmul(14, 14, 0)                                          # v14 = 0.48 * NdotL*vis
 b.vfsub(16, 29, 25); K(0, 0.04); b.vfmul(17, 16, 0)                     # v16 = 1-metal, v17 = 0.04 (1-metal)
 b.vfsub(18, 29, 19); K(0, 1.8); b.vfmul(19, 19, 0)                      # v18 = 1-r^2, v19 = 1.8 r^2
+st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4q_split_ok"); K(18, 1.0); KI(19, 0); b.label("p4q_split_ok")  # the probe levels are blurred already
 if IS_N1X:
     # Hoist sun RGB ONCE before the 3-channel PBR combine (kills 3x ST_FPS_ON loads + 3x branches per quad!)
     KV(7, 5.2, 4.0, 2.7, 0.0)
     st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4q_sun_ok")
-    KV(7, 2.1, 2.0, 1.85, 0.0)
+    KV(7, *FPS_SUN, 0.0)
     b.label("p4q_sun_ok")
     for ch_i, (ve, va, vb, sp_da, sp_od) in enumerate((
         (4, 10, 20, SP_DALB_R, SP_ODEL_R),
@@ -6221,9 +6757,9 @@ if IS_N1X:
         b.label(f"p4q_pbr4_{ve}")
 else:
     for ve, va, vb, sun, sun_fps, sp_da, sp_od in (
-        (4, 10, 20, 5.2, 2.1, SP_DALB_R, SP_ODEL_R),
-        (5, 11, 21, 4.0, 2.0, SP_DALB_G, SP_ODEL_G),
-        (6, 12, 22, 2.7, 1.85, SP_DALB_B, SP_ODEL_B),
+        (4, 10, 20, 5.2, FPS_SUN[0], SP_DALB_R, SP_ODEL_R),
+        (5, 11, 21, 4.0, FPS_SUN[1], SP_DALB_G, SP_ODEL_G),
+        (6, 12, 22, 2.7, FPS_SUN[2], SP_DALB_B, SP_ODEL_B),
     ):
         b.vfmul(0, ve, 18); b.vfmla(0, va, 19)                              # env_s
         b.vorr(1, 17, 17); b.vfmla(1, vb, 25)                               # F0
@@ -6244,10 +6780,15 @@ else:
 # 8) HDR emissive: glossy bright LEDs (+3.2 Alb), crimson tail-lights (+1.35 Alb), soldier visor
 st_ldr(1, ST_EMISSIVE_ON, w=True); b.cbz(1, "p4q_no_em")
 KI(2, 0)                                                                # v2 = lanes already matched
-K(0, 0.18); b.vfcmge(0, 0, 24); b.umaxv_4s(1, 0); b.fmov_w_s(1, 1); b.cbz(1, "p4q_em_visor")
-b.vfadd(1, 20, 21); b.vfadd(1, 1, 22); K(2, 2.0); b.vfcmge(1, 1, 2); b.vand(1, 1, 0) # rule 1
+K(0, 0.18); b.vfcmge(0, 0, 24); st_ldr(1, ST_FPS_ON, w=True); b.cbz(1, "p4q_em_all"); K(1, 5.5 / 255.0); b.vfcmgt(1, 25, 1); b.vbic(0, 0, 1); b.label("p4q_em_all") # glass is not a lamp
+b.umaxv_4s(1, 0); b.fmov_w_s(1, 1); b.cbz(1, "p4q_em_visor")
+b.vfadd(1, 20, 21); b.vfadd(1, 1, 22); K(2, 2.0); K(3, 5.5)
+st_ldr(1, ST_FPS_ON, w=True); b.cbz(1, "p4q_em_gain")
+K(2, 1.05); K(7, 5.9); K(3, 0.55); b.vfmla(3, 22, 7)                       # indoor practicals: strips burn white, lanterns keep their amber
+b.label("p4q_em_gain")
+b.vfcmge(1, 1, 2); b.vand(1, 1, 0); b.vand(8, 3, 1)                     # rule 1, v8 = its gain
 K(2, 0.55); b.vfcmge(2, 20, 2); K(3, 0.035); b.vfcmge(3, 3, 21); b.vand(2, 2, 3); b.vand(2, 2, 0); b.vbic(2, 2, 1) # rule 2
-K(3, 5.5); b.vand(3, 3, 1); K(7, 1.35); b.vand(7, 7, 2); b.vorr(3, 3, 7); b.vorr(2, 2, 1)
+K(7, 1.35); b.vand(7, 7, 2); b.vorr(3, 8, 7); b.vorr(2, 2, 1)
 b.vfmla(4, 20, 3); b.vfmla(5, 21, 3); b.vfmla(6, 22, 3)
 b.ldr_u(1, 31, SP_MODE8, w=True); b.cbz(1, "p4q_em_visor")
 for sp_da, sp_od in ((SP_DALB_R, SP_ODEL_R), (SP_DALB_G, SP_ODEL_G), (SP_DALB_B, SP_ODEL_B)):
@@ -6257,12 +6798,31 @@ st_ldr(1, ST_FPS_ON, w=True); b.cbnz(1, "p4q_no_em"); st_ldr(1, ST_SKEL_ON, w=Tr
 b.ldr_u(1, 24, TC_OBJID, w=True); b.cmp_imm(1, 1, w=True); b.bcc("ne", "p4q_no_em")
 for v, e in ((4, 0.25), (5, 1.35), (6, 2.1)): K(0, e); b.vbic(0, 0, 2); b.vfadd(v, v, 0)
 b.label("p4q_no_em")
+# Glass (material number 6): what stands behind it, bent by the liquid-filled bottle, seen through the colour of the glass. Rims look past the room into the dark.
+st_ldr(1, ST_FPS_ON, w=True); b.cbz(1, "p4q_no_glass")
+K(0, 5.5 / 255.0); b.vfcmgt(8, 25, 0); K(0, 6.5 / 255.0); b.vfcmgt(0, 0, 25); b.vand(8, 8, 0); b.umaxv_4s(1, 8); b.fmov_w_s(1, 1); b.cbz(1, "p4q_no_glass")
+for v, st_f, slot in ((9, ST_PLR_X, SP_PWX), (10, ST_PLR_Y, SP_PWY), (11, ST_PLR_Z, SP_PWZ)): st_ldr_s(v, st_f); b.dup_4s_s(v, v); b.ldr_q(3, 31, slot); b.vfsub(v, v, 3)
+v_norm3_fast(9, 10, 11)
+b.vfmul(12, 26, 9); b.vfmla(12, 27, 10); b.vfmla(12, 28, 11); KI(0, 0); b.vfmax(12, 12, 0); K(1, 1.0); b.vfmin(12, 12, 1)                       # N.V
+K(2, GLASS_BEND); b.vfmul(3, 12, 2); b.vfsub(3, 3, 1)
+for t, n, v in ((16, 26, 9), (17, 27, 10), (18, 28, 11)): b.vfmul(t, v, 3); b.vfmls(t, n, 2)
+v_norm3_fast(16, 17, 18)
+K(13, 0.22); env_tap(13)
+K(2, GLASS_GAIN); K(7, GLASS_BASE); b.vfmul(0, 0, 2); b.vfmul(1, 1, 2); b.vfmul(3, 3, 2); b.vfadd(0, 0, 7); b.vfadd(1, 1, 7); b.vfadd(3, 3, 7)
+K(7, 1.7); K(2, 0.12); b.vfmla(2, 12, 7); K(7, 1.0); b.vfmin(2, 2, 7); b.vand(2, 2, 8)                                                        # dark rim
+K(7, 1.0 / GLASS_KD); b.vfmul(2, 2, 7)
+for c, a, e in ((4, 20, 0), (5, 21, 1), (6, 22, 3)): b.vfmul(e, e, a); b.vfmla(c, e, 2)
+K(2, 1.0); b.vfsub(16, 2, 25)
+b.label("p4q_no_glass")
 
 # 9) Tiled dynamic lights (4-Lights-at-Once SoA NEON + Zero-Spill LD_RGB in v20..v22!)
 b.ldr_u(0, 31, SP_LMASK, w=True); b.cbz(0, "p4q_aces")
 K(0, 0.32); b.vfmul(0, 16, 0); b.str_q(0, 31, SP_DIFFK) # v0 = 0.32*(1-metal), saved for SP_MODE8!
 b.vfmul(16, 20, 0); b.vfmul(17, 21, 0); b.vfmul(18, 22, 0) # diffuse tint
 K(19, 0.16); K(0, 0.58); b.vfmla(19, 25, 0); K(0, 1.12); b.vfsub(0, 0, 24); b.vfmul(19, 19, 0) # spec tint
+KI(29, 0); st_ldr(1, ST_FPS_ON, w=True); b.cbz(1, "p4q_gloss_ok") # FPS: tight second lobe for wet concrete, glass, steel
+K(0, 1.0); K(1, 1.9); b.vfmls(0, 24, 1); b.vfmax(0, 0, 29); b.vfmul(0, 0, 0); K(29, 2.6); b.vfmul(29, 29, 0)
+b.label("p4q_gloss_ok")
 b.bl("p4q_lights") # returns v20..v22 = raw diffuse irradiance LD_R, LD_G, LD_B in registers!
 b.ldr_u(1, 31, SP_MODE8, w=True); b.cbz(1, "p4q_aces")
 b.ldr_q(3, 31, SP_DIFFK)
@@ -6369,7 +6929,7 @@ v_byte(4, 0, 16, 7, 6); v_byte(5, 0, 8, 7, 6); v_byte(6, 0, 0, 7, 6)
 for c in (4, 5, 6): b.vfmul(c, c, c)
 KI(26, 0); K(27, 1.0); KI(28, 0)                                        # floor N = +Y
 K(16, 0.45 * (1.0 - 0.18) * 0.32); b.vorr(17, 16, 16); b.vorr(18, 16, 16); K(19, (0.16 + 0.58 * 0.18) * (1.12 - 0.32))
-b.mov(0, 1, w=True); b.bl("p4q_lights")
+KI(29, 0); b.mov(0, 1, w=True); b.bl("p4q_lights")
 KI(1, 0); K(2, 1.0); K(3, 255.0)
 if IS_N1X:
     # N1X X925: avoid 3x 0.25/c FSQRT.4S -> 2.00/c FRSQRTE + 1-NR (8x higher throughput!)
@@ -6508,7 +7068,7 @@ for lane in range(4):
 b.mov(30, 15)
 b.label("p4q_sh_ret"); b.ret()
 
-# --- p4q_lights(w0 = light mask, v16..v18 = diffuse tint, v19 = spec tint, v26..v28 = N, SP_PW*) ---
+# --- p4q_lights(w0 = light mask, v16..v18 = diffuse tint, v19 = spec tint, v29 = gloss tint, v26..v28 = N, SP_PW*) ---
 # Carmack 4-Lights-at-Once SoA NEON + Factored Diffuse (v20..v22) + Zero Stack Spills + Zero umaxv Stalls!
 # Computes geometry/sphere-cull/attenuation/inv_d/inv_H/att_RGB for 4 lights simultaneously in 4-wide NEON,
 # then accumulates only active lights via unrolled lane-element FMLA (6 ops/light vs 18 ops/light before!).
@@ -6519,10 +7079,19 @@ b.ldr_s(10, 31, SP_PWX + 4); b.dup_4s_s(10, 10)
 b.ldr_s(11, 31, SP_PWY + 4); b.dup_4s_s(11, 11)
 b.ldr_s(12, 31, SP_PWZ + 4); b.dup_4s_s(12, 12)
 b.mov_imm64(1, OFF_LIGHTS); b.add_reg(1, 19, 1)
-b.ldr_u(3, 1, 896, w=True) # w3 = has_spot (0 in Shoothouse -> 0-cost omni fast path!)
-b.add_imm(1, 1, 512)       # x1 = &SoA_Group[0]
+b.ldr_u(3, 1, OFF_L_SPOT, w=True) # w3 = has_spot (0 in Shoothouse -> 0-cost omni fast path!)
+b.add_imm(1, 1, OFF_L_SOA)        # x1 = &SoA_Group[0]
 KI(25, 0); b.vorr(20, 25, 25); b.vorr(21, 25, 25); b.vorr(22, 25, 25) # v20..v22 = LD_R, LD_G, LD_B = 0!
-K(23, 1.0); K(29, 0.65); K(30, 1e-6); K(24, 2.0); KV(31, 1, 2, 4, 8, fmt="I") # hoisted ONCE across all light groups!
+# Real view vector: the showroom camera looks down -Z, the FPS eye sits at PLR -> highlights slide as you walk!
+KV(24, 0.0, 0.0, -1.0, 0.0)
+st_ldr(2, ST_FPS_ON, w=True); b.cbz(2, "p4q_dl_view")
+st_ldr_s(0, ST_PLR_X); b.fsub(0, 0, 10); st_ldr_s(1, ST_PLR_Y); b.fsub(1, 1, 11); st_ldr_s(2, ST_PLR_Z); b.fsub(2, 2, 12)
+b.fmul(3, 0, 0); b.fmadd(3, 1, 1, 3); b.fmadd(3, 2, 2, 3); b.fast_rsqrt(7, 3, 8)
+b.vorr(24, 25, 25); b.ins_s(24, 0, 0); b.ins_s(24, 1, 1); b.ins_s(24, 2, 2); b.vfmul_el(24, 24, 7, 0)
+b.label("p4q_dl_view")
+b.str_q(24, 31, SP_VIEW)
+b.vfmul_el(30, 26, 24, 0); b.vfmla_el(30, 27, 24, 1); b.vfmla_el(30, 28, 24, 2) # v30 = NdotV[0..3]
+K(23, 1.0); K(24, 1e-6); KV(31, 1, 2, 4, 8, fmt="I") # hoisted ONCE across all light groups!
 b.movz(12, 1, w=True)      # w12 = 1 (lane bit test mask)
 
 b.label("p4q_dl_grp")
@@ -6536,12 +7105,12 @@ b.vfmul(7, 0, 0);  b.vfmla(7, 1, 1); b.vfmla(7, 2, 2) # v7 = d2[0..3]
 b.ldr_q(3, 1, 48)                     # v3 = inv_r2[0..3]
 b.vorr(13, 23, 23); b.vfmls(13, 7, 3); b.vfmax(13, 13, 25) # v13 = max(0, 1 - d2*inv_r2)
 b.vfmul(13, 13, 13)
-b.vfadd(14, 7, 29); b.vfrecpe(14, 14); b.vfmul(13, 13, 14) # v13 = att[0..3] (0 if outside!)
-b.vfadd(14, 7, 30); b.vfrsqrte(14, 14)                     # v14 = inv_d[0..3]
+K(8, 0.65); b.vfadd(14, 7, 8); b.vfrecpe(14, 14); b.vfmul(13, 13, 14) # v13 = att[0..3] (0 if outside!)
+b.vfadd(14, 7, 24); b.vfrsqrte(14, 14)                     # v14 = inv_d[0..3]
 b.vfmul(0, 0, 14); b.vfmul(1, 1, 14); b.vfmul(2, 2, 14)    # unit Lx, Ly, Lz [0..3]!
 # Optional 4-Wide Spotlight Cone (100% skipped in 1 cycle in Shoothouse where has_spot == 0!)
 b.cbz(3, "p4q_dl_nospot")
-b.ldr_q(15, 1, 112)                   # spot_cos[0..3] (preserve hoisted v24=2.0!)
+b.ldr_q(15, 1, 112)                   # spot_cos[0..3] (preserve hoisted v24!)
 b.ldr_q(8, 1, 128); b.vfmul(3, 0, 8)
 b.ldr_q(8, 1, 144); b.vfmla(3, 1, 8)
 b.ldr_q(8, 1, 160); b.vfmla(3, 2, 8)  # v3 = dot(L, dir)
@@ -6552,37 +7121,14 @@ b.label("p4q_dl_nospot")
 # Extract exact 4-bit surviving light mask ONCE for all 4 lights (zero per-light umaxv stalls!)
 b.vfcmgt_z(3, 13); b.vand(3, 3, 31); b.addv_4s(3, 3); b.fmov_w_s(2, 3)
 b.and_reg(5, 5, 2, w=True); b.cbz(5, "p4q_dl_gnext")
-# 4-Wide inv_H = FRSQRTE(max(2 - 2*Lz, 1e-6)) & pre-multiplied att_RGB[0..3]!
-b.vorr(15, 24, 24); b.vfmls(15, 2, 24); b.vfmax(15, 15, 30); b.vfrsqrte(15, 15) # v15 = inv_H[0..3]!
+# 4-Wide inv_H = FRSQRTE(max(2 + 2*L.V, 1e-6)) & pre-multiplied att_RGB[0..3]!
+b.ldr_q(8, 31, SP_VIEW); b.vfmul_el(15, 0, 8, 0); b.vfmla_el(15, 1, 8, 1); b.vfmla_el(15, 2, 8, 2) # L.V[0..3]
+b.vfadd(15, 15, 23); b.vfadd(15, 15, 15); b.vfmax(15, 15, 24); b.vfrsqrte(15, 15) # v15 = inv_H[0..3]!
 b.ldr_q(8,  1, 64); b.vfmul(8,  8,  13) # v8  = att_R[0..3]
 b.ldr_q(9,  1, 80); b.vfmul(9,  9,  13) # v9  = att_G[0..3]
 b.ldr_q(14, 1, 96); b.vfmul(14, 14, 13) # v14 = att_B[0..3]
 
 # Unrolled active-light accumulation (16 NEON ops/light, 0 mem loads, 0 stack spills, 0 umaxv stalls!)
-if IS_N1X:
-    # Cortex-X925 Dual-Light 6-Wide Lockstep when all 4 lights active (w5 == 15): 0 branches, 2x IPC!
-    b.cmp_imm(5, 15, w=True); b.bcc("ne", "p4q_dl_l0")
-    for a, b_l in ((0, 1), (2, 3)):
-        b.vfmul_el(3, 26, 0, a);    b.vfmul_el(23, 26, 0, b_l)
-        b.vfmla_el(3, 27, 1, a);    b.vfmla_el(23, 27, 1, b_l)
-        b.vfmla_el(3, 28, 2, a);    b.vfmla_el(23, 28, 2, b_l)
-        b.vfcmgt_z(13, 3);          b.vfcmgt_z(29, 23)
-        b.vfmax(3, 3, 25);          b.vfmax(23, 23, 25)
-        b.vfsub(7, 3, 28);          b.vfsub(24, 23, 28)
-        b.vfmul_el(7, 7, 15, a);    b.vfmul_el(24, 24, 15, b_l)
-        b.vfmax(7, 7, 25);          b.vfmax(24, 24, 25)
-        for _ in range(4):
-            b.vfmul(7, 7, 7);       b.vfmul(24, 24, 24)
-        b.vand(7, 7, 13);           b.vand(24, 24, 29)
-        b.vfmul(7, 7, 19);          b.vfmul(24, 24, 19)
-        b.vfmla_el(20, 3, 8, a);    b.vfmla_el(20, 23, 8, b_l)
-        b.vfmla_el(21, 3, 9, a);    b.vfmla_el(21, 23, 9, b_l)
-        b.vfmla_el(22, 3, 14, a);   b.vfmla_el(22, 23, 14, b_l)
-        b.vfmla_el(4,  7, 8, a);    b.vfmla_el(4,  24, 8, b_l)
-        b.vfmla_el(5,  7, 9, a);    b.vfmla_el(5,  24, 9, b_l)
-        b.vfmla_el(6,  7, 14, a);   b.vfmla_el(6,  24, 14, b_l)
-    b.b("p4q_dl_gnext")
-    b.label("p4q_dl_l0")
 for lane in range(4):
     if lane > 0:
         b.label(f"p4q_dl_l{lane}")
@@ -6591,9 +7137,10 @@ for lane in range(4):
         b.and_reg(2, 5, 12, w=True); b.cbz(2, f"p4q_dl_l{lane+1}")
     b.vfmul_el(3, 26, 0, lane); b.vfmla_el(3, 27, 1, lane); b.vfmla_el(3, 28, 2, lane) # v3 = dot(L, N[0..3])
     b.vfcmgt_z(13, 3); b.vfmax(3, 3, 25)                                                # v13 = NdotL>0 mask, v3 = NdotL
-    b.vfsub(7, 3, 28); b.vfmul_el(7, 7, 15, lane); b.vfmax(7, 7, 25)                   # v7 = NdotH
+    b.vfadd(7, 3, 30); b.vfmul_el(7, 7, 15, lane); b.vfmax(7, 7, 25)                   # v7 = NdotH
     for _ in range(4): b.vfmul(7, 7, 7)                                                 # v7 = NdotH^16
-    b.vand(7, 7, 13); b.vfmul(7, 7, 19)                                                 # v7 = spec * spec_tint
+    b.vand(7, 7, 13); b.vfmul(13, 7, 7); b.vfmul(13, 13, 13); b.vfmul(13, 13, 13)       # v13 = NdotH^128 wet / polished lobe
+    b.vfmul(7, 7, 19); b.vfmla(7, 13, 29)                                               # v7 = spec * tint + gloss
     b.vfmla_el(20, 3, 8, lane); b.vfmla_el(21, 3, 9, lane); b.vfmla_el(22, 3, 14, lane) # LD_RGB += NdotL * att_RGB
     b.vfmla_el(4,  7, 8, lane); b.vfmla_el(5,  7, 9, lane); b.vfmla_el(6,  7, 14, lane) # HDR += spec * att_RGB
 
@@ -6612,7 +7159,7 @@ b.ldr_s(0, 0, TS_X0);  b.ldr_s(1, 0, TS_Y0)
 b.ldr_s(2, 0, TS_X1);  b.ldr_s(3, 0, TS_Y1)
 b.ldr_s(4, 0, TS_X2);  b.ldr_s(5, 0, TS_Y2)
 b.ldr_s(6, 0, TS_IZ0); b.ldr_s(7, 0, TS_IZ1); b.ldr_s(8, 0, TS_IZ2); b.ldr_s(9, 0, TS_INVA)
-b.str_s(9, 24, TC_INVA); b.str_u(31, 24, TC_MIP, w=True) # save inv_area, default mip=0
+b.str_s(9, 24, TC_INVA); b.str_u(31, 24, TC_MIP, w=True); b.movz(5, 2, w=True); b.str_u(5, 24, TC_VMIN, w=True) # save inv_area, default mip=0
 b.str_s(0, 24, TC_X0);  b.str_s(1, 24, TC_Y0)
 b.str_s(2, 24, TC_X1);  b.str_s(3, 24, TC_Y1)
 b.str_s(4, 24, TC_X2);  b.str_s(5, 24, TC_Y2)
@@ -6700,11 +7247,54 @@ st_ldr(5, ST_EXT_TEX_SZ, w=True); b.cmp_imm(5, 2048, w=True); b.bcc("ne", "p4_mi
 b.ldr_s(10, 24, TC_INVA); b.fabs(10, 10)
 b.load_f32(11, 4194304.0, tmp_w=5); b.fmul(10, 10, 11); b.fmul(10, 10, 19) # s10 = rho^2
 b.fmov_w_s(5, 10); b.lsr_imm(5, 5, 23, w=True) # IEEE-754 exponent (127 = 1.0, 129 = 4.0, 131 = 16.0...)
-b.sub_imm(5, 5, 129, w=True) # crisp -1.0 LOD bias so oblique floors/walls never blur!
+st_ldr(15, ST_FPS_ON, w=True)
+b.sub_imm(5, 5, 129, w=True); b.add_reg(5, 5, 15, w=True) # first person: half a level less bias (no shimmer). Otherwise crisp -1.0 LOD bias so oblique floors/walls never blur!
 b.cmp_imm(5, 0, w=True); b.csel(5, 31, 5, 11, w=True) # clamp >= 0 (lt -> 0)
 b.asr_imm(5, 5, 1) # mip = floor(0.5 * log2(rho^2))
 b.cmp_imm(5, 4, w=True); b.movz(15, 4, w=True); b.csel(5, 15, 5, 12, w=True) # clamp <= 4 (gt -> 4)
 b.str_u(5, 24, TC_MIP, w=True)
+st_ldr(5, ST_FPS_ON, w=True); b.cbz(5, "p4_mip_done")
+# First person: level and anisotropy are picked per 4 px from the exact perspective gradients. d(u)/dx = z (d(u/z)/dx - u d(1/z)/dx), so six constants do.
+b.stp_pre(6, 7, 31, -16); b.stp_pre(4, 8, 31, -16)
+b.load_f32(18, 8192.0, tmp_w=5)
+for i, tc in enumerate((TC_U0, TC_V0, TC_IZ0)):
+    for j, tcd in enumerate((TC_DX0, TC_DY0)):
+        b.ldr_s(9, 24, tc); b.ldr_s(10, 24, tcd); b.fmul(11, 9, 10)
+        for k in (1, 2): b.ldr_s(9, 24, tc + 4 * k); b.ldr_s(10, 24, tcd + 8 * k); b.fmadd(11, 9, 10, 11)
+        b.fmul(11, 11, 18); b.str_s(11, 24, TC_G + 8 * i + 4 * j)
+b.fadd(9, 12, 14); b.fadd(10, 12, 16); b.fmin(11, 9, 10); b.fmin(11, 11, 12); b.fmax(9, 9, 10); b.fmax(9, 9, 12); b.str_s(11, 24, TC_BOX); b.str_s(9, 24, TC_BOX + 4)
+b.fadd(9, 13, 15); b.fadd(10, 13, 17); b.fmin(11, 9, 10); b.fmin(11, 11, 13); b.fmax(9, 9, 10); b.fmax(9, 9, 13); b.str_s(11, 24, TC_BOX + 8); b.str_s(9, 24, TC_BOX + 12)
+# finest level wanted: narrow side of the footprint at the nearest corner
+b.stp_pre(9, 10, 31, -16)
+b.fmov_s_s(9, 12); b.fmov_s_s(10, 13); b.ldr_s(11, 24, TC_IZ0)
+for k, (du, dv) in ((1, (14, 15)), (2, (16, 17))):
+    b.fadd(18, 12, du); b.fadd(20, 13, dv); b.ldr_s(21, 24, TC_IZ0 + 4 * k); b.fabs(22, 21); b.fabs(23, 11); b.fcmp(22, 23); b.fcsel(9, 18, 9, 12); b.fcsel(10, 20, 10, 12); b.fcsel(11, 21, 11, 12)
+b.ldr_s(18, 24, TC_INVA); b.fdiv(11, 18, 11)                                                  # z there
+foot(9, 10, 11, 20)
+b.fmul(26, 20, 20); b.fmadd(26, 21, 21, 26); b.fmul(27, 22, 22); b.fmadd(27, 23, 23, 27); b.fadd(26, 26, 27)   # major^2 <= trace
+b.fmul(27, 20, 23); b.fmsub(27, 21, 22, 27); b.fmul(27, 27, 27); b.load_f32(28, 1e-12, tmp_w=5); b.fadd(26, 26, 28); b.fdiv(18, 27, 26) # area^2 / major^2 = minor^2
+b.ldp_post(9, 10, 31, 16)
+b.fmov_w_s(5, 18); b.mov_imm32(1, LOD_SHARP + (1 << 23)); b.sub_reg(5, 5, 1, w=True); b.asr_imm(5, 5, 24) # its level
+b.movz(8, 2, w=True); st_ldr(1, ST_VT_FD, w=True); b.cbz(1, "p4_vt_done"); b.cmp_imm(5, 1, w=True); b.bcc("gt", "p4_vt_done")
+b.cmp_imm(5, 0, w=True); b.csel(5, 31, 5, 11, w=True)
+b.load_f32(20, 16.0, tmp_w=1)
+for v, o in ((10, 0), (18, 4), (11, 8), (9, 12)): b.ldr_s(v, 24, TC_BOX + o); b.fmul(v, v, 20)
+b.mov_imm64(6, OFF_VT + VT_RES); b.add_reg(6, 19, 6); b.mov_imm64(7, OFF_VT + VT_USED); b.add_reg(7, 19, 7)
+for lvl in (1, 0):                 # tiles of 1/16, then 1/32 of the atlas under the UV box: stamp them, stop at the first level with a hole
+    n = 16 << (1 - lvl)
+    if lvl == 0: b.cbnz(5, "p4_vt_done"); [b.fadd(v, v, v) for v in (9, 10, 11, 18)]
+    b.fcvtzs_w_s(0, 10); b.fcvtzs_w_s(1, 18); b.fcvtzs_w_s(2, 11); b.fcvtzs_w_s(3, 9); b.movz(4, n - 1, w=True)
+    for r in (0, 1, 2, 3): b.cmp_reg(r, 4, w=True); b.csel(r, 4, r, 8, w=True)
+    b.stp_pre(9, 10, 31, -16); b.stp_pre(11, 12, 31, -16); b.movz(9, 1, w=True); st_ldr(10, ST_VT_FRAME, w=True)
+    b.label(f"p4_vt_y{lvl}"); b.mov(4, 0, w=True)
+    b.label(f"p4_vt_x{lvl}"); b.lsl_imm(11, 2, 4 + (1 - lvl), w=True); b.add_reg(11, 11, 4, w=True)
+    if lvl: b.add_imm(11, 11, VT_L1, w=True)
+    b.str_w_lsl2(10, 7, 11); b.ldrb_reg(12, 6, 11); b.cmp_imm(12, 2, w=True); b.csel(9, 9, 31, 0, w=True)
+    b.add_imm(4, 4, 1, w=True); b.cmp_reg(4, 1, w=True); b.bcc("ls", f"p4_vt_x{lvl}")
+    b.add_imm(2, 2, 1, w=True); b.cmp_reg(2, 3, w=True); b.bcc("ls", f"p4_vt_y{lvl}")
+    b.cmp_imm(9, 0, w=True); b.ldp_post(11, 12, 31, 16); b.ldp_post(9, 10, 31, 16); b.bcc("eq", "p4_vt_done"); b.movz(8, lvl, w=True)
+b.label("p4_vt_done"); b.str_u(8, 24, TC_VMIN, w=True); b.ldp_post(4, 8, 31, 16); b.ldp_post(6, 7, 31, 16)
+b.fmul(18, 14, 17); b.fmsub(18, 16, 15, 18)                                                   # det again
 b.label("p4_mip_done")
 b.load_f32(10, 1e-7, tmp_w=5); b.fcmp(19, 10); b.bcc("lt", "p4_tbn_fb")
 if IS_N1X:
@@ -6717,19 +7307,19 @@ b.fmul(1, 4, 17); b.fmsub(1, 7, 15, 1); b.fmul(1, 1, 18)
 b.fmul(2, 5, 17); b.fmsub(2, 8, 15, 2); b.fmul(2, 2, 18)
 b.fmul(10, 0, 0); b.fmadd(10, 1, 1, 10); b.fmadd(10, 2, 2, 10); b.load_f32(11, 1e-8, tmp_w=5); b.fadd(10, 10, 11)
 b.fast_rsqrt(11, 10, 12); b.fmul(0, 0, 11); b.fmul(1, 1, 11); b.fmul(2, 2, 11)
-b.str_s(0, 24, TC_TX); b.str_s(1, 24, TC_TY); b.str_s(2, 24, TC_TZ)
+b.str_s(0, 24, TC_TX); b.str_s(1, 24, TC_TY); b.str_s(2, 24, TC_TZ); b.str_s(11, 24, TC_PU)
 # B = normalize((e2*du1 - e1*du2) * inv_det)
 b.fmul(0, 6, 14); b.fmsub(0, 3, 16, 0); b.fmul(0, 0, 18)
 b.fmul(1, 7, 14); b.fmsub(1, 4, 16, 1); b.fmul(1, 1, 18)
 b.fmul(2, 8, 14); b.fmsub(2, 5, 16, 2); b.fmul(2, 2, 18)
 b.fmul(10, 0, 0); b.fmadd(10, 1, 1, 10); b.fmadd(10, 2, 2, 10); b.load_f32(11, 1e-8, tmp_w=5); b.fadd(10, 10, 11)
 b.fast_rsqrt(11, 10, 12); b.fmul(0, 0, 11); b.fmul(1, 1, 11); b.fmul(2, 2, 11)
-b.str_s(0, 24, TC_BX); b.str_s(1, 24, TC_BY); b.str_s(2, 24, TC_BZ)
+b.str_s(0, 24, TC_BX); b.str_s(1, 24, TC_BY); b.str_s(2, 24, TC_BZ); b.str_s(11, 24, TC_PV)
 b.b("p4_tcf_ret")
 b.label("p4_tbn_fb")
 b.load_f32(0, 1.0, tmp_w=5); b.load_f32(1, 0.0, tmp_w=5)
 b.str_s(0, 24, TC_TX); b.str_s(1, 24, TC_TY); b.str_s(1, 24, TC_TZ)
-b.str_s(1, 24, TC_BX); b.str_s(0, 24, TC_BY); b.str_s(1, 24, TC_BZ)
+b.str_s(1, 24, TC_BX); b.str_s(0, 24, TC_BY); b.str_s(1, 24, TC_BZ); b.str_s(1, 24, TC_PU); b.str_s(1, 24, TC_PV)
 b.label("p4_tcf_ret"); b.ret()
 
 b.label("p4_tile_done")
@@ -6982,6 +7572,65 @@ b.add_imm(16, 16, 16); b.add_imm(9, 9, 4, w=True); b.b("p5_x")
 # === 4-WIDE REPROJECTED QUAD (moving camera / bodies): bit-exact 4-lane version of the scalar path below ===
 b.label("p5_q_move")
 b.adr(17, "p4q_pool")
+# --- p5_eaa (first person): history alone cannot anti-alias what is moving. Find the luma edge through each pixel, walk
+#     to both of its ends (+-12 px), and blend towards the neighbour across the edge by the coverage that implies. ---
+st_ldr(1, ST_FPS_ON, w=True); b.cbz(1, "p5_eaa_done")
+b.cmp_imm(8, 14, w=True); b.bcc("lo", "p5_eaa_done"); b.sub_imm(1, 15, 14, w=True); b.cmp_reg(8, 1, w=True); b.bcc("hs", "p5_eaa_done")
+KI(31, 0); KI(30, 0x004D961D)                                               # luma weights: B 29, G 150, R 77 (sum 256)
+def eaa_luma(vd, vs): b.vorr(vd, 31, 31); b.vudot_4s(vd, vs, 30)
+eaa_luma(3, 1); eaa_luma(4, 2); b.vsub_4s(29, 4, 3); b.vushr_4s(4, 4, 3); KI(5, 2300); b.vumax_4s(4, 4, 5); b.vcmhi_4s(29, 29, 4) # v29 = contrast mask
+b.umaxv_4s(3, 29); b.fmov_w_s(1, 3); b.cbz(1, "p5_eaa_done")
+b.add_reg(1, 10, 6, lsl=2); b.add_reg(1, 20, 1); b.add_reg(2, 20, 16); b.add_reg(3, 29, 6, lsl=2); b.add_reg(3, 20, 3)
+for xr, regs in ((1, (8, 3, 9)), (2, (5, 7, 6)), (3, (10, 4, 11))):         # NW N NE / W M E / SW S SE
+    b.sub_imm(xr, xr, 4)
+    for k, vl in enumerate(regs):
+        b.ldr_q(12, xr, 0); eaa_luma(vl, 12)
+        if k < 2: b.add_imm(xr, xr, 4)
+b.vadd_4s(28, 7, 7)
+def eaa_grad(vd, corners, mids, axis, t0=17, t1=18):
+    """|a+b-2w| + 2|p+q-2m| + |c+d-2e|"""
+    (a, c), (e0, e1), (p, q) = corners, mids, axis
+    b.vadd_4s(vd, *a); b.vsub_4s(vd, vd, e0); b.vsub_4s(vd, vd, e0); b.vabs_4s(vd, vd)
+    b.vadd_4s(t0, *c); b.vsub_4s(t0, t0, e1); b.vsub_4s(t0, t0, e1); b.vabs_4s(t0, t0); b.vadd_4s(vd, vd, t0)
+    b.vadd_4s(t0, p, q); b.vsub_4s(t0, t0, 28); b.vabs_4s(t0, t0); b.vadd_4s(vd, vd, t0); b.vadd_4s(vd, vd, t0)
+eaa_grad(12, ((8, 10), (9, 11)), (5, 6), (3, 4)); eaa_grad(13, ((8, 9), (10, 11)), (3, 4), (5, 6))
+b.vcmhs_4s(14, 12, 13)                                                      # v14 = edge runs horizontally
+# sub-pixel term from the 3x3 low-pass
+b.vadd_4s(17, 3, 4); b.vadd_4s(17, 17, 5); b.vadd_4s(17, 17, 6); b.vadd_4s(17, 17, 17)
+for v in (8, 9, 10, 11): b.vadd_4s(17, 17, v)
+b.vumin_4s(18, 3, 4); b.vumin_4s(19, 5, 6); b.vumin_4s(18, 18, 19); b.vumin_4s(18, 18, 7)
+b.vumax_4s(19, 3, 4); b.vumax_4s(20, 5, 6); b.vumax_4s(19, 19, 20); b.vumax_4s(19, 19, 7); b.vsub_4s(18, 19, 18)
+b.vucvtf_4s(17, 17); K(19, 1.0 / 12); b.vfmul(17, 17, 19); b.vucvtf_4s(19, 7); b.vfsub(17, 17, 19); b.vfabs(17, 17)
+b.vucvtf_4s(18, 18); K(19, 64.0); b.vfmax(18, 18, 19); b.vfrecpe(19, 18); b.vfmul(17, 17, 19); K(24, 1.0); b.vfmin(17, 17, 24)
+b.vfadd(19, 17, 17); K(18, 3.0); b.vfsub(18, 18, 19); b.vfmul(17, 17, 17); b.vfmul(17, 17, 18); b.vfmul(17, 17, 17); K(18, 0.38); b.vfmul(24, 17, 18) # v24
+b.vorr(15, 14, 14); b.vbsl(15, 3, 5); b.vorr(18, 14, 14); b.vbsl(18, 4, 6)  # luma on either side of the edge candidate
+b.vsub_4s(3, 15, 7); b.vabs_4s(3, 3); b.vsub_4s(4, 18, 7); b.vabs_4s(4, 4); b.vcmhs_4s(5, 3, 4)
+b.vumax_4s(19, 3, 4); b.vushr_4s(19, 19, 2)                                 # v19 = stop threshold
+b.vorr(6, 5, 5); b.vbsl(6, 15, 18); b.vadd_4s(20, 6, 7); b.vushr_4s(20, 20, 1) # v20 = mean luma of the edge pair
+b.dup_4s(3, 13); KI(4, 4); b.vorr(21, 14, 14); b.vbsl(21, 3, 4); b.vorr(22, 14, 14); b.vbsl(22, 4, 3) # v21 across, v22 along (bytes)
+b.vsub_4s(3, 31, 21); b.vbit(21, 3, 5)
+b.dup_4s(25, 16); KV(3, 0, 4, 8, 12, fmt="I"); b.vadd_4s(25, 25, 3)
+def eaa_gather(vd, vo):
+    for lane in range(4): b.umov_s(1, vo, lane); b.ldr_reg(1, 20, 1, w=True); (b.fmov_s_w(vd, 1) if lane == 0 else b.ins_s_w(vd, lane, 1))
+EAA_STEPS = (1, 2, 3, 4, 6, 8, 12)
+for d, (v_dist, v_end) in enumerate(((26, 8), (27, 9))):
+    KI(v_dist, EAA_STEPS[-1]); KI(v_end, 0); b.vbic(10, 29, 29)             # v10 = reached the end
+    for k, n in enumerate(EAA_STEPS):
+        KI(3, n); b.vmul_4s(3, 3, 22); (b.vadd_4s if d else b.vsub_4s)(3, 25, 3); b.vadd_4s(4, 3, 21)
+        eaa_gather(5, 3); eaa_gather(6, 4); b.vurhadd_16b(5, 5, 6); eaa_luma(6, 5); b.vsub_4s(6, 6, 20)
+        b.vabs_4s(5, 6); b.vcmhs_4s(5, 5, 19)
+        b.vbic(11, 29, 10); b.vbit(v_end, 6, 11); b.vand(11, 11, 5); KI(3, n); b.vbit(v_dist, 3, 11); b.vorr(10, 10, 5)
+        if k < len(EAA_STEPS) - 1: b.vbic(11, 29, 10); b.umaxv_4s(11, 11); b.fmov_w_s(1, 11); b.cbz(1, f"p5_eaa_e{d}")
+    b.label(f"p5_eaa_e{d}")
+b.vcmhi_4s(3, 27, 26); b.vorr(4, 3, 3); b.vbsl(4, 8, 9); b.vumin_4s(5, 26, 27); b.vadd_4s(6, 26, 27) # nearer end decides
+b.vucvtf_4s(5, 5); b.vucvtf_4s(6, 6); b.vfrecpe(10, 6); b.vfrecps(11, 6, 10); b.vfmul(10, 10, 11); b.vfmul(5, 5, 10); K(6, 0.5); b.vfsub(5, 6, 5)
+b.vsub_4s(6, 7, 20); b.veor(6, 6, 4); b.vsshr_4s(6, 6, 31); b.vand(5, 5, 6) # only when the end turns the other way
+b.vfmax(5, 5, 24); b.vand(5, 5, 29); K(6, 256.0); b.vfmul(5, 5, 6); b.vfcvtzs(5, 5) # v5 = blend weight, Q8
+b.vadd_4s(4, 25, 21); eaa_gather(6, 4); KI(7, 256); b.vsub_4s(7, 7, 5); KI(8, 0x00FF00FF); KI(9, 0x00800080)
+b.vand(10, 0, 8); b.vorr(11, 9, 9); b.vmla_4s(11, 10, 7); b.vand(10, 6, 8); b.vmla_4s(11, 10, 5); b.vushr_4s(11, 11, 8); b.vand(11, 11, 8)
+b.vushr_4s(10, 0, 8); b.vand(10, 10, 8); b.vmla_4s(9, 10, 7); b.vushr_4s(10, 6, 8); b.vand(10, 10, 8); b.vmla_4s(9, 10, 5); b.vbic(9, 9, 8)
+b.vorr(0, 11, 9)
+b.label("p5_eaa_done")
 b.vshl_4s(4, 16, 16); b.vsshr_4s(4, 4, 16); b.vsshr_4s(5, 16, 16)       # vx, vy (signed 12.4)
 b.lsl_imm(1, 6, 4, w=True); b.dup_4s(6, 1); KV(7, 0, 16, 32, 48, fmt="I"); b.vadd_4s(6, 6, 7); b.vsub_4s(6, 6, 4) # sx_fp
 b.lsl_imm(1, 8, 4, w=True); b.dup_4s(7, 1); b.vsub_4s(7, 7, 5)                                                    # sy_fp
@@ -7768,7 +8417,7 @@ st_ldr(0, ST_CA_AMT, w=True);    b.cbz(0, "p7_f1"); b.orr_imm(24, 24, 1) if Fals
 b.label("p7_f1")
 st_ldr(0, ST_CAS_AMT, w=True);   b.cbz(0, "p7_f2"); b.add_imm(24, 24, 2, w=True)
 b.label("p7_f2")
-st_ldr(0, ST_GTAO_ON, w=True);   b.cbz(0, "p7_f3"); b.add_imm(24, 24, 4, w=True)
+st_ldr(0, ST_GTAO_ON, w=True);   st_ldr(1, ST_AO_EARLY, w=True); b.eor_reg(0, 0, 1, w=True); b.cbz(0, "p7_f3"); b.add_imm(24, 24, 4, w=True)
 b.label("p7_f3")
 st_ldr(0, ST_BLOOM_ON, w=True);  b.cbz(0, "p7_f4"); b.add_imm(24, 24, 8, w=True)
 b.label("p7_f4")
@@ -8138,6 +8787,7 @@ b.lsl_imm(28, 2, 6, w=True)                          # w28 = tile_y0
 b.add_imm(25, 26, 64, w=True); b.cmp_reg(25, 14, w=True); b.csel(25, 14, 25, 12, w=True) # w25 = tile_x1
 b.add_imm(12, 28, 64, w=True); b.cmp_reg(12, 15, w=True); b.csel(12, 15, 12, 12, w=True) # w12 = tile_y1
 
+st_ldr(0, ST_DOF_LUA, w=True); b.cbnz(0, "p8f_tile")
 b.mov(7, 28, w=True) # w7 = y
 b.label("p8_y")
 b.cmp_reg(7, 12, w=True); b.bcc("hs", "p8_tile_done")
@@ -8224,6 +8874,65 @@ b.add_imm(7, 7, 1, w=True); b.b("p8_y")
 
 b.label("p8_tile_done")
 emit_item_done(); b.b("p8_next_tile")
+
+# --- first-person lens, four pixels at a time. Everything from the front sight outwards is judged against the focus distance (a slight
+#     falloff), the rear sight and hands get a few pixels of blur that also spills over their silhouette: a tap counts when the circle
+#     of confusion of whichever surface is in front reaches across to this pixel. ---
+P8F_TAPS = 14
+b.label("p8f_tile")
+b.adr(17, "p4q_pool"); b.sub_imm(31, 31, 16 * P8F_TAPS)
+st_ldr_s(0, ST_DOF_LUA); b.scvtf_s_w(1, 15); b.fmul(0, 0, 1); b.load_f32(1, 1.0 / 720.0, tmp_w=0); b.fmul(0, 0, 1) # s0 = amount * H / 720
+b.load_f32(1, 3.3, tmp_w=0); b.fmul(1, 1, 0); b.dup_4s_s(20, 1)              # v20 = blur of the hands, px
+b.load_f32(2, 1.7, tmp_w=0); b.fmul(2, 2, 0); b.dup_4s_s(21, 2)              # v21 = limit in the world, px
+st_ldr_s(2, ST_DOF_FOCUS); b.dup_4s_s(22, 2); K(23, 1.0); KI(24, 0)
+b.adr(1, "dof_fps_taps"); b.movz(2, 0, w=True); b.add_imm(3, 31, 0)
+b.label("p8f_pre")
+b.ldr_s(2, 1, 0); b.fmul(2, 2, 1); b.fcvtas_w_s(4, 2); b.ldr_s(3, 1, 4); b.fmul(3, 3, 1); b.fcvtas_w_s(5, 3); b.sxtw(4, 4); b.sxtw(5, 5)
+b.scvtf_s_w(2, 4); b.scvtf_s_w(3, 5); b.fmul(2, 2, 2); b.fmadd(2, 3, 3, 2); b.fsqrt(2, 2); b.str_s(2, 3, 8)
+b.mul(5, 5, 13); b.add_reg(5, 5, 4, lsl=2); b.str_u(5, 3, 0)
+b.add_imm(1, 1, 8); b.add_imm(3, 3, 16); b.add_imm(2, 2, 1, w=True); b.cmp_imm(2, P8F_TAPS, w=True); b.bcc("lo", "p8f_pre")
+def coc(vd, z, t0=6, t1=7):
+    """circle of confusion in px at depth z"""
+    K(t0, 0.80 * VM_SLICE); b.vfsub(vd, t0, z); K(t0, 1.9 / VM_SLICE); b.vfmul(vd, vd, t0); b.vfmin(vd, vd, 23); b.vfmax(vd, vd, 24); b.vfmul(vd, vd, 20)   # hands and rear sight
+    b.vfsub(t0, z, 22); b.vfabs(t0, t0); b.vfrecpe(t1, z); b.vfmul(t0, t0, t1); K(t1, 1.25); b.vfmul(t0, t0, t1); b.vfmin(t0, t0, 23); b.vfmul(t0, t0, 21)
+    K(t1, 0.94 * VM_SLICE); b.vfcmgt(t1, z, t1); b.vbit(vd, t0, t1)
+b.mov(7, 28, w=True)
+b.label("p8f_y")
+b.cmp_reg(7, 12, w=True); b.bcc("hs", "p8f_done")
+b.mul(11, 7, 13); b.mov(8, 26, w=True)
+b.label("p8f_x")
+b.cmp_reg(8, 25, w=True); b.bcc("hs", "p8f_ny")
+b.add_reg(16, 11, 8, lsl=2); b.add_reg(9, 20, 16); b.add_reg(10, 21, 16); b.ldr_q(0, 9, 0)
+b.cmp_imm(8, 16, w=True); b.bcc("lo", "p8f_st"); b.sub_imm(0, 14, 20, w=True); b.cmp_reg(8, 0, w=True); b.bcc("hi", "p8f_st")      # frame border: plain copy
+b.cmp_imm(7, 12, w=True); b.bcc("lo", "p8f_st"); b.sub_imm(0, 15, 12, w=True); b.cmp_reg(7, 0, w=True); b.bcc("hs", "p8f_st")
+b.ldr_q(1, 10, 0); coc(2, 1)                                                # v1 = depth, v2 = own blur
+b.fmaxv_4s(3, 2); b.load_f32(4, 0.45, tmp_w=0); b.fcmp(3, 4); b.bcc("gt", "p8f_go")
+b.vorr(3, 1, 1)
+for t in (P8F_TAPS - 1, P8F_TAPS - 2, P8F_TAPS - 3, P8F_TAPS - 4): b.ldr_u(0, 31, 16 * t); b.ldr_q_reg(4, 10, 0); b.vfmin(3, 3, 4)
+b.fminv_4s(3, 3); b.load_f32(4, 0.80 * VM_SLICE, tmp_w=0); b.fcmp(3, 4); b.bcc("ge", "p8f_st")                                               # nothing blurred nearby
+b.label("p8f_go")
+KI(25, 0xFF)
+b.vushr_4s(8, 0, 16); b.vand(8, 8, 25); b.vushr_4s(9, 0, 8); b.vand(9, 9, 25); b.vand(10, 0, 25)
+for v in (8, 9, 10): b.vucvtf_4s(v, v); b.vfmul(v, v, v)                    # accumulate in linear light: highlights stay highlights
+b.vorr(11, 23, 23); K(12, -0.04); b.vfadd(12, 1, 12)                        # v11 = weight, v12 = "in front of me" limit
+b.movz(1, P8F_TAPS, w=True); b.add_imm(2, 31, 0)
+b.label("p8f_tap")
+b.ldr_u(0, 2, 0); b.ldr_s(26, 2, 8); b.dup_4s_s(26, 26); b.add_imm(2, 2, 16)
+b.ldr_q_reg(3, 10, 0); b.ldr_q_reg(4, 9, 0); coc(5, 3)
+b.vfcmgt(6, 12, 3); b.vbif(5, 2, 6)                                         # reach of the surface in front
+b.vfsub(5, 5, 26); b.vfadd(5, 5, 23); b.vfmin(5, 5, 23); b.vfmax(5, 5, 24); b.vfadd(11, 11, 5)
+for sh, acc in ((16, 8), (8, 9), (0, 10)):
+    if sh: b.vushr_4s(6, 4, sh); b.vand(6, 6, 25)
+    else: b.vand(6, 4, 25)
+    b.vucvtf_4s(6, 6); b.vfmul(6, 6, 6); b.vfmla(acc, 6, 5)
+b.sub_imm(1, 1, 1, w=True); b.cbnz(1, "p8f_tap")
+b.vfrecpe(6, 11); b.vfrecps(7, 11, 6); b.vfmul(6, 6, 7)
+for v in (8, 9, 10): b.vfmul(v, v, 6); b.vfadd(v, v, 23); b.vfrsqrte(3, v); b.vfmul(4, 3, 3); b.vfrsqrts(4, 4, v); b.vfmul(3, 3, 4); b.vfmul(v, v, 3); b.vfcvtzs(v, v); b.vumin_4s(v, v, 25)
+KI(0, 0xFF000000); b.vshl_4s(8, 8, 16); b.vshl_4s(9, 9, 8); b.vorr(0, 0, 8); b.vorr(0, 0, 9); b.vorr(0, 0, 10)
+b.label("p8f_st")
+b.str_q_reg(0, 18, 16); b.add_imm(8, 8, 4, w=True); b.b("p8f_x")
+b.label("p8f_ny"); b.add_imm(7, 7, 1, w=True); b.b("p8f_y")
+b.label("p8f_done"); b.add_imm(31, 31, 16 * P8F_TAPS); b.b("p8_tile_done")
 
 b.label("p8_done")
 b.add_imm(31, 31, 16)
@@ -8328,6 +9037,11 @@ b.lsr_imm(26, 26, 1, w=True) # hx_start
 b.lsr_imm(28, 28, 1, w=True) # hy_start
 b.sub_imm(29, 22, 8, w=True) # half_w - 8 (safe 8-half-res-texel clamp!)
 
+# key light in camera space -> s12, s13, s14; s15 = half-res focal length
+st_ldr_s(0, ST_COSY); st_ldr_s(1, ST_SINY); st_ldr_s(2, ST_CAM_COSP); st_ldr_s(3, ST_CAM_SINP)
+b.load_f32(4, 0.16032, tmp_w=0); b.load_f32(5, 0.96193, tmp_w=0); b.load_f32(6, -0.22044, tmp_w=0)
+b.fmul(12, 4, 0); b.fmsub(12, 6, 1, 12); b.fmul(7, 4, 1); b.fmadd(7, 6, 0, 7); b.fmul(13, 5, 2); b.fmadd(13, 7, 3, 13); b.fmul(14, 7, 2); b.fmsub(14, 5, 3, 14)
+st_ldr_s(15, ST_FOCAL_Y); b.load_f32(0, 0.5, tmp_w=0); b.fmul(15, 15, 0)
 b.mov(7, 28, w=True) # hy (step +1)
 b.label("p9_y")
 b.cmp_reg(7, 12, w=True); b.bcc("hs", "p9_tile_done")
@@ -8349,6 +9063,23 @@ b.umov_s(0, 1, 3); b.fmov_s_w(3, 0)
 b.fmin(3, 3, 20); b.fast_rcp(1, 3, 2); b.fmul(1, 21, 1); b.fmax(1, 1, 22); b.fmin(1, 1, 23) # s1 = half-res r_px
 b.vorr(2, 18, 18)                      # v2.8h = 8-lane FP16 occ accumulator
 
+st_ldr(4, ST_FPS_ON, w=True); b.cbz(4, "p9_dither")
+# First person: opposite taps in pairs. A flat surface at any slant gives +d and -d, which cancel: only real creases darken,
+# and with nothing false to hide there is no block dither.
+b.adr(6, "gtao_pairs"); b.movz(5, 6, w=True)
+KH(9, 0.004); b.vfmul_8h(9, 9, 0); b.vfadd_8h(9, 9, 24); KH(10, 1.6)
+b.label("p9_ptap")
+b.ldr_s(3, 6, 0); b.ldr_s(4, 6, 4); b.add_imm(6, 6, 8)
+b.fmul(3, 3, 1); b.fcvtas_w_s(9, 3); b.fmul(4, 4, 1); b.fcvtas_w_s(10, 4)
+for vd, op in ((5, b.add_reg), (6, b.sub_reg)):
+    op(2, 8, 9, w=True);  b.cmp_imm(2, 0, w=True); b.csel(2, 31, 2, 11, w=True); b.cmp_reg(2, 29, w=True); b.csel(2, 29, 2, 12, w=True)
+    op(3, 7, 10, w=True); b.cmp_imm(3, 0, w=True); b.csel(3, 31, 3, 11, w=True); b.cmp_reg(3, 23, w=True); b.csel(3, 23, 3, 12, w=True)
+    b.mul(3, 3, 13); b.add_reg(3, 3, 2, lsl=1); b.add_reg(3, 21, 3); b.ldr_q(vd, 3, 0); b.vfsub_8h(vd, 0, vd)
+b.vfadd_8h(7, 5, 6); b.vfsub_8h(7, 7, 9); b.vfmul_8h(7, 7, 10); b.vfmin_8h(7, 7, 28); b.vfmax_8h(7, 7, 18)
+b.vfmax_8h(5, 5, 6); b.vorr(8, 28, 28); b.vfmls_8h(8, 5, 26); b.vfmin_8h(8, 8, 28); b.vfmax_8h(8, 8, 18) # occluders beyond 0.75 m do not count
+b.vfmla_8h(2, 7, 8)
+b.sub_imm(5, 5, 1, w=True); b.cbnz(5, "p9_ptap"); b.b("p9_resolve8")
+b.label("p9_dither")
 b.lsr_imm(4, 8, 3, w=True); b.add_reg(4, 4, 7, lsl=1, w=True); b.movz(5, 1, w=True); b.and_reg(4, 4, 5, w=True)
 b.lsl_imm(4, 4, 6, w=True)
 b.add_reg(6, 24, 4) # x6 = tap table ptr
@@ -8377,6 +9108,7 @@ b.vand(7, 7, 6)
 b.vfadd_8h(2, 2, 7)
 b.sub_imm(5, 5, 1, w=True); b.cbnz(5, "p9_tap")
 
+b.label("p9_resolve8")
 b.umaxv_4s(3, 2); b.fmov_w_s(0, 3); b.cbz(0, "p9_skip8")
 b.vorr(3, 28, 28); b.vfmls_8h(3, 2, 29); b.vfmax_8h(3, 3, 30)
 b.vfmul_8h(3, 3, 19); b.vfcvtzu_8h(3, 3); b.vuqxtn_8b(3, 3) # v3.8b = 8x u8 AO!
@@ -8396,7 +9128,739 @@ b.cbz(0, "p9_ny"); b.strb_u(1, 18, 0); b.add_imm(18, 18, 1); b.sub_imm(0, 0, 1, 
 b.label("p9_ny")
 b.add_imm(7, 7, 1, w=True); b.b("p9_y")
 b.label("p9_tile_done")
+st_ldr(0, ST_AO_EARLY, w=True); b.cbnz(0, "p9_contact"); b.ret()
+
+# Contact shadows (first person), per half-res pixel: eight steps through the depth buffer towards the key light. A sample occludes when it is
+# nearer than the ray and nearer than the pixel's own surface carried on along its slope (no self-shadowed slants), but not more than 20 cm
+# in front (then it is something else passing by). The result darkens the AO texel, so it lands under haze, reflections and TAA.
+b.label("p9_contact")
+b.adr(17, "p4q_pool"); b.sub_imm(31, 31, 48); b.str_u(12, 31, 0, w=True)
+KI(31, 0xFFFF); KI(30, 0); K(29, 1.0); K(28, 0.95 * VM_SLICE); K(27, VM_SLICE); b.dup_4s_s(26, 15)
+b.sub_imm(12, 22, 1, w=True); b.dup_4s(25, 12); b.dup_4s(24, 23)            # last column / row
+b.mov(7, 28, w=True)
+b.label("p9c_y")
+b.ldr_u(0, 31, 0, w=True); b.cmp_reg(7, 0, w=True); b.bcc("hs", "p9c_done")
+b.mul(11, 7, 13); b.add_reg(11, 11, 21); b.mul(10, 7, 22); b.add_reg(10, 10, 20)      # x11 = depth row, x10 = AO row
+b.sub_imm(0, 7, 1, w=True); b.cmp_imm(7, 0, w=True); b.csel(0, 31, 0, 0, w=True); b.mul(0, 0, 13); b.add_reg(5, 0, 21)                   # row above
+b.add_imm(0, 7, 1, w=True); b.cmp_reg(0, 23, w=True); b.csel(0, 23, 0, 12, w=True); b.mul(0, 0, 13); b.add_reg(6, 0, 21)               # row below
+b.lsl_imm(0, 7, 1, w=True); b.add_imm(0, 0, 1, w=True); b.scvtf_s_w(4, 0); st_ldr_s(5, ST_CY); b.fsub(4, 5, 4); st_ldr_s(5, ST_FOCAL_Y); b.fdiv(4, 4, 5); b.dup_4s_s(23, 4) # Yd
+b.mov(8, 26, w=True)
+b.label("p9c_x")
+b.add_imm(0, 8, 4, w=True); b.cmp_reg(0, 25, w=True); b.bcc("hi", "p9c_ny")
+b.add_reg(16, 11, 8, lsl=1); b.ldr_d(0, 16); b.vfcvtl_4s(0, 0)              # v0 = z
+b.fminv_4s(1, 0); b.load_f32(2, 9.5, tmp_w=0); b.fcmp(1, 2); b.bcc("gt", "p9c_nx")
+b.sub_imm(0, 16, 2); b.ldr_d(1, 0); b.vfcvtl_4s(1, 1); b.add_imm(0, 16, 2); b.ldr_d(2, 0); b.vfcvtl_4s(2, 2)
+b.add_reg(0, 5, 8, lsl=1); b.ldr_d(3, 0); b.vfcvtl_4s(3, 3); b.add_reg(0, 6, 8, lsl=1); b.ldr_d(4, 0); b.vfcvtl_4s(4, 4)
+for a_, b_ in ((1, 2), (3, 4)):                                             # slope: the smaller of the two one-sided differences
+    b.vfsub(5, 0, a_); b.vfsub(6, b_, 0); b.vfabs(7, 5); b.vfabs(8, 6); b.vfcmgt(7, 7, 8); b.vbsl(7, 6, 5); b.vorr(a_, 7, 7)
+b.vorr(22, 1, 1); b.vorr(21, 3, 3)                                          # v22 = dz/dx, v21 = dz/dy (down)
+b.vfcmgt(9, 28, 0); b.vorr(20, 29, 29); b.vbit(20, 27, 9)                   # v20 = depth scale (viewmodel slice)
+v_rcp(10, 20, 2); b.vfmul(19, 0, 10)                                        # v19 = true depth
+b.dup_4s(1, 8); KV(2, 0, 1, 2, 3, fmt="I"); b.vadd_4s(18, 1, 2)             # v18 = hx
+b.vscvtf_4s(2, 18); b.vfadd(2, 2, 2); b.vfadd(2, 2, 29); st_ldr_s(3, ST_CX); b.dup_4s_s(3, 3); b.vfsub(2, 2, 3); st_ldr_s(3, ST_FOCAL_X); b.load_f32(4, 1.0, tmp_w=0); b.fdiv(3, 4, 3); b.vfmul_el(17, 2, 3, 0) # Xd
+b.vorr(16, 30, 30)                                                          # v16 = shadow
+b.adr(9, "contact_steps"); b.movz(4, 8, w=True)
+b.label("p9c_step")
+b.ldr_s(11, 9, 0); b.ldr_s(10, 9, 4); b.add_imm(9, 9, 8); b.dup_4s_s(11, 11)
+b.vorr(1, 19, 19); b.vfmla_el(1, 11, 14, 0); K(2, 0.1); b.vfmax(1, 1, 2); v_rcp(2, 1, 3); b.vfmul(2, 2, 26)                              # v1 = ray depth, v2 = F / it
+b.vfmul(3, 17, 19); b.vfmla_el(3, 11, 12, 0); b.vfmul(3, 3, 2); b.vfmls(3, 17, 26)                                                      # shift right
+b.vfmul(4, 23, 19); b.vfmla_el(4, 11, 13, 0); b.vfmul(4, 4, 2); b.vfmls(4, 23, 26); b.vfneg(4, 4)                                       # shift down
+K(5, 0.5); b.vfadd(3, 3, 5); b.vfadd(4, 4, 5); b.vfcvtms_4s(3, 3); b.vfcvtms_4s(4, 4); b.vorr(5, 3, 4); b.vcmeq_4s(5, 5, 30)               # v5 = still the same pixel
+b.vscvtf_4s(6, 3); b.vscvtf_4s(7, 4); b.vorr(8, 0, 0); b.vfmla(8, 22, 6); b.vfmla(8, 21, 7); b.vfabs(9, 6); b.vfabs(6, 7); b.vfadd(9, 9, 6)                                              # v8 = surface carried on
+b.vadd_4s(3, 3, 18); b.vsmax_4s(3, 3, 30); b.vsmin_4s(3, 3, 25); b.dup_4s(6, 7); b.vadd_4s(4, 4, 6); b.vsmax_4s(4, 4, 30); b.vsmin_4s(4, 4, 24)
+b.dup_4s(6, 22); b.vmla_4s(3, 4, 6); b.vshl_4s(3, 3, 1)
+for lane in range(4): b.umov_s(0, 3, lane); b.ldr_reg(0, 21, 0, w=True); (b.fmov_s_w(6, 0) if lane == 0 else b.ins_s_w(6, lane, 0))
+b.vand(6, 6, 31); b.vuqxtn_4h(6, 6); b.vfcvtl_4s(6, 6)                      # v6 = depth there
+b.vfmul(1, 1, 20); b.vfmin(8, 8, 1); b.vfsub(8, 8, 6); K(7, 0.004); K(3, 0.0028); b.vfmla(7, 19, 3); K(3, 0.0011); b.vfmul(9, 9, 19); b.vfmla(7, 9, 3); b.vfmul(7, 7, 20); b.vfcmgt(7, 8, 7)
+b.vfsub(1, 1, 6); K(3, 0.20); b.vfmul(3, 3, 20); b.vfcmgt(1, 3, 1); b.vand(7, 7, 1); b.vbic(7, 7, 5)
+b.dup_4s_s(10, 10); b.vand(7, 7, 10); b.vfmax(16, 16, 7)
+b.sub_imm(4, 4, 1, w=True); b.cbnz(4, "p9c_step")
+b.fmaxv_4s(1, 16); b.fcmp_zero(1); b.bcc("le", "p9c_nx")
+b.add_reg(0, 10, 8); b.ldr_u(1, 0, 0, w=True); b.fmov_s_w(1, 1); b.vuxtl_8h(1, 1); b.vuxtl_4s(1, 1); b.vucvtf_4s(1, 1)
+b.vfsub(2, 29, 16); b.vfmul(1, 1, 2); b.vfcvtzs(1, 1); b.vuqxtn_4h(1, 1)
+b.str_q(1, 31, 16)
+for lane in range(4): b.ldrb_u(1, 31, 16 + lane * 2); b.add_imm(2, 0, lane); b.strb_u(1, 2, 0)
+b.label("p9c_nx"); b.add_imm(8, 8, 4, w=True); b.b("p9c_x")
+b.label("p9c_ny"); b.add_imm(7, 7, 1, w=True); b.b("p9c_y")
+b.label("p9c_done"); b.add_imm(31, 31, 48); b.ret()
+
+# =========================================================================
+# PHASE 11: World-space FX queue (Lua fx.add / fx.decal) + wet-floor screen-space reflections
+#   fx_prepare  (main thread): OFF_FX records -> camera space + clipped screen bbox at OFF_FX_CAM (128B stride)
+#   phase11_fx  (64x64 tiles): pass 0 = decals then floor SSR into ST_CUR_PTR, pass 1 = soft particles into ST_FB_PTR
+# FC record: +0 u32 kind | +16 i32 x0,y0,x1,y1 (inclusive) | +64 rgb 0..255, alpha
+#   particle: +32 ax,ay,bax,bay (px) | +48 1/len2, 1/r2, za, dz      decal: +32 centre.xyz, 1/r2 | +48 normal.xyz
+# =========================================================================
+OFF_FX_CAM = OFF_FX + 0x10000
+FC_KIND = 0; FC_BB = 16; FC_A = 32; FC_B = 48; FC_COL = 64
+FX_FLOOR_Y = -1.25
+
+b.label("fx_prepare")
+st_str(31, ST_FX_N, w=True)
+st_ldr(0, ST_LUA_ON, w=True); b.cbnz(0, "fxp_go"); b.ret()
+b.label("fxp_go")
+b.mov_imm64(1, OFF_FX); b.add_reg(1, 19, 1); b.ldr_u(2, 1, 0, w=True)      # x1 = queue, w2 = count
+b.mov_imm64(3, OFF_FX_CAM); b.add_reg(3, 19, 3)                             # x3 = output
+b.movz(4, 0, w=True)                                                        # w4 = kept
+st_ldr_s(16, ST_PLR_X); st_ldr_s(17, ST_PLR_Y); st_ldr_s(18, ST_PLR_Z)
+st_ldr_s(19, ST_SINY); st_ldr_s(20, ST_COSY); st_ldr_s(21, ST_CAM_SINP); st_ldr_s(22, ST_CAM_COSP)
+st_ldr_s(23, ST_FOCAL_X); st_ldr_s(24, ST_FOCAL_Y); st_ldr_s(25, ST_CX); st_ldr_s(26, ST_CY)
+b.load_f32(27, 1.0, tmp_w=0); b.load_f32(28, 0.12, tmp_w=0); b.load_f32(29, 255.0, tmp_w=0)
+st_ldr(5, ST_RENDER_W, w=True); st_ldr(6, ST_RENDER_H, w=True)
+def fx_rot(x, y, z, t0=30, t1=31):
+    """world-space delta (x,y,z) -> camera space in place"""
+    b.fmul(t0, x, 19); b.fmadd(t0, z, 20, t0)                               # rz
+    b.fmul(t1, x, 20); b.fmsub(x, z, 19, t1)                                # x' = dx cosY - dz sinY
+    b.fmul(t1, y, 22); b.fmadd(t1, t0, 21, t1)                              # y' = dy cosP + rz sinP
+    b.fmul(t0, t0, 22); b.fmsub(z, y, 21, t0); b.fmov_s_s(y, t1)            # z' = rz cosP - dy sinP
+b.label("fxp_lp")
+b.cbz(2, "fxp_done"); b.sub_imm(2, 2, 1, w=True); b.add_imm(1, 1, 64)
+b.ldr_u(7, 1, FX_KIND, w=True); b.ldr_s(9, 1, FX_ALPHA); b.fcmp_zero(9); b.bcc("le", "fxp_lp")
+b.ldr_s(0, 1, FX_P0); b.fsub(0, 0, 16); b.ldr_s(1, 1, FX_P0 + 4); b.fsub(1, 1, 17); b.ldr_s(2, 1, FX_P0 + 8); b.fsub(2, 2, 18)
+fx_rot(0, 1, 2)
+b.ldr_s(3, 1, FX_P1); b.ldr_s(4, 1, FX_P1 + 4); b.ldr_s(5, 1, FX_P1 + 8); b.ldr_s(8, 1, FX_RADIUS)
+b.cmp_imm(7, FX_KIND_SHOCK, w=True); b.bcc("eq", "fxp_shock")
+b.cmp_imm(7, FX_KIND_DECAL, w=True); b.bcc("ne", "fxp_part")
+# --- decal: centre + normal in camera space, conservative square bound ---
+fx_rot(3, 4, 5)
+b.fsub(6, 2, 8); b.fcmp(6, 28); b.bcc("lt", "fxp_lp")
+b.str_s(0, 3, FC_A); b.str_s(1, 3, FC_A + 4); b.str_s(2, 3, FC_A + 8)
+b.fmul(7, 8, 8); b.fdiv(7, 27, 7); b.str_s(7, 3, FC_A + 12)
+b.str_s(3, 3, FC_B); b.str_s(4, 3, FC_B + 4); b.str_s(5, 3, FC_B + 8)
+b.fdiv(6, 27, 6); b.fmul(8, 8, 24); b.fmul(8, 8, 6); b.fdiv(7, 27, 2)
+b.fmul(0, 0, 23); b.fmadd(0, 0, 7, 25); b.fmul(1, 1, 24); b.fmsub(1, 1, 7, 26)
+b.fmov_s_s(3, 0); b.fmov_s_s(4, 1); b.b("fxp_bbox")
+# --- shock front: centre in camera space, radius, 1 / thickness, strength; the shell can fill the screen, so the box does too ---
+b.label("fxp_shock")
+b.str_s(0, 3, FC_A); b.str_s(1, 3, FC_A + 4); b.str_s(2, 3, FC_A + 8); b.ldr_s(8, 1, FX_RADIUS); b.str_s(8, 3, FC_A + 12)
+b.ldr_s(0, 1, FX_RGB); b.fdiv(0, 27, 0); b.str_s(0, 3, FC_B); b.str_s(9, 3, FC_B + 4)
+b.str_u(7, 3, FC_KIND, w=True); b.str_u(31, 3, FC_BB, w=True); b.str_u(31, 3, FC_BB + 4, w=True); b.str_u(5, 3, FC_BB + 8, w=True); b.str_u(6, 3, FC_BB + 12, w=True)
+b.add_imm(3, 3, 128); b.add_imm(4, 4, 1, w=True); b.b("fxp_lp")
+# --- particle capsule: near-clip, project both ends, radius in px ---
+b.label("fxp_part")
+b.fsub(3, 3, 16); b.fsub(4, 4, 17); b.fsub(5, 5, 18); fx_rot(3, 4, 5)
+b.fmax(6, 2, 5); b.fcmp(6, 28); b.bcc("le", "fxp_lp")
+def fx_clip(a, c, lbl):
+    b.fcmp(a[2], 28); b.bcc("ge", lbl)
+    b.fsub(6, 28, a[2]); b.fsub(7, c[2], a[2]); b.fdiv(6, 6, 7)
+    for i in range(3): b.fsub(7, c[i], a[i]); b.fmadd(a[i], 7, 6, a[i])
+    b.label(lbl)
+fx_clip((0, 1, 2), (3, 4, 5), "fxp_c0"); fx_clip((3, 4, 5), (0, 1, 2), "fxp_c1")
+b.fmin(6, 2, 5); b.load_f32(7, 0.30, tmp_w=0); b.fsub(6, 6, 7); b.load_f32(7, 2.6, tmp_w=0); b.fmul(6, 6, 7); b.fmin(6, 6, 27) # fade out right in front of the eye
+b.fcmp_zero(6); b.bcc("le", "fxp_lp"); b.fmul(9, 9, 6)
+b.str_s(2, 3, FC_B + 8); b.fsub(6, 5, 2); b.str_s(6, 3, FC_B + 12)
+b.fadd(6, 2, 5); b.load_f32(7, 2.0, tmp_w=0); b.fdiv(6, 7, 6); b.fmul(8, 8, 24); b.fmul(8, 8, 6) # r_px at mid depth
+b.fdiv(6, 27, 2); b.fmul(0, 0, 23); b.fmadd(0, 0, 6, 25); b.fmul(1, 1, 24); b.fmsub(1, 1, 6, 26)
+b.fdiv(6, 27, 5); b.fmul(3, 3, 23); b.fmadd(3, 3, 6, 25); b.fmul(4, 4, 24); b.fmsub(4, 4, 6, 26)
+b.load_f32(7, 0.85, tmp_w=0); b.fcmp(8, 7); b.bcc("ge", "fxp_rok")          # thinner than a pixel: keep width, fade instead
+b.fdiv(6, 8, 7); b.fmul(9, 9, 6); b.fmov_s_s(8, 7)
+b.label("fxp_rok")
+b.str_s(0, 3, FC_A); b.str_s(1, 3, FC_A + 4)
+b.fsub(6, 3, 0); b.str_s(6, 3, FC_A + 8); b.fsub(7, 4, 1); b.str_s(7, 3, FC_A + 12)
+b.fmul(6, 6, 6); b.fmadd(6, 7, 7, 6); b.load_f32(7, 1e-3, tmp_w=0); b.fadd(6, 6, 7); b.fdiv(6, 27, 6); b.str_s(6, 3, FC_B)
+b.fmul(7, 8, 8); b.fdiv(7, 27, 7); b.str_s(7, 3, FC_B + 4)
+b.label("fxp_bbox")                                                         # s0,s1 / s3,s4 = endpoints, s8 = radius px
+b.fmin(5, 0, 3); b.fsub(5, 5, 8); b.fcvtms_w_s(8, 5); b.fmax(5, 0, 3); b.fadd(5, 5, 8); b.fcvtps_w_s(9, 5)
+b.fmin(5, 1, 4); b.fsub(5, 5, 8); b.fcvtms_w_s(10, 5); b.fmax(5, 1, 4); b.fadd(5, 5, 8); b.fcvtps_w_s(11, 5)
+b.cmp_imm(9, 0, w=True); b.bcc("lt", "fxp_lp"); b.cmp_reg(8, 5, w=True); b.bcc("ge", "fxp_lp")
+b.cmp_imm(11, 0, w=True); b.bcc("lt", "fxp_lp"); b.cmp_reg(10, 6, w=True); b.bcc("ge", "fxp_lp")
+b.str_u(7, 3, FC_KIND, w=True)
+for i, r in enumerate((8, 10, 9, 11)): b.str_u(r, 3, FC_BB + i * 4, w=True)
+for i in range(3): b.ldr_s(0, 1, FX_RGB + i * 4); b.fmul(0, 0, 29); b.str_s(0, 3, FC_COL + i * 4)
+b.str_s(9, 3, FC_COL + 12)
+b.add_imm(3, 3, 128); b.add_imm(4, 4, 1, w=True); b.b("fxp_lp")
+b.label("fxp_done")
+st_str(4, ST_FX_N, w=True); b.ret()
+
+b.label("phase11_fx")
+b.stp_pre(29, 30, 31, -16); b.stp_pre(20, 21, 31, -16); b.stp_pre(22, 23, 31, -16)
+b.stp_pre(24, 25, 31, -16); b.stp_pre(26, 28, 31, -16); b.stp_pre(0, 1, 31, -16)
+b.adr(17, "p4q_pool")
+st_ldr(20, ST_CUR_PTR); st_ldr(0, ST_FX_PASS, w=True); b.cmp_imm(0, 1, w=True); b.bcc("eq", "p11_fb_post")
+st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True); b.cbnz(0, "p11_fb_ok")
+b.label("p11_fb_post")
+st_ldr(20, ST_FB_PTR); st_ldr(0, ST_DOF_ON, w=True); b.cbz(0, "p11_fb_ok")
+st_ldr(0, ST_FX_PASS, w=True); b.cmp_imm(0, 1, w=True); b.bcc("ne", "p11_fb_ok"); st_ldr(20, ST_DOF_TMP)
+b.label("p11_fb_ok")
+st_ldr(21, ST_DEPTH_PTR); st_ldr(22, ST_RENDER_W, w=True); st_ldr(23, ST_RENDER_H, w=True)
+b.label("p11_next_tile")
+emit_claim_item(0, "p11_done", reverse=True)
+st_ldr(1, ST_TILES_X, w=True); b.udiv(2, 0, 1, w=True); b.mul(3, 2, 1, w=True); b.sub_reg(3, 0, 3, w=True)
+b.lsl_imm(26, 3, 6, w=True); b.lsl_imm(28, 2, 6, w=True)                    # tile origin
+b.add_imm(24, 26, 63, w=True); b.sub_imm(1, 22, 1, w=True); b.cmp_reg(24, 1, w=True); b.csel(24, 24, 1, 9, w=True) # x1 incl
+b.add_imm(25, 28, 63, w=True); b.sub_imm(1, 23, 1, w=True); b.cmp_reg(25, 1, w=True); b.csel(25, 25, 1, 9, w=True) # y1 incl
+st_ldr(0, ST_FX_PASS, w=True); b.cmp_imm(0, 2, w=True); b.bcc("eq", "p11_vol_tile")
+b.bl("p11_records")
+st_ldr(0, ST_FX_PASS, w=True); b.cbnz(0, "p11_tile_end"); b.bl("p11_floor"); b.bl("p11_march")
+st_ldr(0, ST_AO_EARLY, w=True); b.cbz(0, "p11_tile_end"); b.mov(0, 26, w=True); b.mov(1, 28, w=True); b.bl("p9_gtao_one_tile"); b.adr(17, "p4q_pool"); b.b("p11_tile_end")
+b.label("p11_vol_tile"); b.bl("p11_gloss")
+b.mov_imm64(0, OFF_VOL); b.add_reg(0, 19, 0); b.ldr_u(0, 0, 0, w=True); b.cbz(0, "p11_tile_end"); b.bl("p11_air")
+b.label("p11_tile_end")
+emit_item_done(); b.b("p11_next_tile")
+b.label("p11_done")
+b.add_imm(31, 31, 16)
+b.ldp_post(26, 28, 31, 16); b.ldp_post(24, 25, 31, 16); b.ldp_post(22, 23, 31, 16)
+b.ldp_post(20, 21, 31, 16); b.ldp_post(29, 30, 31, 16); b.ret()
+
+# --- p11_records: every FX record of this pass that touches tile [x26..x24] x [x28..x25], 4 px at a time ---
+b.label("p11_records")
+st_ldr(2, ST_FX_N, w=True); b.cbz(2, "p11r_ret")
+b.mov_imm64(3, OFF_FX_CAM); b.add_reg(3, 19, 3); b.sub_imm(3, 3, 128)
+st_ldr(4, ST_FX_PASS, w=True)
+b.label("p11r_lp")
+b.cbz(2, "p11r_ret"); b.sub_imm(2, 2, 1, w=True); b.add_imm(3, 3, 128)
+b.ldp_w(5, 6, 3, FC_BB); b.ldp_w(7, 8, 3, FC_BB + 8)                        # x0, y0, x1, y1
+b.cmp_reg(7, 26, w=True); b.bcc("lt", "p11r_lp"); b.cmp_reg(5, 24, w=True); b.bcc("gt", "p11r_lp")
+b.cmp_reg(8, 28, w=True); b.bcc("lt", "p11r_lp"); b.cmp_reg(6, 25, w=True); b.bcc("gt", "p11r_lp")
+b.ldr_u(9, 3, FC_KIND, w=True); b.cmp_imm(9, FX_KIND_DECAL, w=True); b.csel(10, 31, 27, 0) # decal -> pass 0, rest -> pass 1
+b.cmp_imm(10, 0); b.movz(10, 1, w=True); b.csel(10, 31, 10, 0, w=True); b.cmp_reg(10, 4, w=True); b.bcc("ne", "p11r_lp")
+b.cmp_reg(5, 26, w=True); b.csel(5, 26, 5, 11, w=True); b.cmp_reg(7, 24, w=True); b.csel(7, 24, 7, 12, w=True)
+b.cmp_reg(6, 28, w=True); b.csel(6, 28, 6, 11, w=True); b.cmp_reg(8, 25, w=True); b.csel(8, 25, 8, 12, w=True)
+b.lsr_imm(5, 5, 2, w=True); b.lsl_imm(5, 5, 2, w=True)
+b.ldr_q(16, 3, FC_A); b.ldr_q(17, 3, FC_B); b.ldr_q(18, 3, FC_COL)
+KI(19, 0); K(20, 1.0); KV(21, 0.5, 1.5, 2.5, 3.5); KI(22, 0xFF)
+b.cmp_imm(9, FX_KIND_SHOCK, w=True); b.bcc("eq", "p11r_shock")
+b.cmp_imm(9, FX_KIND_DECAL, w=True); b.bcc("ne", "p11r_y")
+for v, st_f in ((23, ST_FOCAL_X), (24, ST_FOCAL_Y)): st_ldr_s(v, st_f); b.fmov_s_s(0, 20); b.fdiv(v, 0, v); b.dup_4s_s(v, v)
+b.label("p11r_y")
+b.cmp_reg(6, 8, w=True); b.bcc("gt", "p11r_lp")
+b.mul(10, 6, 22, w=True)                                                    # row start (px)
+b.scvtf_s_w(0, 6); b.load_f32(1, 0.5, tmp_w=0); b.fadd(0, 0, 1); b.dup_4s_s(25, 0) # py
+b.mov(11, 5, w=True)
+b.label("p11r_x")
+b.cmp_reg(11, 7, w=True); b.bcc("gt", "p11r_ny")
+b.add_reg(12, 10, 11, w=True); b.lsl_imm(12, 12, 2)
+b.ldr_q_reg(26, 21, 12)                                                     # scene depth
+b.dup_4s(0, 11); b.vscvtf_4s(0, 0); b.vfadd(27, 0, 21)                      # px
+b.cmp_imm(9, FX_KIND_DECAL, w=True); b.bcc("ne", "p11r_part")
+# decal: P_cam from depth -> distance from the decal plane and centre
+st_ldr_s(0, ST_CX); b.dup_4s_s(0, 0); b.vfsub(0, 27, 0); b.vfmul(0, 0, 23); b.vfmul(0, 0, 26); b.dup_4s_el(3, 16, 0); b.vfsub(0, 0, 3)
+st_ldr_s(1, ST_CY); b.dup_4s_s(1, 1); b.vfsub(1, 1, 25); b.vfmul(1, 1, 24); b.vfmul(1, 1, 26); b.dup_4s_el(3, 16, 1); b.vfsub(1, 1, 3)
+b.dup_4s_el(3, 16, 2); b.vfsub(2, 26, 3)
+b.vfmul_el(4, 0, 17, 0); b.vfmla_el(4, 1, 17, 1); b.vfmla_el(4, 2, 17, 2)   # height above the plane
+b.vfmul(5, 0, 0); b.vfmla(5, 1, 1); b.vfmla(5, 2, 2); b.vfmls(5, 4, 4)
+b.vfmul_el(5, 5, 16, 3); b.vfsub(5, 20, 5)                                  # 1 - (d/r)^2
+K(6, 2.5); b.vfmul(5, 5, 6); b.vfmin(5, 5, 20); b.vfmax(5, 5, 19)
+b.vfabs(4, 4); K(6, 0.035); b.vfcmgt(4, 6, 4); b.vand(5, 5, 4); K(6, 0.98); b.vfcmgt(4, 26, 6); b.vand(5, 5, 4)
+b.b("p11r_mix")
+b.label("p11r_part")
+b.dup_4s_el(3, 16, 0); b.vfsub(0, 27, 3); b.dup_4s_el(3, 16, 1); b.vfsub(1, 25, 3) # p - a
+b.vfmul_el(2, 0, 16, 2); b.vfmla_el(2, 1, 16, 3); b.vfmul_el(2, 2, 17, 0); b.vfmin(2, 2, 20); b.vfmax(2, 2, 19) # t
+b.vfmls_el(0, 2, 16, 2); b.vfmls_el(1, 2, 16, 3); b.vfmul(5, 0, 0); b.vfmla(5, 1, 1)
+b.vfmul_el(5, 5, 17, 1); b.vfsub(5, 20, 5); b.vfmax(5, 5, 19)               # falloff 1 - (d/r)^2
+b.dup_4s_el(4, 17, 2); b.vfmla_el(4, 2, 17, 3); b.vfsub(4, 26, 4)           # scene z - particle z
+b.cmp_imm(9, 3, w=True); b.bcc("eq", "p11r_hard")
+b.vfmul(5, 5, 5); K(6, 5.0); b.vfmul(4, 4, 6); K(6, 0.4); b.vfadd(4, 4, 6)  # soft intersection
+b.vfmin(4, 4, 20); b.vfmax(4, 4, 19); b.vfmul(5, 5, 4); b.b("p11r_mix")
+b.label("p11r_hard")
+K(7, 0.45); b.vfmla(7, 5, 5); b.vfmin(7, 7, 20)                             # v7 = bulge: rims turn away from the light
+K(6, 3.0); b.vfmul(5, 5, 6); b.vfmin(5, 5, 20); K(6, 0.02); b.vfadd(4, 4, 6); b.vfcmgt_z(4, 4); b.vand(5, 5, 4)
+b.label("p11r_mix")
+b.vfmul_el(5, 5, 18, 3)                                                     # v5 = opacity
+b.fmaxv_4s(0, 5); b.fcmp_zero(0); b.bcc("le", "p11r_nx")
+b.ldr_q_reg(28, 20, 12)
+b.vushr_4s(0, 28, 16); b.vand(0, 0, 22); b.vushr_4s(1, 28, 8); b.vand(1, 1, 22); b.vand(2, 28, 22)
+for c in range(3):
+    b.vucvtf_4s(c, c); b.dup_4s_el(3, 18, c)
+b_mix = [(0, 0), (1, 1), (2, 2)]
+b.cbz(9, "p11r_add")
+b.cmp_imm(9, 3, w=True); b.bcc("eq", "p11r_chip")
+K(7, 1.0)
+b.label("p11r_chip")
+for c, l in b_mix: b.vfmul_el(3, 7, 18, l); b.vfsub(3, 3, c); b.vfmla(c, 3, 5)
+b.b("p11r_pack")
+b.label("p11r_add")
+K(6, 1.0 / 255.0)                                                           # screen, not add: overlapping fire goes white-hot instead of clipping to yellow
+for c, l in b_mix: b.vfmul_el(3, 5, 18, l); b.vfmul(7, c, 6); b.vfsub(7, 20, 7); b.vfmax(7, 7, 19); b.vfmla(c, 3, 7)
+b.label("p11r_pack")
+K(6, 255.0)
+for c, l in b_mix: b.vfmin(c, c, 6); b.vfmax(c, c, 19); b.vfcvtzs(c, c)
+b.vshl_4s(0, 0, 16); b.vshl_4s(1, 1, 8); b.vorr(0, 0, 1); b.vorr(0, 0, 2); KI(3, 0xFF000000); b.vorr(0, 0, 3)
+b.str_q_reg(0, 20, 12)
+b.label("p11r_nx")
+b.add_imm(11, 11, 4, w=True); b.b("p11r_x")
+b.label("p11r_ny")
+b.add_imm(6, 6, 1, w=True); b.b("p11r_y")
+b.label("p11r_ret"); b.ret()
+
+# Shock front: rays that graze the expanding shell are bent outwards. The untouched resolved frame (TAA history) is the source, so tiles
+# never read each other's output. v16 = (centre, radius), v17 = (1 / thickness, strength)
+b.label("p11r_shock")
+st_ldr(12, ST_HIST_WRITE); st_ldr(0, ST_TAA_ON, w=True); b.cbz(0, "p11r_lp")
+for v, st_f in ((23, ST_FOCAL_X), (24, ST_FOCAL_Y)): st_ldr_s(v, st_f); b.fmov_s_s(0, 20); b.fdiv(v, 0, v); b.dup_4s_s(v, v)
+b.label("p11s_y")
+b.cmp_reg(6, 8, w=True); b.bcc("gt", "p11r_lp")
+b.mul(10, 6, 22, w=True); b.scvtf_s_w(0, 6); b.load_f32(1, 0.5, tmp_w=0); b.fadd(0, 0, 1); st_ldr_s(1, ST_CY); b.fsub(0, 1, 0); b.dup_4s_s(25, 0); b.vfmul(25, 25, 24) # v25 = Yd
+b.mov(11, 5, w=True)
+b.label("p11s_x")
+b.cmp_reg(11, 7, w=True); b.bcc("gt", "p11s_ny")
+b.dup_4s(0, 11); b.vscvtf_4s(0, 0); b.vfadd(27, 0, 21); st_ldr_s(1, ST_CX); b.dup_4s_s(1, 1); b.vfsub(0, 27, 1); b.vfmul(0, 0, 23) # v0 = Xd
+b.vorr(1, 20, 20); b.vfmla(1, 0, 0); b.vfmla(1, 25, 25); v_rcp(2, 1, 3)
+b.dup_4s_el(3, 16, 2); b.vfmla_el(3, 0, 16, 0); b.vfmla_el(3, 25, 16, 1); b.vfmul(3, 3, 2)   # v3 = depth of closest approach
+b.dup_4s_el(4, 16, 0); b.vfmls(4, 0, 3); b.dup_4s_el(5, 16, 1); b.vfmls(5, 25, 3); b.dup_4s_el(6, 16, 2); b.vfsub(6, 6, 3)
+b.vfmul(7, 4, 4); b.vfmla(7, 5, 5); b.vfmla(7, 6, 6); K(1, 1e-5); b.vfadd(7, 7, 1); b.vfrsqrte(1, 7); b.vfmul(7, 7, 1) # v7 = miss distance, v1 = 1 / it
+b.dup_4s_el(2, 16, 3); b.vfsub(2, 7, 2); b.vfmul_el(2, 2, 17, 0)            # v2 = distance from the shell in thicknesses
+b.vorr(6, 20, 20); b.vfmls(6, 2, 2); b.vfmax(6, 6, 19); b.vfmul(6, 6, 6); b.vfmul_el(6, 6, 17, 1) # v6 = strength of the ripple
+b.add_reg(0, 10, 11, w=True); b.lsl_imm(0, 0, 2); b.ldr_q_reg(26, 21, 0)
+b.vfsub(26, 26, 3); K(28, 1.5); b.vfmul(26, 26, 28); b.vfmax(26, 26, 19); b.vfmin(26, 26, 20); b.vfmul(6, 6, 26); K(28, 0.3); b.vfcmgt(28, 3, 28); b.vand(6, 6, 28) # behind geometry / behind the eye
+b.fmaxv_4s(28, 6); b.load_f32(26, 0.004, tmp_w=1); b.fcmp(28, 26); b.bcc("le", "p11s_nx")
+b.scvtf_s_w(28, 23); b.load_f32(26, 0.034, tmp_w=1); b.fmul(28, 28, 26); b.vfmul(4, 4, 1); b.vfmul(5, 5, 1); b.vfmul_el(4, 4, 28, 0); b.vfmul_el(5, 5, 28, 0) # up to 3.4 % of the frame height
+b.vfmul(4, 4, 6); b.vfmul(5, 5, 6); K(26, 0.5); b.vfadd(4, 27, 4); b.vfsub(4, 4, 26); b.scvtf_s_w(28, 6); b.dup_4s_s(28, 28); b.vfsub(5, 28, 5)   # source position, texel centres on integers
+b.vfcvtms_4s(8, 4); b.vfcvtms_4s(9, 5); b.vscvtf_4s(28, 8); b.vfsub(10, 4, 28); b.vscvtf_4s(28, 9); b.vfsub(11, 5, 28)                                 # v10, v11 = bilinear fractions
+b.sub_imm(1, 22, 2, w=True); b.dup_4s(28, 1); b.vsmax_4s(8, 8, 19); b.vsmin_4s(8, 8, 28); b.sub_imm(1, 23, 2, w=True); b.dup_4s(28, 1); b.vsmax_4s(9, 9, 19); b.vsmin_4s(9, 9, 28)
+b.dup_4s(28, 22); b.vmul_4s(9, 9, 28); b.vadd_4s(9, 9, 8); b.vshl_4s(9, 9, 2); b.vfsub(12, 20, 10); b.vfsub(29, 20, 11); KI(13, 0); KI(14, 0); KI(15, 0)
+for ty in (0, 1):
+    for tx in (0, 1):
+        b.add_imm(13, 12, 4 * tx)
+        if ty: b.add_reg(13, 13, 22, lsl=2)
+        for lane in range(4): b.umov_s(1, 9, lane); b.ldr_reg(1, 13, 1, w=True); (b.fmov_s_w(28, 1) if lane == 0 else b.ins_s_w(28, lane, 1))
+        b.vfmul(30, 10 if tx else 12, 11 if ty else 29)
+        for sh, acc in ((16, 13), (8, 14), (0, 15)):
+            if sh: b.vushr_4s(31, 28, sh); b.vand(31, 31, 22)
+            else: b.vand(31, 28, 22)
+            b.vucvtf_4s(31, 31); b.vfmla(acc, 31, 30)
+b.ldr_q_reg(7, 20, 0); K(26, 0.03); b.vfcmgt(26, 6, 26)                     # pixels outside the ripple keep what is there
+K(1, 0.22); b.vorr(2, 20, 20); b.vfmla(2, 6, 1); K(3, 16.0); b.vfmul(3, 6, 3)
+KI(0, 0xFF000000)
+for sh, acc in ((16, 13), (8, 14), (0, 15)):
+    b.vorr(5, 3, 3); b.vfmla(5, acc, 2); K(4, 255.0); b.vfmin(5, 5, 4); b.vfcvtzs(5, 5)
+    if sh: b.vshl_4s(5, 5, sh)
+    b.vorr(0, 0, 5)
+b.vbif(0, 7, 26); b.add_reg(0, 10, 11, w=True); b.lsl_imm(0, 0, 2); b.str_q_reg(0, 20, 0)
+b.label("p11s_nx"); b.add_imm(11, 11, 4, w=True); b.b("p11s_x")
+b.label("p11s_ny"); b.add_imm(6, 6, 1, w=True); b.b("p11s_y")
+
+# --- p11_floor: glossy wet-concrete reflections. One jittered mirror ray per 2x2 px, marched in screen space against
+#     the depth buffer (ray depth grows 1.3x per step). The result waits in OFF_REFL for p11_gloss. ---
+SSR_STEPS = 20
+def refl_row0():
+    """x8 = OFF_REFL texel of the tile's first pixel, x9 = row stride in bytes"""
+    b.mov_imm64(8, OFF_REFL); b.add_reg(8, 19, 8); b.ldr_u(9, 8, 4, w=True); b.add_imm(8, 8, 1, shift12=1)
+    b.lsr_imm(0, 28, 1, w=True); b.add_imm(0, 0, 4, w=True); b.mul(0, 0, 9); b.add_reg(8, 8, 0); b.add_reg(8, 8, 26, lsl=1); b.add_imm(8, 8, 32)
+b.label("p11_floor")
+st_ldr_s(0, ST_FOCAL_X); st_ldr_s(1, ST_FOCAL_Y); st_ldr_s(2, ST_CX); st_ldr_s(3, ST_CY)
+b.ins_s(26, 0, 0); b.ins_s(26, 1, 1); b.ins_s(26, 2, 2); b.ins_s(26, 3, 3)  # v26 = (FX, FY, CX, CY)
+refl_row0()
+KI(0, 0); b.movz(1, 32, w=True); b.mov(2, 8)                                 # this tile's 32 x 32 texels: no floor so far
+b.label("p11f_clr")
+for i in range(0, 128, 32): b.stp_q(0, 0, 2, i)
+b.add_reg(2, 2, 9); b.sub_imm(1, 1, 1, w=True); b.cbnz(1, "p11f_clr")
+b.mov(10, 28, w=True)
+b.label("p11f_y")
+b.add_imm(0, 10, 1, w=True); b.cmp_reg(0, 25, w=True); b.bcc("gt", "p11f_ret")
+# Row constants: k = world dy per unit view z; floor depth z = (floor - eye) / k
+st_ldr_s(8, ST_CAM_COSP); st_ldr_s(9, ST_CAM_SINP); st_ldr_s(10, ST_PLR_Y); b.load_f32(11, FX_FLOOR_Y, tmp_w=0); b.fsub(10, 11, 10)
+st_ldr_s(12, ST_FOCAL_Y); st_ldr_s(13, ST_CY); b.scvtf_s_w(0, 10)
+def floor_row(dy, s_yd, s_k, s_z):
+    b.load_f32(14, dy, tmp_w=0); b.fadd(14, 0, 14); b.fsub(s_yd, 13, 14); b.fdiv(s_yd, s_yd, 12)
+    b.fnmsub(s_k, s_yd, 8, 9); b.fdiv(s_z, 10, s_k)
+floor_row(1.0, 17, 27, 20)                                                  # sample row (between the two pixel rows)
+b.load_f32(14, -0.035, tmp_w=0); b.fcmp(27, 14); b.bcc("gt", "p11f_ny")     # at / above the horizon
+floor_row(0.5, 1, 2, 28); floor_row(1.5, 1, 2, 29)                          # s28, s29 = exact floor depth of both rows
+# tolerance = 0.4% z + 0.35 px worth of depth slope
+b.fmul(1, 20, 20); b.fabs(2, 10); b.fmul(2, 2, 12); b.fdiv(1, 1, 2); b.load_f32(2, 0.35, tmp_w=0); b.fmul(1, 1, 2)
+b.load_f32(2, 0.004, tmp_w=0); b.fmadd(1, 20, 2, 1); b.dup_4s_s(30, 1)      # v30 = eps
+b.dup_4s_s(28, 28); b.dup_4s_s(29, 29); b.dup_4s_s(20, 20); b.dup_4s_s(17, 17)
+b.fadd(1, 27, 27); b.fmsub(18, 1, 8, 17); b.dup_4s_s(18, 18)                # My = Yd - 2k cosP
+b.load_f32(2, 1.0, tmp_w=0); b.fmadd(19, 1, 9, 2); b.dup_4s_s(19, 19)       # Mz = 1 + 2k sinP
+b.dup_4s_s(27, 27)
+b.mul(14, 10, 22, w=True); b.lsl_imm(14, 14, 2); b.lsl_imm(15, 22, 2)       # x14 = row byte offset, x15 = stride
+b.mov(11, 26, w=True)
+b.label("p11f_x")
+b.cmp_reg(11, 24, w=True); b.bcc("gt", "p11f_ny")
+b.add_reg(12, 14, 11, lsl=2); b.add_reg(13, 21, 12)
+b.ldp_q(0, 1, 13, 0); b.add_reg(13, 13, 15); b.ldp_q(2, 3, 13, 0)
+for v, zf in ((0, 28), (1, 28), (2, 29), (3, 29)): b.vfsub(v, v, zf); b.vfabs(v, v); b.vfcmge(v, 30, v)
+b.vuzp1_4s(4, 0, 1); b.vuzp2_4s(5, 0, 1); b.vorr(4, 4, 5); b.vuzp1_4s(5, 2, 3); b.vorr(4, 4, 5); b.vuzp2_4s(5, 2, 3); b.vorr(25, 4, 5)
+b.umaxv_4s(0, 25); b.fmov_w_s(0, 0); b.cbz(0, "p11f_nx")
+b.dup_4s(0, 11); b.vscvtf_4s(0, 0); KV(1, 1.0, 3.0, 5.0, 7.0); b.vfadd(31, 0, 1) # v31 = px
+b.dup_4s_el(1, 26, 2); b.vfsub(16, 31, 1); st_ldr_s(2, ST_FOCAL_X); b.load_f32(3, 1.0, tmp_w=0); b.fdiv(2, 3, 2); b.vfmul_el(16, 16, 2, 0) # Xd
+# interleaved-gradient noise, rotated every TAA frame
+b.scvtf_s_w(1, 10); b.load_f32(2, 0.00583715, tmp_w=0); b.fmul(1, 1, 2)
+st_ldr(0, ST_TAA_FRAME, w=True); b.movz(1, 15, w=True); b.and_reg(0, 0, 1, w=True); b.scvtf_s_w(2, 0); b.load_f32(3, 0.38196, tmp_w=0); b.fmadd(1, 2, 3, 1)
+b.dup_4s_s(1, 1); K(2, 0.06711056); b.vfmla(1, 31, 2); b.vfcvtms_4s(2, 1); b.vscvtf_4s(2, 2); b.vfsub(1, 1, 2)
+K(2, 52.9829189); b.vfmul(1, 1, 2); b.vfcvtms_4s(2, 1); b.vscvtf_4s(2, 2); b.vfsub(1, 1, 2)                 # v1 = u [0..1)
+K(2, 0.014); K(3, 0.0030); b.vorr(21, 2, 2); b.vfmla(21, 1, 3)                                              # v21 = first step
+K(2, 0.5); b.vfsub(1, 1, 2); K(2, 0.007); b.vorr(15, 16, 16); b.vfmla(15, 1, 2)                              # v15 = Mx (rough spread)
+KI(22, 0); KI(23, 0); K(24, -1.0)
+b.movz(1, SSR_STEPS, w=True)
+b.label("p11f_step")
+K(0, 1.0); b.vorr(2, 0, 0); b.vfmla(2, 21, 19)                              # w = 1 + s Mz
+b.vfrecpe(3, 2); b.vfrecps(4, 2, 3); b.vfmul(3, 3, 4)
+b.vorr(4, 16, 16); b.vfmla(4, 21, 15); b.vfmul(4, 4, 3); b.vfmul_el(4, 4, 26, 0); b.dup_4s_el(5, 26, 2); b.vfadd(4, 4, 5) # sx
+b.vorr(6, 17, 17); b.vfmla(6, 21, 18); b.vfmul(6, 6, 3); b.vfmul_el(6, 6, 26, 1); b.dup_4s_el(5, 26, 3); b.vfsub(5, 5, 6) # sy
+b.vfcvtms_4s(4, 4); b.vfcvtms_4s(5, 5)
+b.dup_4s(6, 22); b.dup_4s(7, 23); b.vcmhi_4s(8, 6, 4); b.vcmhi_4s(9, 7, 5); b.vand(8, 8, 9); b.vand(8, 8, 25)
+b.vmul_4s(9, 5, 6); b.vadd_4s(9, 9, 4); b.vand(9, 9, 8); b.vshl_4s(9, 9, 2)
+for lane in range(4): b.umov_s(0, 9, lane); b.ldr_reg(2, 21, 0, w=True); b.ins_s_w(10, lane, 2)
+b.vfmul(11, 20, 2); b.vfsub(11, 11, 10)                                     # delta = ray z - scene z
+b.vfcmgt_z(12, 11); b.vand(12, 12, 8); K(0, 0.98); b.vfcmgt(0, 10, 0); b.vand(12, 12, 0); b.vbic(12, 12, 22)
+K(0, 0.50); K(3, 0.02); b.vfmla(3, 21, 0); b.vfmul(3, 3, 20); b.vfcmgt(3, 3, 11); b.vand(12, 12, 3)         # thickness
+# secant between the previous sample (s / 1.5, delta v24) and this one
+K(0, 1.0 / 1.3); b.vfmul(3, 21, 0); b.vfsub(4, 21, 3); b.vfsub(5, 24, 11); K(0, -1e-4); b.vfmin(5, 5, 0)
+b.vfrecpe(6, 5); b.vfmul(6, 6, 24); K(0, 1.0); b.vfmin(6, 6, 0); KI(7, 0); b.vfmax(6, 6, 7); b.vfmla(3, 4, 6)
+b.vbit(23, 3, 12); b.vorr(22, 22, 12); b.vorr(24, 11, 11)
+b.vbic(0, 25, 22); b.umaxv_4s(0, 0); b.fmov_w_s(0, 0); b.cbz(0, "p11f_hit")
+K(0, 1.3); b.vfmul(21, 21, 0)
+b.sub_imm(1, 1, 1, w=True); b.cbnz(1, "p11f_step")
+b.label("p11f_hit")
+# Fresnel + puddle mask at the floor point
+K(0, 1.0); b.vorr(1, 0, 0); b.vfmla(1, 16, 16); b.vfmla(1, 17, 17); b.vfrsqrte(1, 1); b.vfmla(0, 27, 1); KI(2, 0); b.vfmax(0, 0, 2)
+b.vfmul(1, 0, 0); b.vfmul(0, 0, 1)                                          # (1 - cos)^3
+K(13, 0.17); K(1, 0.95); b.vfmla(13, 0, 1)
+st_ldr_s(0, ST_CAM_SINP); st_ldr_s(1, ST_CAM_COSP); b.fmadd(0, 17, 0, 1)    # rz per unit z
+st_ldr_s(1, ST_SINY); st_ldr_s(2, ST_COSY); b.fmul(3, 0, 1); b.fmul(4, 0, 2)
+b.dup_4s_s(5, 3); b.vfmla_el(5, 16, 2, 0); b.dup_4s_s(6, 4); b.vfmls_el(6, 16, 1, 0); b.vfmul(5, 5, 20); b.vfmul(6, 6, 20)
+st_ldr_s(1, ST_PLR_X); b.dup_4s_s(1, 1); b.vfadd(5, 5, 1); st_ldr_s(1, ST_PLR_Z); b.dup_4s_s(1, 1); b.vfadd(6, 6, 1) # world x, z
+def wav(vd, vs, t0=0):
+    """parabolic sine of (vs turns) -> [-1, 1]"""
+    K(t0, 0.5); b.vfadd(t0, t0, vs); b.vfcvtms_4s(t0, t0); b.vscvtf_4s(t0, t0); b.vfsub(vd, vs, t0)
+    b.vfabs(t0, vd); K(1, 16.0); K(2, 8.0); b.vfmls(2, t0, 1); b.vfmul(vd, vd, 2)
+K(3, 0.31); b.vfmul(3, 6, 3); wav(7, 3); K(3, 0.23); b.vfmul(3, 5, 3); K(4, 0.17); b.vfmla(3, 7, 4); wav(8, 3)
+K(3, 0.47); b.vfmul(3, 5, 3); wav(7, 3); K(3, 0.29); b.vfmul(3, 6, 3); K(4, 0.21); b.vfmla(3, 7, 4); wav(9, 3)
+K(0, 0.56); K(1, 0.34); b.vfmla(0, 8, 1); b.vfmla(0, 9, 1); K(1, 0.26); b.vfmax(0, 0, 1); K(1, 1.0); b.vfmin(0, 0, 1)
+b.vfmul(13, 13, 0)                                                          # v13 = reflectance
+# Fetch the reflected colour
+K(0, 1.0); b.vorr(2, 0, 0); b.vfmla(2, 23, 19); b.vfrecpe(3, 2); b.vfrecps(4, 2, 3); b.vfmul(3, 3, 4)
+b.vorr(4, 16, 16); b.vfmla(4, 23, 15); b.vfmul(4, 4, 3); b.vfmul_el(4, 4, 26, 0); b.dup_4s_el(5, 26, 2); b.vfadd(4, 4, 5)
+b.vorr(6, 17, 17); b.vfmla(6, 23, 18); b.vfmul(6, 6, 3); b.vfmul_el(6, 6, 26, 1); b.dup_4s_el(5, 26, 3); b.vfsub(5, 5, 6)
+b.scvtf_s_w(0, 22); b.dup_4s_s(0, 0); b.vfsub(1, 0, 4); b.vfmin(1, 1, 4); b.vfmin(1, 1, 5)                  # px from the screen edge
+b.scvtf_s_w(0, 22); b.load_f32(2, 14.0, tmp_w=0); b.fdiv(0, 2, 0); b.vfmul_el(1, 1, 0, 0); K(0, 1.0); b.vfmin(1, 1, 0); KI(2, 0); b.vfmax(1, 1, 2)
+b.vand(1, 1, 22); b.vfmul(14, 13, 1)                                        # v14 = weight (0 = miss)
+b.vfcvtms_4s(4, 4); b.vfcvtms_4s(5, 5); KI(2, 0); b.vsmax_4s(4, 4, 2); b.vsmax_4s(5, 5, 2)
+b.sub_imm(0, 22, 1, w=True); b.dup_4s(2, 0); b.vsmin_4s(4, 4, 2); b.sub_imm(0, 23, 1, w=True); b.dup_4s(2, 0); b.vsmin_4s(5, 5, 2)
+b.dup_4s(2, 22); b.vmul_4s(5, 5, 2); b.vadd_4s(5, 5, 4); b.vshl_4s(5, 5, 2)
+for lane in range(4): b.umov_s(0, 5, lane); b.ldr_reg(2, 20, 0, w=True); b.ins_s_w(4, lane, 2)
+KI(2, 0xFF); K(3, 1.0 / 255.0)
+b.vushr_4s(5, 4, 16); b.vand(5, 5, 2); b.vushr_4s(6, 4, 8); b.vand(6, 6, 2); b.vand(7, 4, 2)
+for c in (5, 6, 7): b.vucvtf_4s(c, c); b.vfmul(c, c, 3); b.vfmul(c, c, c)
+b.vfmax(0, 5, 6); b.vfmax(0, 0, 7); b.vfmul(0, 0, 0); b.vfmul(0, 0, 0); K(1, 0.45); K(2, 2.15); b.vfmla(1, 0, 2); b.vfmul(1, 1, 14) # lamps carry HDR punch
+KV(3, 0.016, 0.020, 0.030, 0.0); b.vfsub(0, 13, 14)                         # misses reflect the dim hall
+for i, c in enumerate((5, 6, 7)): b.vfmul(c, c, 1); b.vfmla_el(c, 0, 3, i)
+# Store the added light and the reflectance; pass 2 does the rest
+KI(8, 0); K(3, 255.0); K(2, 255.0 * 255.0 / 3.0); K(1, 1e-6)
+for i, c in enumerate((5, 6, 7)):
+    b.vfmul(c, c, 2); b.vfmax(c, c, 1); b.vfrsqrte(4, c); b.vfmul(0, 4, 4); b.vfrsqrts(0, 0, c); b.vfmul(4, 4, 0); b.vfmul(c, c, 4); b.vfmin(c, c, 3)
+    b.vfcvtzs(c, c); (b.vshl_4s(c, c, 16 - 8 * i) if i < 2 else None); b.vorr(8, 8, c)
+K(2, 255.0 / 1.1); b.vfmul(2, 13, 2); b.vfmin(2, 2, 3); b.vfcvtzs(2, 2); b.vshl_4s(2, 2, 24); b.vorr(8, 8, 2); b.vand(8, 8, 25)
+b.sub_reg(0, 11, 26, w=True); b.add_reg(0, 8, 0, lsl=1); b.str_q(8, 0, 0)
+b.label("p11f_nx")
+b.add_imm(11, 11, 8, w=True); b.b("p11f_x")
+b.label("p11f_ny")
+b.add_reg(8, 8, 9)
+b.add_imm(10, 10, 2, w=True); b.b("p11f_y")
+b.label("p11f_ret"); b.ret()
+
+# --- refl_prepare: a new frame size wipes the buffer once (everything outside the frame has to read as "no floor") ---
+b.label("refl_prepare")
+b.mov_imm64(0, OFF_REFL); b.add_reg(0, 19, 0); st_ldr(1, ST_RENDER_W, w=True); st_ldr(2, ST_RENDER_H, w=True)
+b.orr_reg(3, 1, 2, lsl=16); b.ldr_u(4, 0, 0, w=True); b.cmp_reg(3, 4, w=True); b.bcc("eq", "rfp_ret")
+b.str_u(3, 0, 0, w=True); b.add_imm(1, 1, 63, w=True); b.lsr_imm(1, 1, 6, w=True); b.lsl_imm(1, 1, 7, w=True); b.add_imm(1, 1, 64, w=True); b.str_u(1, 0, 4, w=True) # stride: whole tiles + 8 texels either side
+b.add_imm(0, 0, 1, shift12=1); b.mov_imm64(1, (0x1000000 - 0x1000) // 64); b.veor(0, 0, 0)
+b.label("rfp_lp"); b.stp_q(0, 0, 0, 0); b.stp_q(0, 0, 0, 32); b.add_imm(0, 0, 64); b.sub_imm(1, 1, 1); b.cbnz(1, "rfp_lp")
+b.label("rfp_ret"); b.ret()
+
+# --- p11_gloss: rough concrete smears its reflections, mostly along the line of sight: 5 x 9 tent over the half-res rays ---
+b.label("p11_gloss")
+refl_row0()
+b.sub_imm(31, 31, 80)
+b.mov(10, 28, w=True)
+b.label("p11g_y")
+b.add_imm(0, 10, 1, w=True); b.cmp_reg(0, 25, w=True); b.bcc("gt", "p11g_ret")
+# Row constants: k = world dy per unit view z; floor depth z = (floor - eye) / k
+st_ldr_s(8, ST_CAM_COSP); st_ldr_s(9, ST_CAM_SINP); st_ldr_s(10, ST_PLR_Y); b.load_f32(11, FX_FLOOR_Y, tmp_w=0); b.fsub(10, 11, 10)
+st_ldr_s(12, ST_FOCAL_Y); st_ldr_s(13, ST_CY); b.scvtf_s_w(0, 10)
+def floor_row(dy, s_yd, s_k, s_z):
+    b.load_f32(14, dy, tmp_w=0); b.fadd(14, 0, 14); b.fsub(s_yd, 13, 14); b.fdiv(s_yd, s_yd, 12)
+    b.fnmsub(s_k, s_yd, 8, 9); b.fdiv(s_z, 10, s_k)
+floor_row(1.0, 17, 27, 20)                                                  # sample row (between the two pixel rows)
+b.load_f32(14, -0.035, tmp_w=0); b.fcmp(27, 14); b.bcc("gt", "p11g_ny")     # at / above the horizon
+floor_row(0.5, 1, 2, 28); floor_row(1.5, 1, 2, 29)                          # s28, s29 = exact floor depth of both rows
+# tolerance = 0.4% z + 0.35 px worth of depth slope
+b.fmul(1, 20, 20); b.fabs(2, 10); b.fmul(2, 2, 12); b.fdiv(1, 1, 2); b.load_f32(2, 0.35, tmp_w=0); b.fmul(1, 1, 2)
+b.load_f32(2, 0.004, tmp_w=0); b.fmadd(1, 20, 2, 1); b.dup_4s_s(30, 1)      # v30 = eps
+b.dup_4s_s(28, 28); b.dup_4s_s(29, 29); b.dup_4s_s(20, 20); b.dup_4s_s(17, 17)
+b.fadd(1, 27, 27); b.fmsub(18, 1, 8, 17); b.dup_4s_s(18, 18)                # My = Yd - 2k cosP
+b.load_f32(2, 1.0, tmp_w=0); b.fmadd(19, 1, 9, 2); b.dup_4s_s(19, 19)       # Mz = 1 + 2k sinP
+b.dup_4s_s(27, 27)
+b.mul(14, 10, 22, w=True); b.lsl_imm(14, 14, 2); b.lsl_imm(15, 22, 2)       # x14 = row byte offset, x15 = stride
+b.mov(11, 26, w=True)
+b.label("p11g_x")
+b.cmp_reg(11, 24, w=True); b.bcc("gt", "p11g_ny")
+b.add_reg(12, 14, 11, lsl=2); b.add_reg(13, 21, 12)
+b.ldp_q(0, 1, 13, 0); b.add_reg(13, 13, 15); b.ldp_q(2, 3, 13, 0)
+for v, zf in ((0, 28), (1, 28), (2, 29), (3, 29)): b.vfsub(v, v, zf); b.vfabs(v, v); b.vfcmge(v, 30, v)
+b.stp_q(0, 1, 31, 0); b.stp_q(2, 3, 31, 32)                           # per-pixel floor masks
+b.vuzp1_4s(4, 0, 1); b.vuzp2_4s(5, 0, 1); b.vorr(4, 4, 5); b.vuzp1_4s(5, 2, 3); b.vorr(4, 4, 5); b.vuzp2_4s(5, 2, 3); b.vorr(25, 4, 5)
+b.umaxv_4s(0, 25); b.fmov_w_s(0, 0); b.cbz(0, "p11g_nx")
+b.sub_reg(0, 11, 26, w=True); b.add_reg(0, 8, 0, lsl=1); b.sub_reg(0, 0, 9, lsl=2)   # x0 = texel (x, y - 4)
+KI(16, 0); KI(18, 0); KI(19, 0)
+for r in range(9):
+    wr = 5 - abs(r - 4)
+    KI(24, wr)
+    for t, wt in ((-2, 1), (-1, 2), (0, 3), (1, 2), (2, 1)):
+        KV(23, *([wr * wt * 0x10001] * 4), fmt="I")
+        b.ldur_q(0, 0, t * 4); b.vuxtl_8h(1, 0); b.vuxtl2_8h(2, 0); b.vmla_8h(16, 1, 23); b.vmla_8h(18, 2, 23)
+        b.vcmtst_4s(0, 0, 0); KI(1, wr * wt); b.vand(0, 0, 1); b.vadd_4s(19, 19, 0)
+    if r < 8: b.add_reg(0, 0, 9)
+b.vucvtf_4s(19, 19); K(0, 1.0); b.vfmax(19, 19, 0); b.vfrecpe(1, 19); b.vfrecps(2, 19, 1); b.vfmul(1, 1, 2); K(2, 1.0 / 255.0); b.vfmul(19, 1, 2)
+KI(3, 0xFFFF)
+b.vuzp1_4s(1, 16, 18); b.vuzp2_4s(2, 16, 18)                                # (B | G << 16), (R | A << 16)
+b.vand(7, 1, 3); b.vushr_4s(6, 1, 16); b.vand(5, 2, 3); b.vushr_4s(13, 2, 16)
+for c in (5, 6, 7, 13): b.vucvtf_4s(c, c); b.vfmul(c, c, 19)
+K(1, 3.0)
+for c in (5, 6, 7): b.vfmul(c, c, c); b.vfmul(c, c, 1)
+K(1, 1.1); b.vfmul(13, 13, 1)
+# Apply to both rows, two quads each
+K(12, 1.0); K(0, 0.40); b.vfmls(12, 13, 0)                                  # energy lost from the diffuse floor
+KI(2, 0xFF); K(3, 1.0 / 255.0)
+b.add_reg(12, 20, 12)
+for row in (0, 1):
+    for h in (0, 1):
+        z = b.vzip2_4s if h else b.vzip1_4s
+        b.ldr_q(0, 12, h * 16)
+        for i, (sh, rv, out) in enumerate(((16, 5, 8), (8, 6, 9), (0, 7, 10))):
+            if sh: b.vushr_4s(out, 0, sh); b.vand(out, out, 2)
+            else: b.vand(out, 0, 2)
+            b.vucvtf_4s(out, out); b.vfmul(out, out, 3); b.vfmul(out, out, out); z(1, 12, 12); b.vfmul(out, out, 1); z(1, rv, rv); b.vfadd(out, out, 1)
+            K(1, 1.0); b.vfmin(out, out, 1); K(1, 1e-6); b.vfmax(out, out, 1); b.vfrsqrte(1, out); b.vfmul(out, out, 1); K(1, 255.0); b.vfmul(out, out, 1); b.vfcvtzs(out, out)
+        b.vshl_4s(8, 8, 16); b.vshl_4s(9, 9, 8); b.vorr(8, 8, 9); b.vorr(8, 8, 10); KI(1, 0xFF000000); b.vorr(8, 8, 1)
+        b.ldr_q(1, 31, row * 32 + h * 16); b.vbif(8, 0, 1); b.str_q(8, 12, h * 16)
+    b.add_reg(12, 12, 15)
+b.label("p11g_nx")
+b.add_imm(11, 11, 8, w=True); b.b("p11g_x")
+b.label("p11g_ny")
+b.add_reg(8, 8, 9)
+b.add_imm(10, 10, 2, w=True); b.b("p11g_y")
+b.label("p11g_ret"); b.add_imm(31, 31, 80); b.ret()
+
+# =========================================================================
+# Volumetric light (first person). Lua owns a list of emitters (light.beam): position, reach, colour, cone, tube length;
+#   vol_prepare: compacts the live beams, eye-relative, into OFF_VOL; zeroes the depth guard band of the cell planes
+#   p11_march  : one ray per 4x4-px cell. Each lamp is integrated on its own with samples spread evenly in ANGLE around the
+#                lamp (they bunch up where 1/d^2 peaks); downlights look themselves up in the shadow map -> beam shafts
+#   p11_air    : 7x7-cell depth-aware tent (cancels the 4x4 sample dither), bilateral upsample, add in linear light
+# =========================================================================
+VOL_REC = 128; VOL_PLANES = 0x1000; VOL_STEPS = 5; VOL_PAD = 4
+b.label("vol_prepare")
+b.mov_imm64(1, OFF_VOL); b.add_reg(1, 19, 1); b.str_u(31, 1, 0, w=True)
+st_ldr(0, ST_LUA_ON, w=True); b.cbnz(0, "vlp_go"); b.ret()
+b.label("vlp_go")
+b.adr(17, "p4q_pool")
+b.mov_imm64(2, OFF_LUA_VM + LUA_BEAMS); b.add_reg(2, 19, 2); b.add_imm(3, 1, 64) # x2 = Lua beams, x3 = out records
+b.movz(4, LUA_MAX_BEAMS, w=True); b.movz(5, 0, w=True)
+st_ldr_s(16, ST_PLR_X); st_ldr_s(17, ST_PLR_Y); st_ldr_s(18, ST_PLR_Z); b.load_f32(20, 1.0, tmp_w=0)
+b.label("vlp_lp")
+b.cbz(4, "vlp_done"); b.sub_imm(4, 4, 1, w=True)
+b.ldr_s(7, 2, 12); b.fcmp_zero(7); b.bcc("le", "vlp_nx")                    # reach
+for i in range(3): b.ldr_s(i, 2, 16 + i * 4); b.str_s(i, 3, 16 + i * 4)     # +16 rgb
+b.fadd(3, 0, 1); b.fadd(3, 3, 2); b.fcmp_zero(3); b.bcc("le", "vlp_nx")
+for i in range(3): b.ldr_s(i, 2, i * 4); b.fsub(i, i, 16 + i); b.str_s(i, 3, i * 4) # +0 eye-relative position
+b.ldr_s(6, 2, 32); b.str_s(6, 3, 12)                                        # +12 half length of the tube (world z)
+b.fmul(8, 7, 7); b.fdiv(9, 20, 8); b.str_s(9, 3, 28)                        # +28 1/r^2
+b.fadd(8, 7, 6); b.fmul(8, 8, 8); b.str_s(8, 3, 40)                         # +40 reach^2
+b.ldr_s(9, 2, 28); b.fsub(10, 20, 9); b.load_f32(11, 1.7, tmp_w=0); b.fdiv(10, 11, 10) # cone: 0 at cos = cone, 1 at 60 % of the way in
+b.str_s(9, 3, 32); b.str_s(10, 3, 36)
+b.fcmp_zero(9); b.movz(0, 1, w=True); b.csel(0, 0, 31, 12, w=True); b.str_u(0, 3, 44, w=True) # +44 downlight -> shadowed
+b.add_imm(3, 3, 64); b.add_imm(5, 5, 1, w=True)
+b.label("vlp_nx"); b.add_imm(2, 2, 48); b.b("vlp_lp")
+b.label("vlp_done")
+b.str_u(5, 1, 0, w=True); b.cbnz(5, "vlp_hdr"); b.ret()
+b.label("vlp_hdr")
+st_ldr(6, ST_RENDER_W, w=True); b.add_imm(6, 6, 3, w=True); b.lsr_imm(6, 6, 2, w=True) # cells across / down
+st_ldr(7, ST_RENDER_H, w=True); b.add_imm(7, 7, 3, w=True); b.lsr_imm(7, 7, 2, w=True)
+b.add_imm(8, 6, 2 * VOL_PAD + 3, w=True); b.lsr_imm(8, 8, 2, w=True); b.lsl_imm(8, 8, 4, w=True) # row stride, bytes
+b.add_imm(9, 7, 2 * VOL_PAD, w=True); b.mul(9, 9, 8)                        # plane size, bytes
+b.str_u(8, 1, 4, w=True); b.str_u(9, 1, 8, w=True)
+# shadow-map projection of the eye: samples only need S0 + z * SD
+b.adr(0, "p1_sm_fps"); b.ldp_q_post(0, 1, 0, 32); b.ldp_q_post(2, 3, 0, 32)
+b.vorr(4, 3, 3); b.vfmla_el(4, 0, 16, 0); b.vfmla_el(4, 1, 17, 0); b.vfmla_el(4, 2, 18, 0); b.str_q(4, 1, 16)
+# guard band: depth 0 = no weight
+b.mov_imm64(0, VOL_PLANES); b.add_reg(10, 1, 0); b.add_reg(0, 9, 9, lsl=1); b.add_reg(10, 10, 0); KI(0, 0) # x10 = Z plane
+b.lsl_imm(11, 8, 2); b.sub_reg(12, 9, 11); b.add_reg(12, 10, 12)            # four rows above and below
+b.mov(13, 10); b.label("vlp_zt"); b.str_q(0, 13, 0); b.str_q(0, 12, 0); b.add_imm(13, 13, 16); b.add_imm(12, 12, 16); b.sub_imm(11, 11, 16); b.cbnz(11, "vlp_zt")
+b.add_reg(12, 10, 6, lsl=2); b.add_imm(12, 12, 4 * VOL_PAD); b.add_imm(11, 7, 2 * VOL_PAD, w=True) # left and right columns
+b.label("vlp_zs"); b.str_q(0, 10, 0); b.add_reg(10, 10, 8); b.sub_imm(11, 11, 1, w=True); b.cbnz(11, "vlp_zs")
 b.ret()
+
+# --- p11_march: the 16x16 cells of tile [x26, x28], four rays at a time ---
+b.label("p11_march")
+b.mov_imm64(12, OFF_VOL); b.add_reg(12, 19, 12); b.ldr_u(13, 12, 0, w=True); b.cbnz(13, "p11m_go"); b.ret()
+b.label("p11m_go")
+b.sub_imm(31, 31, 64)
+b.ldr_u(14, 12, 4, w=True); b.ldr_u(15, 12, 8, w=True)                      # x14 = stride, x15 = plane size
+b.lsr_imm(10, 28, 2, w=True)                                                # w10 = cell row
+b.label("p11m_y")
+b.lsl_imm(0, 10, 2, w=True); b.cmp_reg(0, 25, w=True); b.bcc("gt", "p11m_ret")
+b.add_imm(0, 0, 2, w=True); b.sub_imm(1, 23, 1, w=True); b.cmp_reg(0, 1, w=True); b.csel(0, 0, 1, 9, w=True) # sample row
+b.mul(9, 0, 22, w=True); b.scvtf_s_w(0, 0); b.load_f32(1, 0.5, tmp_w=0); b.fadd(0, 0, 1)
+st_ldr_s(1, ST_CY); b.fsub(0, 1, 0); st_ldr_s(1, ST_FOCAL_Y); b.fdiv(0, 0, 1) # Yd
+st_ldr_s(1, ST_CAM_COSP); st_ldr_s(2, ST_CAM_SINP); b.fmadd(3, 0, 2, 1); b.dup_4s_s(15, 3) # v15 = horizontal forward part
+b.fmul(4, 0, 1); b.fsub(4, 4, 2); b.dup_4s_s(17, 4)                         # v17 = Dy
+b.lsr_imm(11, 26, 2, w=True)                                                # w11 = cell column
+b.label("p11m_x")
+b.lsl_imm(0, 11, 2, w=True); b.cmp_reg(0, 24, w=True); b.bcc("gt", "p11m_ny")
+# nearest-safe depth fetch (column clamped to the frame)
+b.dup_4s(0, 0); KV(1, 2, 6, 10, 14, fmt="I"); b.vadd_4s(0, 0, 1); b.sub_imm(0, 22, 1, w=True); b.dup_4s(1, 0); b.vsmin_4s(0, 0, 1)
+b.vscvtf_4s(1, 0); K(2, 0.5); b.vfadd(1, 1, 2); st_ldr_s(2, ST_CX); b.dup_4s_s(2, 2); b.vfsub(1, 1, 2)
+st_ldr_s(2, ST_FOCAL_X); b.load_f32(3, 1.0, tmp_w=0); b.fdiv(2, 3, 2); b.vfmul_el(1, 1, 2, 0) # Xd
+b.dup_4s(2, 9); b.vadd_4s(0, 0, 2); b.vshl_4s(0, 0, 2)
+for lane in range(4): b.umov_s(0, 0, lane); b.ldr_reg(0, 21, 0, w=True); (b.fmov_s_w(20, 0) if lane == 0 else b.ins_s_w(20, lane, 0))
+K(2, 40.0); b.vfmin(20, 20, 2)                                              # v20 = view depth of the surface
+st_ldr_s(2, ST_SINY); st_ldr_s(3, ST_COSY)
+b.vfmul_el(16, 1, 3, 0); b.vfmla_el(16, 15, 2, 0); b.vfmul_el(18, 15, 3, 0); b.vfmls_el(18, 1, 2, 0) # v16, v18 = Dx, Dz (per unit of depth)
+b.vfmul(19, 16, 16); b.vfmla(19, 17, 17); b.vfmla(19, 18, 18)               # v19 = |D|^2
+b.vfrsqrte(25, 19); b.vfmul(0, 25, 25); b.vfrsqrts(0, 0, 19); b.vfmul(25, 25, 0) # v25 = 1/|D|
+b.adr(0, "p1_sm_fps"); b.ldr_q(1, 0, 0); b.ldr_q(2, 0, 16); b.ldr_q(3, 0, 32)
+for i in range(3): b.vfmul_el(0, 16, 1, i); b.vfmla_el(0, 17, 2, i); b.vfmla_el(0, 18, 3, i); b.str_q(0, 31, 16 * i) # SD
+b.movz(0, 3, w=True); b.and_reg(0, 10, 0, w=True); b.adr(1, "vol_dither"); b.add_reg(1, 1, 0, lsl=4); b.ldr_q(21, 1, 0) # v21 = sample offset
+KI(22, 0); KI(23, 0); KI(24, 0)
+b.add_imm(1, 12, 64); b.mov(2, 13, w=True)
+b.label("p11m_light")
+b.ldr_q(31, 1, 0); b.ldr_q(14, 1, 16)                                       # (x, y, z, half length), (r, g, b, 1/r^2)
+b.vfmul_el(26, 16, 31, 0); b.vfmla_el(26, 17, 31, 1); b.vfmla_el(26, 18, 31, 2) # L . D
+b.vfmul(0, 25, 25); b.vfmul(26, 26, 0)                                      # v26 = depth of closest approach
+b.vfmul(1, 26, 26); b.vfmul(1, 1, 19)                                       # t0^2 |D|^2
+b.dup_s_el(2, 31, 0); b.fmul(3, 2, 2); b.dup_s_el(2, 31, 1); b.fmadd(3, 2, 2, 3); b.dup_s_el(2, 31, 2); b.fmadd(3, 2, 2, 3) # |L|^2
+b.dup_4s_s(2, 3); b.vfsub(1, 2, 1); KI(3, 0); b.vfmax(1, 1, 3)              # squared miss distance
+b.ldr_s(2, 1, 40); b.dup_4s_s(2, 2); b.vfsub(2, 2, 1); b.vfmax(2, 2, 3)     # (half chord of the lamp's reach)^2
+b.fmaxv_4s(3, 2); b.fcmp_zero(3); b.bcc("le", "p11m_lnx")
+K(3, 1e-6); b.vfmax(2, 2, 3); b.vfrsqrte(3, 2); b.vfmul(2, 2, 3); b.vfmul(2, 2, 25) # half chord in depth units
+K(3, 0.20); b.vfadd(1, 1, 3); b.vfrsqrte(3, 1); b.vfmul(4, 3, 3); b.vfrsqrts(4, 4, 1); b.vfmul(3, 3, 4); b.vfmul(27, 1, 3); b.str_q(3, 31, 48) # v27 = h, [48] = 1/h
+b.vfsub(4, 26, 2); K(5, 0.15); b.vfmax(4, 4, 5); b.vfadd(5, 26, 2); b.vfmin(5, 5, 20) # depth range [v4, v5]
+b.vfcmgt(6, 5, 4); b.umaxv_4s(7, 6); b.fmov_w_s(0, 7); b.cbz(0, "p11m_lnx"); b.vfmax(5, 5, 4)
+b.vfmul(3, 3, 19); b.vfmul(3, 3, 25)                                        # |D| / h
+def vol_atan(vd, vs, t0, t1, t2, t3):
+    """atan of vs (all lanes, any range), |error| < 2e-4 rad"""
+    K(t0, 1.0); b.vfabs(t1, vs); b.vfcmgt(t2, t1, t0); b.vfmax(t1, t1, t0); b.vfrecpe(t3, t1); b.vfrecps(t1, t1, t3); b.vfmul(t3, t3, t1)
+    b.vfneg(t3, t3); b.vfcmge_z(t1, vs); b.vfneg(vd, t3); b.vbif(vd, t3, t1); b.vfneg(vd, vd); b.vbif(vd, vs, t2) # |x|>1 -> -1/x
+    b.vfmul(t1, vd, vd); K(t3, -0.01191201)
+    for c in (0.05265332, -0.11643287, 0.19354346, -0.33262347, 0.99997726): K(t0, c); b.vfmla(t0, t3, t1); b.vorr(t3, t0, t0)
+    b.vfmul(vd, vd, t3); K(t0, 1.5707963); b.vfneg(t3, t0); b.vfcmge_z(t1, vs); b.vbif(t0, t3, t1); b.vand(t0, t0, t2); b.vfadd(vd, vd, t0)
+b.vfsub(4, 4, 26); b.vfmul(4, 4, 3); b.vfsub(5, 5, 26); b.vfmul(5, 5, 3)
+vol_atan(28, 4, 8, 9, 10, 11); vol_atan(29, 5, 8, 9, 10, 11); b.vfsub(29, 29, 28); b.vand(29, 29, 6) # v28 = first angle, v29 = span
+KI(30, 0); b.movz(3, VOL_STEPS, w=True); b.vorr(12, 21, 21)
+b.ldr_u(4, 1, 44, w=True)
+b.label("p11m_step")
+K(1, 1.0 / VOL_STEPS); b.vfmul(1, 1, 12); b.vorr(0, 28, 28); b.vfmla(0, 29, 1); K(1, 1.0); b.vfadd(12, 12, 1) # angle of this sample
+b.vfmul(1, 0, 0); K(2, 1 / 40320); K(3, -1 / 5040)
+for c in (-1 / 720, 1 / 24, -0.5, 1.0): K(4, c); b.vfmla(4, 2, 1); b.vorr(2, 4, 4)
+for c in (1 / 120, -1 / 6, 1.0): K(4, c); b.vfmla(4, 3, 1); b.vorr(3, 4, 4)
+b.vfmul(3, 3, 0); K(4, 0.01); b.vfmax(2, 2, 4); b.vfrecpe(4, 2); b.vfrecps(5, 2, 4); b.vfmul(4, 4, 5); b.vfmul(3, 3, 4) # tan
+b.vfmul(3, 3, 27); b.vorr(4, 26, 26); b.vfmla(4, 3, 25)                     # v4 = depth along the ray
+for i, (v, d) in enumerate(((5, 16), (6, 17), (7, 18))): b.dup_4s_el(v, 31, i); b.vfmls(v, d, 4) # to the lamp
+b.vfmul(8, 5, 5); b.vfmla(8, 6, 6); b.vfmla(8, 7, 7); K(0, 0.20); b.vfadd(8, 8, 0) # what the sampling divides out
+b.dup_4s_el(1, 31, 3); b.vfneg(2, 1); b.vfmin(1, 1, 7); b.vfmax(1, 1, 2); b.vfsub(7, 7, 1) # nearest point of the tube
+b.vfmul(10, 5, 5); b.vfmla(10, 6, 6); b.vfmla(10, 7, 7)                     # v10 = squared distance
+K(1, 1.0); b.vorr(11, 1, 1); b.vfmls_el(11, 10, 14, 3); KI(2, 0); b.vfmax(11, 11, 2); b.vfmul(11, 11, 11)
+b.vfadd(3, 10, 0); b.vfrecpe(13, 3); b.vfmul(11, 11, 13); b.vfmul(11, 11, 8) # v11 = lamp irradiance / pdf
+b.vfrsqrte(3, 3); b.vfmul(3, 3, 6); b.ldr_s(13, 1, 32); b.dup_4s_s(13, 13); b.vfsub(3, 3, 13); b.ldr_s(13, 1, 36); b.vfmul_el(3, 3, 13, 0)
+b.vfmax(3, 3, 2); b.vfmin(3, 3, 1); b.vfadd(13, 3, 3); K(1, 3.0); b.vfsub(13, 1, 13); b.vfmul(3, 3, 3); b.vfmul(3, 3, 13); b.vfmul(11, 11, 3) # smooth cone
+b.cbz(4, "p11m_lit")
+b.ldr_q(13, 12, 16)
+for i, v in enumerate((5, 6, 7)): b.ldr_q(1, 31, 16 * i); b.dup_4s_el(v, 13, i); b.vfmla(v, 1, 4)
+b.vfcvtms_4s(5, 5); b.vfcvtms_4s(6, 6); KI(1, 1023); b.vsmax_4s(5, 5, 2); b.vsmin_4s(5, 5, 1); b.vsmax_4s(6, 6, 2); b.vsmin_4s(6, 6, 1)
+b.vshl_4s(6, 6, 10); b.vorr(5, 5, 6); b.vshl_4s(5, 5, 2); b.mov_imm64(5, OFF_SMAP); b.add_reg(5, 19, 5)
+for lane in range(4): b.umov_s(0, 5, lane); b.ldr_reg(0, 5, 0, w=True); (b.fmov_s_w(6, 0) if lane == 0 else b.ins_s_w(6, lane, 0))
+K(1, 0.05); b.vfadd(7, 7, 1); b.vfcmge(7, 7, 6); b.vand(11, 11, 7)
+b.label("p11m_lit")
+b.vfadd(30, 30, 11)
+b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "p11m_step")
+b.ldr_q(0, 31, 48); K(1, 1.0 / VOL_STEPS); b.vfmul(0, 0, 1); b.vfmul(0, 0, 29); b.vfmul(30, 30, 0)
+b.vfmla_el(22, 30, 14, 0); b.vfmla_el(23, 30, 14, 1); b.vfmla_el(24, 30, 14, 2)
+b.label("p11m_lnx")
+b.add_imm(1, 1, 64); b.sub_imm(2, 2, 1, w=True); b.cbnz(2, "p11m_light")
+b.add_imm(0, 10, VOL_PAD, w=True); b.mul(0, 0, 14); b.add_reg(0, 0, 11, lsl=2); b.add_imm(0, 0, 4 * VOL_PAD); b.add_imm(0, 0, VOL_PLANES >> 12, shift12=1); b.add_reg(0, 12, 0)
+b.str_q(22, 0, 0); b.str_q_reg(23, 0, 15); b.add_reg(0, 0, 15); b.str_q_reg(24, 0, 15); b.add_reg(0, 0, 15); b.str_q_reg(20, 0, 15)
+b.add_imm(11, 11, 4, w=True); b.b("p11m_x")
+b.label("p11m_ny"); b.add_imm(10, 10, 1, w=True); b.b("p11m_y")
+b.label("p11m_ret"); b.add_imm(31, 31, 64); b.ret()
+
+# --- p11_air: blur the cells around the tile into a 20 x 18 scratch, then upsample and add ---
+VA_ROW = 96; VA_PLANE = VA_ROW * 18                                         # scratch: 6 quads per row, cells -1..22, rows -1..16
+b.label("p11_air")
+b.sub_imm(31, 31, 2, shift12=1)
+b.mov_imm64(12, OFF_VOL); b.add_reg(12, 19, 12); b.ldr_u(14, 12, 4, w=True); b.ldr_u(15, 12, 8, w=True)
+b.lsr_imm(0, 28, 2, w=True); b.add_imm(0, 0, VOL_PAD - 1, w=True); b.mul(0, 0, 14); b.lsr_imm(1, 26, 2, w=True); b.add_reg(0, 0, 1, lsl=2)
+b.add_imm(0, 0, 4 * (VOL_PAD - 1)); b.add_imm(0, 0, VOL_PLANES >> 12, shift12=1); b.add_reg(0, 12, 0) # x0 = R of cell (-1, -1)
+b.add_imm(1, 31, 0); b.movz(2, 18, w=True); K(20, 1.0); K(21, 0.06); K(22, 14.0); KI(23, 0)
+b.label("p11a_by")
+b.mov(3, 0); b.mov(4, 1); b.movz(5, 5, w=True)
+b.label("p11a_bx")
+b.add_reg(6, 3, 15, lsl=1); b.add_reg(6, 6, 15); b.ldr_q(16, 6, 0)          # v16 = own depth
+b.vfmax(17, 16, 21); b.vfrecpe(17, 17); b.vfmul(17, 17, 22)                 # relative depth tolerance
+K(24, 1e-9); b.vfmul(0, 16, 23); b.vorr(0, 23, 23); b.vorr(1, 23, 23); b.vorr(2, 23, 23)
+b.sub_reg(6, 3, 14, lsl=1); b.sub_reg(6, 6, 14); b.sub_imm(6, 6, 12)        # 7x7 tent = two 4x4 boxes: flat response to the dither even on slopes
+for r in range(7):
+    b.add_reg(8, 6, 15); b.add_reg(9, 8, 15); b.add_reg(10, 9, 15)
+    KV(25, *[float((4 - abs(r - 3)) * k) for k in (1, 2, 3, 4)])
+    for t in range(7):
+        for v, xr in ((3, 6), (4, 8), (5, 9), (6, 10)): b.ldur_q(v, xr, t * 4)
+        b.vfsub(6, 6, 16); b.vfmul(6, 6, 17); b.vorr(7, 20, 20); b.vfmla(7, 6, 6); b.vfrecpe(7, 7); b.vfmul_el(7, 7, 25, 3 - abs(t - 3)) # tent / (1 + (k dz/z)^2)
+        b.vfadd(24, 24, 7); b.vfmla(0, 3, 7); b.vfmla(1, 4, 7); b.vfmla(2, 5, 7)
+    if r < 6: b.add_reg(6, 6, 14)
+b.vfrecpe(7, 24); b.vfrecps(6, 24, 7); b.vfmul(7, 7, 6)
+b.mov(8, 4)
+for v in (0, 1, 2): b.vfmul(v, v, 7); b.str_q(v, 8, 0); b.add_imm(8, 8, VA_PLANE)
+b.str_q(16, 8, 0)
+b.add_imm(3, 3, 16); b.add_imm(4, 4, 16); b.sub_imm(5, 5, 1, w=True); b.cbnz(5, "p11a_bx")
+b.add_reg(0, 0, 14); b.add_imm(1, 1, VA_ROW); b.sub_imm(2, 2, 1, w=True); b.cbnz(2, "p11a_by")
+# --- composite ---
+b.mov(10, 28, w=True)
+b.label("p11a_y")
+b.cmp_reg(10, 25, w=True); b.bcc("gt", "p11a_ret")
+b.sub_reg(0, 10, 28, w=True); b.add_imm(0, 0, 2, w=True); b.lsr_imm(1, 0, 2, w=True); b.movz(2, 3, w=True); b.and_reg(0, 0, 2, w=True) # upper cell row (scratch), phase
+b.scvtf_s_w(0, 0); b.load_f32(1, 0.25, tmp_w=3); b.load_f32(2, 0.125, tmp_w=3); b.fmadd(0, 0, 1, 2); b.dup_4s_s(30, 0); K(1, 1.0); b.vfsub(29, 1, 30) # v29, v30 = row weights
+b.movz(2, VA_ROW, w=True); b.mul(1, 1, 2); b.add_imm(13, 31, 0); b.add_reg(13, 13, 1) # x13 = blurred R[row][-1]
+b.mul(14, 10, 22, w=True); b.add_reg(14, 14, 26, w=True); b.lsl_imm(14, 14, 2)  # byte offset of the pixel row
+b.adr(1, "vol_bayer"); b.movz(2, 3, w=True); b.and_reg(2, 10, 2, w=True); b.add_reg(1, 1, 2, lsl=4); b.ldr_q(28, 1, 0) # v28 = rounding dither
+KI(27, 0xFF); K(26, 1.0 / 255.0); K(25, 255.0); K(24, 18.0); K(23, 1.0)
+KV(31, 0.375, 0.125, 0.875, 0.625)                                          # weight of the left cell for the four pixels
+b.lsr_imm(0, 22, 1, w=True); b.lsr_imm(1, 10, 1, w=True); b.mul(5, 1, 0); b.mov_imm64(2, OFF_GTAO_HALF); b.add_reg(2, 19, 2); b.add_reg(5, 2, 5) # x5 = AO row
+b.movz(3, 1, w=True); b.and_reg(3, 10, 3, w=True); b.add_reg(1, 1, 3, w=True); b.lsr_imm(3, 23, 1, w=True); b.sub_imm(3, 3, 1, w=True)
+b.cmp_reg(1, 3, w=True); b.csel(1, 1, 3, 9, w=True); b.mul(6, 1, 0); b.add_reg(6, 2, 6)                                                    # x6 = next AO row on odd lines
+st_ldr(7, ST_AO_EARLY, w=True)
+b.mov(11, 26, w=True)
+b.label("p11a_x")
+b.cmp_reg(11, 24, w=True); b.bcc("gt", "p11a_ny")
+b.ldr_q_reg(16, 21, 14); K(0, 40.0); b.vfmin(16, 16, 0); K(0, 0.06); b.vfmax(17, 16, 0); b.vfrecpe(17, 17); b.vfmul(17, 17, 24)
+KI(18, 0); KI(19, 0); KI(20, 0); K(21, 1e-9)
+for r, vr in ((0, 29), (1, 30)):
+    b.mov(1, 13) if r == 0 else b.add_imm(1, 13, VA_ROW)
+    for i, v in enumerate((0, 1, 2, 3)): b.ldr_q(v, 1, 0); (b.add_imm(1, 1, VA_PLANE) if i < 3 else None) # cells c-1 .. c+2 of R, G, B, Z
+    for side in (0, 1):
+        for v in range(4):
+            if side: b.vext_16b(4 + v, v, v, 4); b.vzip1_4s(4 + v, 4 + v, 4 + v)
+            else: b.vzip1_4s(4 + v, v, v)
+        b.vfsub(8, 7, 16); b.vfmul(8, 8, 17); b.vorr(9, 23, 23); b.vfmla(9, 8, 8); b.vfrecpe(9, 9)
+        if side: b.vfsub(10, 23, 31); b.vfmul(9, 9, 10)
+        else: b.vfmul(9, 9, 31)
+        b.vfmul(9, 9, vr); b.vfadd(21, 21, 9)
+        for v, acc in enumerate((18, 19, 20)): b.vfmla(acc, 4 + v, 9)
+b.vfrecpe(9, 21); b.vfrecps(8, 21, 9); b.vfmul(9, 9, 8)
+b.ldr_q_reg(0, 20, 14)
+b.vushr_4s(1, 0, 16); b.vand(1, 1, 27); b.vushr_4s(2, 0, 8); b.vand(2, 2, 27); b.vand(3, 0, 27)
+b.vorr(6, 26, 26); b.cbz(7, "p11a_noao")
+b.lsr_imm(0, 11, 1, w=True); b.ldr_d_reg(4, 5, 0); b.ldr_d_reg(5, 6, 0); b.vurhadd_16b(4, 4, 5)
+b.add_imm(0, 11, 8, w=True); b.cmp_reg(0, 22, w=True); b.vext_16b(5, 4, 4, 1); b.bcc("ls", "p11a_aoin"); b.vorr(5, 4, 4) # last column: nothing to the right
+b.label("p11a_aoin")
+b.vurhadd_16b(5, 4, 5); b.vzip1_16b(4, 4, 5); b.vuxtl_8h(4, 4); b.vuxtl_4s(4, 4); b.vucvtf_4s(4, 4); b.vfmul(4, 4, 26); b.vfmul(6, 6, 4)
+b.label("p11a_noao")
+for v, acc in ((1, 18), (2, 19), (3, 20)):
+    b.vucvtf_4s(v, v); b.vfmul(v, v, 6); b.vfmul(acc, acc, 9)
+    b.vfmul(v, v, v); b.vfsub(4, 23, v); b.vfmla(v, acc, 4)                 # screen in linear light: never clips, dark areas gain most
+    K(4, 1e-7); b.vfmax(v, v, 4); b.vfrsqrte(4, v); b.vfmul(5, 4, 4); b.vfrsqrts(5, 5, v); b.vfmul(4, 4, 5); b.vfmul(v, v, 4)
+    b.vfmul(v, v, 25); b.vfadd(v, v, 28); b.vfmin(v, v, 25); b.vfcvtzs(v, v)
+b.vshl_4s(1, 1, 16); b.vshl_4s(2, 2, 8); b.vorr(1, 1, 2); b.vorr(1, 1, 3); KI(4, 0xFF000000); b.vorr(1, 1, 4)
+b.str_q_reg(1, 20, 14)
+b.add_imm(13, 13, 4); b.add_imm(14, 14, 16); b.add_imm(11, 11, 4, w=True); b.b("p11a_x")
+b.label("p11a_ny"); b.add_imm(10, 10, 1, w=True); b.b("p11a_y")
+b.label("p11a_ret"); b.add_imm(31, 31, 2, shift12=1); b.ret()
+
+b.label("vol_dither")
+for r in ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5)): b.data(struct.pack("<4f", *[(v + 0.5) / 16 for v in r]), "sample offset of the 4x4 cell pattern")
+b.label("vol_bayer")
+for r in ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5)): b.data(struct.pack("<4f", *[(v + 0.5) / 16 for v in r]), "ordered rounding")
 
 # =========================================================================
 # PHASE 10: Parallel 3-Level 4-Wide NEON Dual-Filter Kawase HDR Bloom Pyramid!
@@ -8656,6 +10120,49 @@ b.ldp_post(20, 21, 31, 16)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
 # =========================================================================
+# Stats-panel glyphs: stroked vector shapes -> 8-bit anti-aliased coverage cells (20 rows), baked into the binary
+# =========================================================================
+HG_COLON, HG_SLASH, HG_SEP, HG_TARGET, HG_CLOCK, HG_AMMO = range(10, 16)
+def _hud_cells():
+    import math as m
+    def arc(cx, cy, rx, ry, a0, a1, n=14): return [(cx + rx * m.cos(m.radians(a0 + (a1 - a0) * i / n)), cy + ry * m.sin(m.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+    T, B, L, X = 4.2, 15.8, 1.6, 7.9; C = (L + X) / 2; M = (T + B) / 2; RX = (X - L) / 2
+    dig = [
+        [arc(C, T + RX, RX, RX, 180, 360) + arc(C, B - RX, RX, RX, 0, 180) + [(L, T + RX)]],
+        [[(C - 2.6, T + 2.4), (C + 0.6, T), (C + 0.6, B)]],
+        [arc(C, T + RX, RX, RX, 190, 385) + [(L, B), (X, B)]],
+        [arc(C, T + 2.8, RX - .2, 2.8, 200, 450), arc(C, B - 3.05, RX, 3.05, 270, 520)],
+        [[(C + 1.4, B), (C + 1.4, T), (L - .3, B - 3.6), (X + .4, B - 3.6)]],
+        [[(X - .3, T), (L + .5, T), (L + .2, M - .6)] + arc(C - .1, B - 3.5, RX + .1, 3.5, 232, 510)],
+        [[(X - 1.2, T), (L + .7, M)] + arc(C, B - 3.3, RX, 3.3, 200, 560)],
+        [[(L, T), (X, T), (C - .9, B)]],
+        [arc(C, T + 2.75, RX - .35, 2.75, 90, 450), arc(C, B - 3.05, RX, 3.05, -90, 270)],
+        [arc(C, T + 3.3, RX, 3.3, 20, 380) + [(X - .7, M), (L + 1.2, B)]],
+    ]
+    ring = lambda cx, cy, r: arc(cx, cy, r, r, 0, 360, 28)
+    shapes = [(d, 9.5 if False else 10, 0.95) for d in dig]
+    shapes += [([[(2.6, 7.6), (2.6, 7.7)], [(2.6, 13.0), (2.6, 13.1)]], 6, 1.2), ([[(9.2, 5.4), (5.2, 15.4)]], 15, 0.7), ([[(9.5, 3.0), (9.5, 17.0)]], 19, 0.45)]
+    shapes += [([ring(8.5, 10, 6.4), ring(8.5, 10, 3.2), [(8.5, 1.6), (8.5, 5.2)], [(8.5, 14.8), (8.5, 18.4)], [(.1, 10), (3.7, 10)], [(13.3, 10), (16.9, 10)], [(8.5, 10), (8.5, 10.1)]], 22, 0.75),
+               ([ring(8.5, 11, 6.2), [(8.5, 11), (8.5, 7.2)], [(8.5, 11), (11, 12.4)], [(6.7, 2.2), (10.3, 2.2)], [(8.5, 2.2), (8.5, 4.4)], [(13.2, 4.8), (14.4, 6.0)]], 21, 0.75),
+               ([[(4.4, 7.8), (4.4, 15.6)], [(10.6, 7.8), (10.6, 15.6)], [(4.4, 5.0), (4.4, 6)], [(10.6, 5.0), (10.6, 6)]], 18, 1.75)]
+    dirs, out = [], bytearray()
+    for strokes, w, rad in shapes:
+        dirs.append(len(out) | w << 16)
+        for y in range(20):
+            for x in range(w):
+                px, py, d = x + .5, y + .5, 1e9
+                for st in strokes:
+                    for (ax, ay), (bx, by) in zip(st, st[1:]):
+                        vx, vy = bx - ax, by - ay; l2 = vx * vx + vy * vy
+                        t = max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / l2)) if l2 > 1e-9 else 0.0
+                        d = min(d, m.hypot(px - ax - t * vx, py - ay - t * vy))
+                out.append(int(max(0.0, min(1.0, rad + .5 - d)) * 255))
+    assert len(out) < 65536
+    return struct.pack(f"<{len(dirs)}I", *dirs), bytes(out)
+HUD_DIR, HUD_CELLS = _hud_cells()
+
+
+# =========================================================================
 # HUD: format_hud_str(x0=fps, x1=ms_x100) + draw_hud_top_right (Layer 3)
 # =========================================================================
 b.label("format_hud_str")
@@ -8697,7 +10204,144 @@ b.label("fh_end")
 b.add_imm(2, 27, ST_HUD_STR); b.sub_reg(3, 1, 2); st_str(3, ST_HUD_LEN, w=True)
 b.ldp_post(29, 30, 31, 16); b.ret()
 
+# --- draw_hud_stats: rounded glass panel "(o) SCORE | (stopwatch) MM:SS | (rounds) MAG / RESERVE" (hud.set_stats) + reticle ---
+# x18 = framebuffer. Anti-aliased 8-bit glyph cells from hud_cells, 1x below 1300 px of height, 2x above.
+def hud_put(code):
+    b.movz(3, code, w=True); b.strb_u(3, 1, 0); b.add_imm(1, 1, 1)
+b.label("hud_num")                                                          # append w0 with at least w2 digits at x1
+b.movz(3, 10, w=True); b.movz(4, 1, w=True); b.movz(5, 1, w=True)           # w4 = divisor, w5 = digit count
+b.label("hnum_w")
+b.udiv(6, 0, 4, w=True); b.cmp_imm(6, 10, w=True); b.bcc("hs", "hnum_up")
+b.cmp_reg(5, 2, w=True); b.bcc("hs", "hnum_d")
+b.label("hnum_up"); b.mul(4, 4, 3, w=True); b.add_imm(5, 5, 1, w=True); b.b("hnum_w")
+b.label("hnum_d")
+b.udiv(6, 0, 4, w=True); b.strb_u(6, 1, 0); b.add_imm(1, 1, 1); b.mul(6, 6, 4, w=True); b.sub_reg(0, 0, 6, w=True)
+b.udiv(4, 4, 3, w=True); b.cbnz(4, "hnum_d"); b.ret()
+
+b.label("draw_hud_stats")
+b.stp_pre(29, 30, 31, -16); b.stp_pre(20, 21, 31, -16); b.stp_pre(22, 23, 31, -16)
+st_ldr(11, ST_RENDER_W, w=True); st_ldr(12, ST_RENDER_H, w=True); st_ldr(13, ST_STRIDE, w=True)
+b.cmp_imm(11, 400, w=True); b.bcc("lo", "hst_xh")
+b.movz(14, 1, w=True); b.cmp_imm(12, 1300, w=True); b.bcc("lo", "hst_sc"); b.movz(14, 2, w=True)
+b.label("hst_sc")
+b.add_imm(1, 27, ST_HUD_CODES); b.mov(20, 1)
+hud_put(HG_TARGET); st_ldr(0, ST_HUD_SCORE, w=True); b.movz(2, 1, w=True); b.bl("hud_num"); hud_put(HG_SEP); hud_put(HG_CLOCK)
+st_ldr_s(0, ST_HUD_TIME); b.fcvtzs_w_s(21, 0); b.mov_imm32(0, 5999); b.cmp_reg(21, 0, w=True); b.csel(21, 21, 0, 9, w=True)
+b.movz(3, 60, w=True); b.udiv(0, 21, 3, w=True); b.mul(3, 0, 3, w=True); b.sub_reg(21, 21, 3, w=True)
+b.movz(2, 2, w=True); b.bl("hud_num"); hud_put(HG_COLON); b.mov(0, 21, w=True); b.movz(2, 2, w=True); b.bl("hud_num"); hud_put(HG_SEP); hud_put(HG_AMMO)
+st_ldr(0, ST_HUD_MAG, w=True); b.movz(2, 1, w=True); b.bl("hud_num"); hud_put(HG_SLASH)
+st_ldr(0, ST_HUD_RES, w=True); b.movz(2, 1, w=True); b.bl("hud_num")
+b.sub_reg(10, 1, 20)                                                        # x10 = n codes
+# measure
+b.adr(15, "hud_cell_dir"); b.movz(16, 0, w=True); b.movz(5, 0)
+b.label("hst_ms")
+b.ldrb_reg(0, 20, 5); b.add_reg(0, 15, 0, lsl=2); b.ldr_u(0, 0, 0, w=True); b.lsr_imm(0, 0, 16, w=True); b.add_reg(16, 16, 0, w=True)
+b.add_imm(5, 5, 1); b.cmp_reg(5, 10); b.bcc("lo", "hst_ms")
+b.add_imm(16, 16, 20, w=True)                                               # panel width, height HP (1x units)
+HP = 30
+b.mul(3, 16, 14, w=True); b.sub_reg(3, 11, 3, w=True); b.movz(4, 12, w=True); b.mul(4, 4, 14, w=True); b.sub_reg(3, 3, 4, w=True) # x0, y0
+b.cmp_imm(3, 0, w=True); b.bcc("le", "hst_xh")
+# panel body: 72% dark glass, thin light rim, stepped round corners
+b.movz(5, 0, w=True); b.movz(6, HP, w=True); b.mul(6, 6, 14, w=True)
+b.adr(9, "hud_corner")
+b.label("hst_py")
+b.udiv(0, 5, 14, w=True); b.movz(1, HP - 1, w=True); b.sub_reg(1, 1, 0, w=True); b.cmp_reg(0, 1, w=True); b.csel(0, 0, 1, 3, w=True) # row distance to edge
+b.mov(21, 0, w=True); b.cmp_imm(0, 7, w=True); b.csel(0, 0, 31, 3, w=True); b.movz(1, 0, w=True); b.bcc("hs", "hst_in0"); b.ldrb_reg(1, 9, 0)
+b.label("hst_in0")
+b.mul(22, 1, 14, w=True); b.mov(7, 22, w=True)                              # inset px
+b.mul(23, 16, 14, w=True); b.sub_reg(23, 23, 22, w=True)
+b.add_reg(8, 4, 5, w=True); b.mul(8, 8, 13); b.add_reg(8, 8, 3, lsl=2); b.add_reg(8, 18, 8)
+b.label("hst_px")
+b.cmp_reg(7, 23, w=True); b.bcc("hs", "hst_pn")
+b.ldr_w_lsl2(1, 8, 7); b.mov_imm32(2, 0x00FCFCFC); b.and_reg(1, 1, 2, w=True); b.lsr_imm(1, 1, 2, w=True); b.mov_imm32(2, 0xFF0A0E15); b.add_reg(1, 1, 2, w=True)
+b.cbz(21, "hst_rim"); b.sub_reg(0, 7, 22, w=True); b.cmp_reg(0, 14, w=True); b.bcc("lo", "hst_rim"); b.add_reg(0, 7, 14, w=True); b.cmp_reg(0, 23, w=True); b.bcc("lo", "hst_ps")
+b.label("hst_rim"); b.mov_imm32(2, 0x00303840); b.add_reg(1, 1, 2, w=True)
+b.label("hst_ps"); b.str_w_lsl2(1, 8, 7); b.add_imm(7, 7, 1, w=True); b.b("hst_px")
+b.label("hst_pn"); b.add_imm(5, 5, 1, w=True); b.cmp_reg(5, 6, w=True); b.bcc("lo", "hst_py")
+# glyphs
+b.movz(0, 10, w=True); b.mul(0, 0, 14, w=True); b.add_reg(3, 3, 0, w=True); b.movz(0, 5, w=True); b.mul(0, 0, 14, w=True); b.add_reg(4, 4, 0, w=True)
+b.mov_imm32(21, 0xF5B93A)                                                   # amber until the first separator, then white
+b.label("hst_g")
+b.cbz(10, "hst_xh"); b.sub_imm(10, 10, 1)
+b.ldrb_u(0, 20, 0); b.add_imm(20, 20, 1)
+b.cmp_imm(0, HG_SEP, w=True); b.bcc("ne", "hst_g1"); b.mov_imm32(21, 0xF2F5F8)
+b.label("hst_g1")
+b.add_reg(1, 15, 0, lsl=2); b.ldr_u(1, 1, 0, w=True); b.lsr_imm(16, 1, 16, w=True); b.movz(2, 0xFFFF, w=True); b.and_reg(1, 1, 2, w=True)
+b.adr(9, "hud_cells"); b.add_reg(9, 9, 1)                                   # x9 = cell, w16 = width
+b.movz(5, 0, w=True)
+b.label("hst_gy")
+b.movz(6, 0, w=True); b.add_reg(8, 4, 5, w=True); b.mul(8, 8, 13); b.add_reg(8, 8, 3, lsl=2); b.add_reg(8, 18, 8)
+b.udiv(0, 5, 14, w=True); b.mul(0, 0, 16, w=True); b.add_reg(22, 9, 0)
+b.label("hst_gx")
+b.udiv(0, 6, 14, w=True); b.ldrb_reg(0, 22, 0); b.cbz(0, "hst_gn")
+b.ldr_w_lsl2(1, 8, 6); b.mov_imm32(2, 0x00FF00FF)
+b.and_reg(7, 1, 2, w=True); b.and_reg(23, 21, 2, w=True); b.sub_reg(23, 23, 7, w=True); b.mul(23, 23, 0, w=True); b.lsr_imm(23, 23, 8, w=True); b.add_reg(7, 7, 23, w=True); b.and_reg(7, 7, 2, w=True)
+b.mov_imm32(2, 0x0000FF00); b.and_reg(1, 1, 2, w=True); b.and_reg(23, 21, 2, w=True); b.sub_reg(23, 23, 1, w=True); b.asr_imm(23, 23, 8); b.mul(23, 23, 0, w=True); b.add_reg(1, 1, 23, w=True); b.and_reg(1, 1, 2, w=True)
+b.orr_reg(1, 1, 7, w=True); b.mov_imm32(2, 0xFF000000); b.orr_reg(1, 1, 2, w=True); b.str_w_lsl2(1, 8, 6)
+b.label("hst_gn")
+b.add_imm(6, 6, 1, w=True); b.mul(0, 16, 14, w=True); b.cmp_reg(6, 0, w=True); b.bcc("lo", "hst_gx")
+b.add_imm(5, 5, 1, w=True); b.movz(0, 20, w=True); b.mul(0, 0, 14, w=True); b.cmp_reg(5, 0, w=True); b.bcc("lo", "hst_gy")
+b.mul(0, 16, 14, w=True); b.add_reg(3, 3, 0, w=True); b.b("hst_g")
+
+# reticle: four 1-px white ticks with a soft dark outline, hit X, reload arc
+b.label("hst_xh")
+b.lsr_imm(3, 11, 1, w=True); b.lsr_imm(4, 12, 1, w=True)                    # centre
+b.scvtf_s_w(16, 12); b.load_f32(0, 1.0 / 720.0, tmp_w=0); b.fmul(16, 16, 0) # s16 = px scale
+st_ldr_s(17, ST_XH_ALPHA); b.load_f32(0, 0.04, tmp_w=0); b.fcmp(17, 0); b.bcc("le", "hst_hit")
+st_ldr_s(1, ST_XH_GAP); b.fmul(1, 1, 16); b.fcvtzs_w_s(5, 1)                # gap px
+b.load_f32(1, 7.0, tmp_w=0); b.fmul(1, 1, 16); b.fcvtzs_w_s(6, 1); b.add_reg(6, 6, 5, w=True) # arm end
+b.load_f32(1, 255.0, tmp_w=0); b.fmul(1, 1, 17); b.fcvtzs_w_s(7, 1); b.mov_imm32(21, 0xF6F8FA)
+b.label("hst_tk")
+b.cmp_reg(5, 6, w=True); b.bcc("hs", "hst_hit")
+for sx, sy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+    for side in (1, 0):                                                     # outline shadow first, then the tick
+        for r, base, sg, off in ((8, 3, sx, side if sy else 0), (9, 4, sy, side if sx else 0)):
+            (b.add_reg(r, base, 5, w=True) if sg > 0 else b.sub_reg(r, base, 5, w=True) if sg < 0 else b.mov(r, base, w=True))
+            if off: b.add_imm(r, r, 1, w=True)
+        b.bl("hud_shade" if side else "hud_blend")
+b.add_imm(5, 5, 1, w=True); b.b("hst_tk")
+b.label("hst_hit")
+st_ldr_s(17, ST_HUD_HIT_A); b.load_f32(0, 0.03, tmp_w=0); b.fcmp(17, 0); b.bcc("le", "hst_rl")
+b.load_f32(1, 1.0, tmp_w=0); b.fmin(17, 17, 1); b.load_f32(1, 255.0, tmp_w=0); b.fmul(1, 1, 17); b.fcvtzs_w_s(7, 1)
+b.mov_imm32(21, 0xF6F8FA); st_ldr(0, ST_HUD_HIT_K, w=True); b.cmp_imm(0, 2, w=True); b.bcc("ne", "hst_hk"); b.mov_imm32(21, 0xFF5038)
+b.label("hst_hk")
+b.load_f32(1, 6.0, tmp_w=0); b.fmul(1, 1, 16); b.fcvtzs_w_s(5, 1); b.load_f32(1, 13.0, tmp_w=0); b.fmul(1, 1, 16); b.fcvtzs_w_s(6, 1)
+b.label("hst_ht")
+b.cmp_reg(5, 6, w=True); b.bcc("hs", "hst_rl")
+for sx, sy in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+    for ex in (0, 1):
+        (b.add_reg if sx > 0 else b.sub_reg)(8, 3, 5, w=True); (b.add_reg if sy > 0 else b.sub_reg)(9, 4, 5, w=True)
+        if ex: b.add_imm(8, 8, 1, w=True)
+        b.bl("hud_blend")
+b.add_imm(5, 5, 1, w=True); b.b("hst_ht")
+b.label("hst_rl")
+st_ldr_s(17, ST_HUD_RELOAD); b.fcmp_zero(17); b.bcc("le", "hst_done")
+b.load_f32(1, 72.0, tmp_w=0); b.fmul(1, 1, 17); b.fcvtzs_w_s(6, 1)          # lit dots
+b.load_f32(1, 20.0, tmp_w=0); b.fmul(19, 1, 16); b.movz(5, 0, w=True)
+b.label("hst_rd")
+b.cmp_imm(5, 72, w=True); b.bcc("hs", "hst_done")
+b.scvtf_s_w(0, 5); b.load_f32(1, 0.08726646, tmp_w=0); b.fmul(0, 0, 1); b.stp_pre(5, 6, 31, -16); b.stp_pre(3, 4, 31, -16); b.bl("fast_sincos"); b.ldp_post(3, 4, 31, 16); b.ldp_post(5, 6, 31, 16)
+b.fmul(0, 0, 19); b.fcvtzs_w_s(8, 0); b.add_reg(8, 3, 8, w=True); b.fmul(1, 1, 19); b.fcvtzs_w_s(9, 1); b.sub_reg(9, 4, 9, w=True)
+b.movz(7, 70, w=True); b.mov_imm32(21, 0xF2F5F8); b.cmp_reg(5, 6, w=True); b.bcc("hs", "hst_rb"); b.movz(7, 235, w=True); b.mov_imm32(21, 0xF5B93A)
+b.label("hst_rb"); b.bl("hud_blend"); b.add_imm(8, 8, 1, w=True); b.bl("hud_blend")
+b.add_imm(5, 5, 1, w=True); b.b("hst_rd")
+b.label("hst_done")
+b.ldp_post(22, 23, 31, 16); b.ldp_post(20, 21, 31, 16); b.ldp_post(29, 30, 31, 16); b.ret()
+# hud_blend(w8 = x, w9 = y, w7 = alpha 0..255, w21 = 0xRRGGBB); hud_shade = 55% black. Clobbers x0..x2, x15, x22, x23.
+b.label("hud_shade")
+b.cmp_reg(8, 11, w=True); b.bcc("hs", "hud_b_ret"); b.cmp_reg(9, 12, w=True); b.bcc("hs", "hud_b_ret")
+b.mul(0, 9, 13); b.add_reg(0, 18, 0); b.ldr_w_lsl2(1, 0, 8); b.mov_imm32(2, 0x007F7F7F); b.lsr_imm(1, 1, 1, w=True); b.and_reg(1, 1, 2, w=True); b.mov_imm32(2, 0xFF000000); b.orr_reg(1, 1, 2, w=True); b.str_w_lsl2(1, 0, 8); b.ret()
+b.label("hud_blend")
+b.cmp_reg(8, 11, w=True); b.bcc("hs", "hud_b_ret"); b.cmp_reg(9, 12, w=True); b.bcc("hs", "hud_b_ret")
+b.mul(0, 9, 13); b.add_reg(0, 18, 0); b.ldr_w_lsl2(1, 0, 8)
+b.movz(15, 256, w=True); b.sub_reg(15, 15, 7, w=True)
+b.mov_imm32(2, 0x00FF00FF); b.and_reg(22, 1, 2, w=True); b.mul(22, 22, 15, w=True); b.and_reg(23, 21, 2, w=True); b.mul(23, 23, 7, w=True); b.add_reg(22, 22, 23, w=True); b.lsr_imm(22, 22, 8, w=True); b.and_reg(22, 22, 2, w=True)
+b.mov_imm32(2, 0x0000FF00); b.and_reg(1, 1, 2, w=True); b.mul(1, 1, 15, w=True); b.and_reg(23, 21, 2, w=True); b.mul(23, 23, 7, w=True); b.add_reg(1, 1, 23, w=True); b.lsr_imm(1, 1, 8, w=True); b.and_reg(1, 1, 2, w=True)
+b.orr_reg(1, 1, 22, w=True); b.mov_imm32(2, 0xFF000000); b.orr_reg(1, 1, 2, w=True); b.str_w_lsl2(1, 0, 8)
+b.label("hud_b_ret"); b.ret()
+
 b.label("draw_hud_top_right")
+st_ldr(0, ST_HUD_STATS_ON, w=True); b.cbnz(0, "draw_hud_stats")
 b.stp_pre(29, 30, 31, -16)
 b.stp_pre(28, 29, 31, -16)
 st_ldr(10, ST_HUD_LEN, w=True); b.cbz(10, "hud_done")
@@ -8859,7 +10503,7 @@ b.stp_pre(29, 30, 31, -16)
 b.movz(0, 1); b.movz(1, 1); b.movz(2, 0); b.movz(8, 198); b.svc(0)
 b.mov(21, 0)
 b.add_imm(10, 27, ST_SOCKADDR); b.movz(0, 1, w=True); b.strh_u(0, 10, 0)
-b.adr(1, "str_wl_sock"); b.add_imm(2, 10, 2)
+b.adr(1, "str_wl_sock"); st_ldr(0, ST_WL_SOCK_PTR); b.cmp_imm(0, 0); b.csel(1, 1, 0, 0); b.add_imm(2, 10, 2)
 b.label("wls_cp")
 b.ldrb_u(3, 1, 0); b.strb_u(3, 2, 0); b.cbz(3, "wls_cpd")
 b.add_imm(1, 1, 1); b.add_imm(2, 2, 1); b.b("wls_cp")
@@ -9422,6 +11066,15 @@ def emit_xorshift_f32(w_seed, s_dst, w_tmp=16):
     b.load_f32(15, 1.0 / 65536.0, tmp_w=w_tmp)
     b.fmul(s_dst, s_dst, 15)
 
+# muzzle_ndc -> s3 = x/z, s4 = -y/z (focal lengths) of the barrel crown after the viewmodel overlay. Clobbers s0, s1, v3, v4, v10, v11
+b.label("muzzle_ndc")
+b.load_f32(3, 0.24346, tmp_w=0); b.load_f32(4, 0.25200, tmp_w=0); st_ldr(0, ST_VM_ON, w=True); b.cbnz(0, "mzn_vm"); b.ret()
+b.label("mzn_vm")
+b.add_imm(0, 27, ST_VM_M); b.ldp_q(10, 11, 0, 0); b.load_f32(0, 0.155, tmp_w=1); b.vfmul_el(3, 10, 0, 0); b.load_f32(0, -0.160, tmp_w=1); b.vfmla_el(3, 11, 0, 0)
+b.ldp_q(10, 11, 0, 32); b.load_f32(0, 0.955, tmp_w=1); b.vfmla_el(3, 10, 0, 0); b.vfadd(3, 3, 11)
+b.dup_s_el(10, 3, 2); b.load_f32(0, 0.2, tmp_w=1); b.fmax(10, 10, 0); b.load_f32(0, VM_FOCAL, tmp_w=1); b.fdiv(10, 0, 10)
+b.dup_s_el(4, 3, 1); b.fmul(4, 4, 10); b.fneg(4, 4); b.fmul(3, 3, 10); b.ret()
+
 b.label("draw_hdr_muzzle_flash")
 st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "dmf_fast_ret")
 st_ldr_s(0, ST_MUZZLE_T); b.fcmp_zero(0); b.bcc("gt", "dmf_go")
@@ -9486,16 +11139,16 @@ emit_xorshift_f32(12, 2); b.load_f32(3, 0.18, tmp_w=0); b.load_f32(4, 0.06, tmp_
 
 # 5) Random flame color temperature shift [0..1) -> jet_G (s25), jet_B (s26)
 emit_xorshift_f32(12, 2)
-b.load_f32(3, 1.9, tmp_w=0);  b.load_f32(4, 2.5, tmp_w=0);  b.fmadd(25, 2, 3, 4) # [2.5..4.4]
-b.load_f32(3, 0.65, tmp_w=0); b.load_f32(4, 0.32, tmp_w=0); b.fmadd(26, 2, 3, 4) # [0.32..0.97]
+b.load_f32(3, MZ_CORE * 1.1, tmp_w=0);  b.load_f32(4, MZ_CORE * 1.7, tmp_w=0);  b.fmadd(25, 2, 3, 4)
+b.load_f32(3, MZ_CORE * 0.35, tmp_w=0); b.load_f32(4, MZ_CORE * 0.2, tmp_w=0); b.fmadd(26, 2, 3, 4)
 
 # 6) Aspect-ratio-invariant SIG P320 muzzle crown projection + subtle random jitter + recoil kick -> (cx=s16, cy=s17)
 # Measured exact P320 crown in camera space: (0.155, -0.165, 0.955) with 1.50x viewmodel focal!
 emit_xorshift_f32(12, 2); b.load_f32(3, 0.014, tmp_w=0); b.load_f32(4, -0.007, tmp_w=0); b.fmadd(2, 2, 3, 4)
 emit_xorshift_f32(12, 5); b.load_f32(3, 0.014, tmp_w=0); b.load_f32(4, -0.007, tmp_w=0); b.fmadd(5, 5, 3, 4)
 st_ldr_s(6, ST_FOCAL_X); st_ldr_s(7, ST_FOCAL_Y); st_ldr_s(8, ST_CX); st_ldr_s(9, ST_CY)
-b.load_f32(3, 0.24346, tmp_w=0); b.fadd(3, 3, 2); b.fmadd(16, 3, 6, 8)         # cx = CX + (0.2435+jit)*FX
-b.load_f32(3, 0.25200, tmp_w=0); b.fadd(3, 3, 5)
+b.bl("muzzle_ndc"); b.fadd(3, 3, 2); b.fmadd(16, 3, 6, 8)         # cx = CX + (0.2435+jit)*FX
+b.fadd(3, 4, 5)
 b.load_f32(4, -0.026, tmp_w=0);  b.fmadd(3, 14, 4, 3); b.fmadd(17, 3, 7, 9)    # cy = CY + (0.252+jit-0.026*env)*FY
 
 # Bounding box [x0..x1) x [y0..y1) clamped to [0..W) x [0..H)
@@ -9506,7 +11159,7 @@ b.fadd(0, 17, 13); b.fcvtzs_w_s(28, 0); b.add_imm(28, 28, 1, w=True); b.cmp_reg(
 
 b.load_f32(27, 1.0 / 255.0, tmp_w=0)
 b.load_f32(28, 0.91, tmp_w=0) # depth front-sight occlusion plane
-b.load_f32(29, 0.18, tmp_w=0) # subtle glare wrap over foreground sight
+b.load_f32(29, 0.18, tmp_w=0); st_ldr(0, ST_VM_ON, w=True); b.cbz(0, "dmf_wrap"); b.load_f32(29, 0.012, tmp_w=0); b.load_f32(28, 0.91 * VM_SLICE, tmp_w=0); b.label("dmf_wrap") # subtle glare wrap over foreground sight
 
 # --- Main Barrel-Anchored Chebyshev Gas-Jet & Incandescent Core Pixel Loop ---
 b.label("dmf_y_lp")
@@ -9562,7 +11215,7 @@ b.fdiv(5, 4, 10); b.fsub(5, 30, 5); b.fmax(5, 5, 31)
 b.fmul(6, 5, 5); b.fsqrt(7, 5); b.fmul(6, 6, 7) # s6 = jet
 
 # core = max(0, 1 - r_norm * 2.9)^3 -> blazing incandescent white-gold bore plasma!
-b.load_f32(7, 2.9, tmp_w=0); b.fmsub(7, 4, 7, 30); b.fmax(7, 7, 31)
+b.load_f32(7, 2.6, tmp_w=0); b.fmsub(7, 4, 7, 30); b.fmax(7, 7, 31)
 b.fmul(8, 7, 7); b.fmul(7, 8, 7) # s7 = core
 
 # halo = (1 - r_norm)^2 * 0.26 -> soft volumetric powder-gas corona!
@@ -9575,32 +11228,29 @@ b.fcmp(9, 28); b.fcsel(9, 30, 29, 10) # occ = 1.0 if z >= 0.91 else 0.18
 b.fmul(9, 9, 24) # s9 = occ * hdr_scale
 
 # Additive linear HDR RGB -> (s10=R, s11=G, s12=B)
-b.load_f32(10, 16.0, tmp_w=1); b.fmul(10, 7, 10); b.load_f32(15, 6.8, tmp_w=1); b.fmadd(10, 6, 15, 10)
-b.load_f32(15, 2.2, tmp_w=1);  b.fmadd(10, 8, 15, 10); b.fmul(10, 10, 9)
+b.load_f32(10, MZ_CORE * 16.0, tmp_w=1); b.fmul(10, 7, 10); b.load_f32(15, MZ_CORE * 6.8, tmp_w=1); b.fmadd(10, 6, 15, 10)
+b.load_f32(15, 1.5, tmp_w=1);  b.fmadd(10, 8, 15, 10); b.fmul(10, 10, 9)
 
-b.load_f32(11, 13.5, tmp_w=1); b.fmul(11, 7, 11); b.fmadd(11, 6, 25, 11)
-b.load_f32(15, 0.95, tmp_w=1); b.fmadd(11, 8, 15, 11); b.fmul(11, 11, 9)
+b.load_f32(11, MZ_CORE * 13.5, tmp_w=1); b.fmul(11, 7, 11); b.fmadd(11, 6, 25, 11)
+b.load_f32(15, 0.62, tmp_w=1); b.fmadd(11, 8, 15, 11); b.fmul(11, 11, 9)
 
-b.load_f32(12, 7.6, tmp_w=1);  b.fmul(12, 7, 12); b.fmadd(12, 6, 26, 12)
-b.load_f32(15, 0.18, tmp_w=1); b.fmadd(12, 8, 15, 12); b.fmul(12, 12, 9)
+b.load_f32(12, MZ_CORE * 9.0, tmp_w=1);  b.fmul(12, 7, 12); b.fmadd(12, 6, 26, 12)
+b.load_f32(15, 0.13, tmp_w=1); b.fmadd(12, 8, 15, 12); b.fmul(12, 12, 9)
 
-# Load existing XRGB8888 pixel, linearize c^2, add HDR flash, ACES Filmic -> sqrt -> store!
+# ACES Filmic on the flash, screen over the existing XRGB8888 pixel in linear light -> store
 b.ldr_reg(1, 10, 0, w=True) # w1 = XRGB8888
 b.movz(2, 255, w=True)
-# R
-b.lsr_imm(3, 1, 16, w=True); b.and_reg(3, 3, 2, w=True); b.scvtf_s_w(5, 3); b.fmul(5, 5, 27); b.fmul(5, 5, 5); b.fadd(10, 10, 5)
-# G
-b.lsr_imm(3, 1, 8, w=True);  b.and_reg(3, 3, 2, w=True); b.scvtf_s_w(5, 3); b.fmul(5, 5, 27); b.fmul(5, 5, 5); b.fadd(11, 11, 5)
-# B
-b.and_reg(3, 1, 2, w=True);  b.scvtf_s_w(5, 3); b.fmul(5, 5, 27); b.fmul(5, 5, 5); b.fadd(12, 12, 5)
 
 # ACES Filmic + sqrt gamma pack for R(s10), G(s11), B(s12)
 b.mov_imm32(4, 0xFF000000)
 for s_ch, sh in ((10, 16), (11, 8), (12, 0)):
     b.load_f32(5, 2.51, tmp_w=2); b.load_f32(6, 0.03, tmp_w=2); b.fmadd(5, s_ch, 5, 6); b.fmul(5, s_ch, 5)
     b.load_f32(6, 2.43, tmp_w=2); b.load_f32(7, 0.59, tmp_w=2); b.fmadd(6, s_ch, 6, 7); b.load_f32(7, 0.14, tmp_w=2); b.fmadd(6, s_ch, 6, 7)
-    b.fdiv(5, 5, 6); b.fmin(5, 5, 30); b.fmax(5, 5, 31); b.fsqrt(5, 5)
-    b.load_f32(6, 255.0, tmp_w=2); b.fmul(5, 5, 6); b.fcvtzs_w_s(3, 5)
+    b.fdiv(5, 5, 6); b.fmin(5, 5, 30); b.fmax(5, 5, 31)
+    b.lsr_imm(3, 1, sh, w=True) if sh else b.mov(3, 1, w=True)
+    b.movz(2, 255, w=True); b.and_reg(3, 3, 2, w=True); b.scvtf_s_w(6, 3); b.fmul(6, 6, 27); b.fmul(6, 6, 6)
+    b.fsub(7, 30, 6); b.fmadd(5, 7, 5, 6); b.fsqrt(5, 5)                    # the pixel is already tone mapped: screen the flash over it
+    b.load_f32(6, 255.0, tmp_w=2); b.fmul(5, 5, 6); b.fcvtas_w_s(3, 5)
     if sh: b.lsl_imm(3, 3, sh, w=True)
     b.orr_reg(4, 4, 3, w=True)
 b.str_reg(4, 10, 0, w=True)
@@ -9683,14 +11333,13 @@ b.load_f32(7, 0.56, tmp_w=0); b.load_f32(8, 0.72, tmp_w=0); b.fmadd(5, 5, 7, 8)
 b.fmul(14, 14, 5) # s14 = env^1.5 * r_int
 
 # Linear HDR bloom peak color -> (s20=R, s21=G, s22=B)
-b.load_f32(20, 5.4, tmp_w=0); b.fmul(20, 20, 14)
-b.load_f32(21, 2.6, tmp_w=0); b.load_f32(7, 1.4, tmp_w=0); b.fmadd(21, 6, 7, 21); b.fmul(21, 21, 14)
-b.load_f32(22, 0.55, tmp_w=0); b.load_f32(7, 0.65, tmp_w=0); b.fmadd(22, 6, 7, 22); b.fmul(22, 22, 14)
+b.load_f32(20, MZ_BLOOM * 5.4, tmp_w=0); b.fmul(20, 20, 14)
+b.load_f32(21, MZ_BLOOM * 2.0, tmp_w=0); b.load_f32(7, MZ_BLOOM * 0.9, tmp_w=0); b.fmadd(21, 6, 7, 21); b.fmul(21, 21, 14)
+b.load_f32(22, MZ_BLOOM * 0.85, tmp_w=0); b.load_f32(7, MZ_BLOOM * 0.6, tmp_w=0); b.fmadd(22, 6, 7, 22); b.fmul(22, 22, 14)
 
 # Half-res bloom center (bx, by) = (cx*0.5, cy*0.5), radius br = 0.072 * (H/2)
 st_ldr_s(6, ST_FOCAL_X); st_ldr_s(7, ST_FOCAL_Y); st_ldr_s(8, ST_CX); st_ldr_s(9, ST_CY)
-b.load_f32(3, 0.24346, tmp_w=0); b.fmadd(16, 3, 6, 8)
-b.load_f32(3, 0.24200, tmp_w=0); b.fmadd(17, 3, 7, 9)
+b.bl("muzzle_ndc"); b.fmadd(16, 3, 6, 8); b.fmadd(17, 4, 7, 9)
 b.load_f32(3, 0.5, tmp_w=0); b.fmul(16, 16, 3); b.fmul(17, 17, 3) # half-res center!
 
 st_ldr(22, ST_RENDER_W, w=True); b.lsr_imm(22, 22, 1, w=True) # bw = W/2
@@ -9698,7 +11347,7 @@ st_ldr(23, ST_RENDER_H, w=True); b.lsr_imm(23, 23, 1, w=True) # bh = H/2
 b.lsl_imm(24, 22, 3, w=True)                                  # RGBA16F bstride = (W/2)*8
 b.mov_imm64(20, OFF_BLOOM_0); b.add_reg(20, 19, 20)
 
-b.scvtf_s_w(13, 23); b.load_f32(3, 0.085, tmp_w=0); b.fmul(13, 13, 3) # br (~30 half-res texels)
+b.scvtf_s_w(13, 23); b.load_f32(3, 0.17, tmp_w=0); b.fmul(13, 13, 3) # br (~61 half-res texels)
 b.load_f32(3, 10.0, tmp_w=0); b.fmax(13, 13, 3)
 b.fmul(18, 13, 13); b.fdiv(18, 30, 18) # s18 = 1 / br^2
 
@@ -9714,6 +11363,7 @@ b.fadd(0, 17, 13); b.fcvtzs_w_s(11, 0); b.add_imm(11, 11, 1, w=True); b.cmp_reg(
 b.label("smb_y_lp")
 b.cmp_reg(10, 11, w=True); b.bcc("ge", "smb_ret")
 b.mul(12, 10, 24); b.add_reg(12, 20, 12) # row ptr
+st_ldr(9, ST_DEPTH_PTR); st_ldr(15, ST_RENDER_W, w=True); b.lsl_imm(15, 15, 3); b.mul(15, 15, 10); b.add_reg(9, 9, 15) # depth row 2 * by
 b.scvtf_s_w(0, 10); b.fsub(0, 0, 17); b.fmul(0, 0, 0) # dy^2
 b.mov(13, 21, w=True) # bx = x0
 b.label("smb_x_lp")
@@ -9722,6 +11372,7 @@ b.scvtf_s_w(1, 13); b.fsub(1, 1, 16)
 b.fmadd(2, 1, 1, 0); b.fmul(2, 2, 18) # r2_norm = (dx^2+dy^2)/br^2
 b.fcmp(2, 30); b.bcc("ge", "smb_x_n")
 b.fsub(2, 30, 2); b.fmul(3, 2, 2); b.fmul(2, 3, 2) # (1 - r2)^3 smooth optical glow!
+b.lsl_imm(15, 13, 3); b.ldr_reg(15, 9, 15, w=True); b.fmov_s_w(4, 15); b.load_f32(5, 0.91 * VM_SLICE, tmp_w=15); b.fcmp(4, 5); b.load_f32(5, 0.04, tmp_w=15); b.fcsel(5, 30, 5, 10); b.fmul(2, 2, 5)
 b.dup_4s_s(2, 2)
 b.add_reg(14, 12, 13, lsl=3) # &OFF_BLOOM_0[by, bx] (RGBA16F = 8B!)
 b.ldr_d(3, 14); b.vfcvtl_4s(3, 3); b.vfmla(3, 23, 2); b.vfcvtn_4h(3, 3); b.str_d(3, 14)
@@ -9765,11 +11416,11 @@ b.data(struct.pack("<4f", -0.7191*128.0,  0.5421*128.0, -0.4349, 0.0), "SM std c
 b.data(struct.pack("<4f",  512.0,         512.0,         0.0,    0.0), "SM std bias")
 
 b.label("p1_sm_fps")
-# Indoor steep overhead industrial bay shadow frustum: L=(0.16032, 0.96193, -0.22044), center=(0,0,10.5), scale=30.0 (covers full 15m x 30m shoothouse!)
-b.data(struct.pack("<4f",  0.98639*30.0, -0.03624*30.0,  0.16032, 0.0), "SM fps colX")
-b.data(struct.pack("<4f", -0.16440*30.0, -0.21744*30.0,  0.96193, 0.0), "SM fps colY")
-b.data(struct.pack("<4f",  0.0,          -0.97540*30.0, -0.22044, 0.0), "SM fps colZ")
-b.data(struct.pack("<4f",  512.0,         819.25,        0.0,     0.0), "SM fps bias")
+# Indoor steep overhead industrial bay shadow frustum: L=(0.16032, 0.96193, -0.22044), center=(0,0,14), scale=28.0 (covers the 15 x 34 m hall)
+b.data(struct.pack("<4f",  0.98639*28.0, -0.03624*28.0,  0.16032, 0.0), "SM fps colX")
+b.data(struct.pack("<4f", -0.16440*28.0, -0.21744*28.0,  0.96193, 0.0), "SM fps colY")
+b.data(struct.pack("<4f",  0.0,          -0.97540*28.0, -0.22044, 0.0), "SM fps colZ")
+b.data(struct.pack("<4f",  512.0,         894.36,        0.0,     0.0), "SM fps bias")
 
 b.label("neon_grade_consts")
 b.data(struct.pack("<4f", 0.2126, 0.2126, 0.2126, 0.2126), "Rec.709 luma R")
@@ -9777,7 +11428,7 @@ b.data(struct.pack("<4f", 0.7152, 0.7152, 0.7152, 0.7152), "Rec.709 luma G")
 b.data(struct.pack("<4f", 0.0722, 0.0722, 0.0722, 0.0722), "Rec.709 luma B")
 
 b.label("grade_presets")
-# 6 Cinema Color Grading Presets (12 floats = 48 B each):
+# 7 Cinema Color Grading Presets (12 floats = 48 B each):
 # (gainR, gainG, gainB, sat, con, vig, shadR, shadG, shadB, hiR, hiG, hiB)
 GRADE_PRESETS = [
     ("off",       (1.00, 1.00, 1.00,  1.00, 1.00, 0.00,   0.000,  0.000,  0.000,   0.000,  0.000,  0.000)),
@@ -9786,6 +11437,7 @@ GRADE_PRESETS = [
     ("noir",      (1.06, 1.06, 1.06,  0.00, 1.34, 0.52,  -0.015,  0.000,  0.025,   0.025,  0.018, -0.010)),
     ("warm",      (1.09, 1.01, 0.88,  1.14, 1.08, 0.26,   0.035,  0.015, -0.015,   0.065,  0.030, -0.040)),
     ("emerald",   (0.84, 1.12, 0.88,  0.92, 1.22, 0.44,  -0.055,  0.045,  0.015,  -0.025,  0.065, -0.020)),
+    ("range",     (1.06, 1.05, 1.05,  1.10, 1.10, 0.18,  -0.012,  0.000,  0.014,   0.030,  0.010, -0.020)), # --fps default: neutral steel, warm practicals
 ]
 for pname, vals in GRADE_PRESETS:
     b.data(struct.pack("<12f", *vals), f"grade preset: {pname}")
@@ -9806,6 +11458,16 @@ for _set in range(2):
         for _rad in (0.45, 1.00):
             b.data(struct.pack("<2f", _rad * _m2.cos(_ang), _rad * _m2.sin(_ang)), f"GTAO set{_set} dir{_dir} r{_rad}")
 
+b.label("contact_steps") # distance towards the light (m), darkening
+for _d, _w in ((.008, .52), (.016, .52), (.028, .50), (.045, .46), (.068, .40), (.10, .34), (.145, .26), (.20, .16)): b.data(struct.pack("<2f", _d, _w), f"contact shadow step {_d} m")
+b.label("gtao_pairs")
+for _i in range(6): # half circle in 30 deg steps, radii shuffled
+    _a = (_i + 0.25) * _m2.pi / 6; _r = (0.40, 1.0, 0.65, 1.2, 0.5, 0.85)[_i]
+    b.data(struct.pack("<2f", _r * _m2.cos(_a), _r * _m2.sin(_a)), f"GTAO opposite pair {_i}")
+
+b.label("dof_fps_taps")
+for _i in range(14): _r = ((_i + 0.8) / 14.0) ** 0.5; _a = _i * 2.399963; b.data(struct.pack("<2f", _r * _m2.cos(_a), _r * _m2.sin(_a)), f"aiming lens tap {_i}")
+
 b.label("dof_disk_offsets")
 # 20-tap Golden-Angle Vogel Sunflower Aperture Disk (zero concentric ringing, uniform disk area!)
 _m = __import__("math")
@@ -9816,6 +11478,10 @@ for _i in range(20):
 
 b.label("halton_jitter")
 # 8-sample Halton(2, 3) sub-pixel jitter in [-0.5, +0.5)
+def _halton(i, base):
+    f, r = 1.0, 0.0
+    while i: f /= base; r += f * (i % base); i //= base
+    return r
 HALTON = [
     (0.0,      -0.166667),
     (-0.25,    +0.166667),
@@ -9826,6 +11492,7 @@ HALTON = [
     (+0.375,   +0.055556),
     (-0.4375,  +0.388889),
 ]
+HALTON += [(_halton(i, 2) - 0.5, _halton(i, 3) - 0.5) for i in range(9, 17)] # phases 8..15: first person only
 for jx, jy in HALTON:
     b.data(struct.pack("<2f", jx, jy), f"Halton ({jx:+.4f}, {jy:+.4f})")
 
@@ -9860,6 +11527,8 @@ for pr, pg, pb in CAR_PAINTS:
     b.data(struct.pack("<I", (pb << 16) | (pg << 8) | pr), f"car paint ({pr},{pg},{pb})")
 
 b.align(16)
+b.label("vt_mip_table")            # first person: (detail texels per texel f32, size f32, mask u32, block_shift u32), bases in ST_MIPB
+for m_bsh in range(11, 4, -1): b.data(struct.pack("<ffII", DETAIL_X * 2.0 ** (9 - m_bsh), 4.0 * 2 ** m_bsh, (4 << m_bsh) - 1, m_bsh), f"level {4 << m_bsh}")
 b.label("ext_mip_table")
 # 5 mip levels: (arena_off u32, size_f32, mask u32, block_shift u32)
 for m_off, m_sz, m_bsh in (
@@ -9896,6 +11565,9 @@ rostr("str_hud_pts",     " PTS")
 rostr("str_crc_pfx",     "CRC32C=0x")
 
 b.align(4)
+b.label("hud_corner"); b.data(bytes((6, 4, 3, 2, 1, 1, 0, 0)), "HUD panel corner insets")
+b.label("hud_cell_dir"); b.data(HUD_DIR, "HUD cells: offset | width << 16")
+b.label("hud_cells"); b.data(HUD_CELLS, "anti-aliased HUD glyph cells (8-bit coverage, 20 rows)")
 b.label("glyph_table")
 GLYPHS = [
     [0x0E,0x11,0x13,0x15,0x19,0x11,0x0E], # 0

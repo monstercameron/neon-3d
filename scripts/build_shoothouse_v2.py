@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
 """
-Build High-Res Realistic Tactical Shoothouse / Gun Range + P320 Viewmodel + Glass Bottles & Shootable Junk:
-  - assets/pistol_fps.obj     (31,373 P320/arms viewmodel verts + enclosed realistic gun range & 3D lathe junk!)
-  - assets/pistol.skl         ("NSKL": 79 active joints, 5 clips: 0=Idle, 1=Walk, 2=Run, 3=Fire, 4=Reload)
-  - assets/pistol_albedo.ppm  (2048x2048 HD PBR atlas: 1:1 native P320 top half + 2.1M texels shoothouse PBR!)
-  - assets/pistol_orm.ppm     (2048x2048 physically-tuned AO / Roughness / Metalness)
-  - assets/pistol_normal.ppm  (2048x2048 high-contrast multi-scale Sobel + micro-relief tangent normal map)
-  - assets/pistol_range.ecs   ("NECS": ~110 static + dynamic Jolt rigid bodies: bottles, propane, drums, targets!)
+Build the interactive shooting range (art-directed from an approved concept render) + P320 viewmodel:
+  - assets/pistol_fps.obj     P320/arms viewmodel (31,373 verts) + the range: stalls, tables, mechanisms, props, debris pools
+  - assets/pistol.skl         ("NSKL": 79 active joints, 10 clips: 0 idle, 1 walk, 2 run, 3 fire A, 4 empty reload,
+                               5 fire B, 6 last round (slide locks), 7 draw, 8 empty hold, 9 tactical reload)
+  - assets/pistol_range.n3vt  virtual texture, 8192^2 at its finest: albedo, AO / roughness / metalness, normal and height (vt_pack.py)
+                               drawn over CC0 photoscans (fetch_scans.py downloads them on the first run)
+  - assets/pistol_range.ecs   ("NECS": static colliders, shootable bodies, kinematic mechanisms, parked debris)
 
-Use `--preview-only` to generate atlas preview PNGs in /tmp without touching assets/pistol_*.
+Gameplay is not here: entities only carry a semantic kind in mask bits 10..15 (see K below) for scripts/range_game.lua.
+Use `--preview-only` to generate atlas preview PNGs in $TMPDIR/shoothouse_v2 without touching assets/pistol_*.
 """
-import json, math, os, struct, subprocess, sys
+import json, math, os, struct, subprocess, sys, tempfile
 import numpy as np
+import vt_pack, env_probe
 
-ROOT = "/home/cam/Desktop/neon-3d"
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 GLB_PATH = os.path.join(ROOT, "assets/raw/pistol.glb")
 
+TMP = tempfile.gettempdir()
 PREVIEW_ONLY = "--preview-only" in sys.argv
 STAGING_ONLY = "--staging" in sys.argv
-OUT_DIR  = "/tmp/shoothouse_v2" if (PREVIEW_ONLY or STAGING_ONLY) else os.path.join(ROOT, "assets")
+OUT_DIR  = os.path.join(TMP, "shoothouse_v2") if (PREVIEW_ONLY or STAGING_ONLY) else os.path.join(ROOT, "assets")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 OUT_OBJ  = os.path.join(OUT_DIR, "pistol_fps.obj")
 OUT_SKL  = os.path.join(OUT_DIR, "pistol.skl")
-OUT_ALB  = os.path.join(OUT_DIR, "pistol_albedo.ppm")
-OUT_ORM  = os.path.join(OUT_DIR, "pistol_orm.ppm")
-OUT_NRM  = os.path.join(OUT_DIR, "pistol_normal.ppm")
 OUT_ECS  = os.path.join(OUT_DIR, "pistol_range.ecs")
 
 # --- 4x4 row-major matrix & quaternion helpers ---
@@ -109,637 +109,638 @@ def read_acc(idx):
     return [struct.unpack_from(fmt, bin_data, off + i*stride) for i in range(acc["count"])]
 
 # ==============================================================================
-# 1) Build 2048x2048 High-Res PBR Atlas (1:1 Native P320 Top + 2.1M Shoothouse!)
+# 1) MATERIALS. One UV layout (2048 units), drawn at SS texels per unit into a sparse 8192^2 virtual texture:
+#    level 0 = 8192 (only where something was drawn that fine), 1 = 4096, 2 = 2048; the engine builds the rest.
+#    All drawing code works in layout units, so a shape stays put while its resolution changes.
 # ==============================================================================
-ATLAS_SZ = 2048
-alb_atlas = np.zeros((ATLAS_SZ, ATLAS_SZ, 3), dtype=np.uint8)
-orm_atlas = np.zeros((ATLAS_SZ, ATLAS_SZ, 3), dtype=np.uint8)
-# Explicit height-bump layer accumulated during material synthesis for ultra-crisp TBN normals!
-hgt_atlas = np.zeros((ATLAS_SZ, ATLAS_SZ), dtype=np.float32)
+ATLAS_SZ = 2048; POM_DEPTH = 0.035       # layout size, metres covered by the 8-bit height (parallax mapping)
+SS = 4                                   # texels per layout unit of the tile being drawn (1, 2 or 4)
+LV = {s: dict(alb=np.zeros((2048*s, 2048*s, 3), np.uint8), orm=np.zeros((2048*s, 2048*s, 3), np.uint8), nxy=np.full((2048*s, 2048*s, 2), 128, np.uint8),
+              hgt=np.full((2048*s, 2048*s), 255, np.uint8), have=np.zeros((64, 64), bool)) for s in (1, 2, 4)}       # have: 32-unit cells drawn at this density or finer
+def half(a):
+    """2x2 box filter of a uint8 image."""
+    t = a[0::2, 0::2].astype(np.uint16) + a[1::2, 0::2] + a[0::2, 1::2] + a[1::2, 1::2]; return ((t + 2) >> 2).astype(np.uint8)
+def store(ox, oy, **maps):
+    """Write uint8 maps drawn at SS into their level and, filtered, into the coarser ones."""
+    s = SS; h, w = next(iter(maps.values())).shape[:2]; h //= s; w //= s
+    while True:
+        for k, a in maps.items(): LV[s][k][oy*s:(oy+h)*s, ox*s:(ox+w)*s] = a
+        LV[s]["have"][oy//32:(oy+h+31)//32, ox//32:(ox+w+31)//32] = True
+        if s == 1: return
+        orm = maps.get("orm"); maps = {k: half(a) for k, a in maps.items()}; s //= 2
+        if orm is not None: maps["orm"][..., 2] = orm[0::2, 0::2, 2]                          # metal carries the detail-tile number: never average it
+def u8(a): return np.clip(np.round(a), 0, 255).astype(np.uint8)
+def slopes_to_nxy(gx, gy): il = 127.0 / np.sqrt(gx*gx + gy*gy + 1); return u8(np.stack([128 - gx * il, 128 - gy * il], -1))
 
-# Exact 1:1 / 1:2 native aspect-ratio packing for the 7 SIG P320 + Arms viewmodel textures:
-# (ox, oy, w, h, ao_base, rgh_base, met_base, gamma)
-VM_LAYOUT = [
-    (   0,   0, 512,  512, 228,  48, 232, 1.15), # 0: blued machined steel magazine (1:1)
-    ( 512,   0, 512,  512, 232, 176,  18, 1.20), # 1: stippled dark-FDE tactical polymer frame (1:1)
-    (1024,   0, 512,  512, 236,  38, 240, 1.15), # 2: DLC brushed gunmetal steel slide (1:1)
-    (1024, 512, 256,  256, 255,  12, 180, 1.00), # 3: glowing green tritium 3-dot night sights (1:1)
-    (1536,   0, 512, 1024, 238, 162,   0, 1.18), # 4: realistic forearm skin (1:2 native!)
-    ( 512, 512, 512,  512, 230, 218,   0, 1.22), # 5: combat camo sleeve fabric (1:1)
-    (   0, 512, 512,  512, 230, 152,  28, 1.22), # 6: Oakley hard-knuckle leather/carbon gloves (1:1)
-]
-
-def read_ppm_rgb_np(path, w, h):
-    raw = open(path, "rb").read()
-    i = 0; n = 0
-    while n < 3:
-        if raw[i] == 10: n += 1
-        i += 1
-    return np.frombuffer(raw[i:], dtype=np.uint8).reshape((h, w, 3))
-
-for ii, (ox, oy, cw, ch, ao_b, rgh_b, met_b, gam) in enumerate(VM_LAYOUT):
-    im = g["images"][ii]
-    bv = g["bufferViews"][im["bufferView"]]
-    off = bv.get("byteOffset", 0)
-    png_p = f"/tmp/pistol_tex_{ii}.png"
-    ppm_p = f"/tmp/pistol_tex_{ii}_{cw}x{ch}.ppm"
-    open(png_p, "wb").write(bin_data[off : off + bv["byteLength"]])
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", png_p, "-vf", f"scale={cw}:{ch}:flags=lanczos", ppm_p], check=True)
-    px = read_ppm_rgb_np(ppm_p, cw, ch).astype(np.float32)
-    if gam != 1.0:
-        px = np.clip(((px / 255.0) ** gam) * 255.0, 0.0, 255.0)
-    lum = (0.299 * px[..., 0] + 0.587 * px[..., 1] + 0.114 * px[..., 2]) / 255.0
-
-    ao  = np.clip(ao_b - (1.0 - lum) * 52.0, 118.0, 255.0)
-    rgh = np.full((ch, cw), float(rgh_b), dtype=np.float32)
-    met = np.full((ch, cw), float(met_b), dtype=np.float32)
-
-    if ii == 3:  # Glowing green tritium 3-dot night sights (triggers HDR Emissive + Kawase Bloom!)
-        dot = lum > 0.35
-        px[dot, 0] = 165.0; px[dot, 1] = 255.0; px[dot, 2] = 192.0
-        ao[dot] = 255.0; rgh[dot] = 10.0; met[dot] = 160.0
-    elif ii == 2:  # DLC gunmetal slide: worn bright edges gleam!
-        rgh = np.clip(rgh_b + (0.42 - lum) * 78.0, 22.0, 108.0)
-    elif ii == 6:  # Oakley gloves: dark carbon knuckle armor glossier, suede palm matte!
-        rgh = np.clip(rgh_b - (lum - 0.25) * 48.0, 56.0, 212.0)
-        knuckle = lum < 0.16
-        met[knuckle] = 105.0
-        rgh[knuckle] = 62.0
-
-    met = np.where(met.astype(np.uint8) == 118, 120.0, met)
-    alb_atlas[oy:oy+ch, ox:ox+cw] = px.astype(np.uint8)
-    orm_atlas[oy:oy+ch, ox:ox+cw, 0] = ao.astype(np.uint8)
-    orm_atlas[oy:oy+ch, ox:ox+cw, 1] = rgh.astype(np.uint8)
-    orm_atlas[oy:oy+ch, ox:ox+cw, 2] = met.astype(np.uint8)
-    hgt_atlas[oy:oy+ch, ox:ox+cw] = lum
-
-# --- Procedural PBR Noise Generators ---
+# --- shapes -------------------------------------------------------------------------------------------------------------------
+def Z(shape, dt=np.float32): return np.zeros((shape[0]*SS, shape[1]*SS, *shape[2:]), dt)
+def Fu(shape, v, dt=np.float32): return np.full((shape[0]*SS, shape[1]*SS, *shape[2:]), v, dt)
+def grid(h, w): y, x = np.mgrid[0:h*SS, 0:w*SS].astype(np.float32); return (x + .5) / SS, (y + .5) / SS
+def roll(a, n, ax): return np.roll(a, int(round(n * SS)), ax)
+def grad(a, axis): return np.gradient(a, axis=axis) * SS
+def ss(e0, e1, v):
+    if np.isscalar(e0) and np.isscalar(e1) and e0 == -e1: e0 *= 1.5 / SS; e1 *= 1.5 / SS                                              # symmetric about an outline: antialiasing, one texel wide at any density
+    t = np.clip((v - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t)
+def mix(a, c, m): return a + (np.array(c, np.float32) - a) * m[..., None]
+def disc(x, y, cx, cy, r, aa=.75): aa = aa / SS; t = np.clip((np.hypot(x - cx, y - cy) - r + aa) / (2 * aa), 0, 1); return 1 - t * t * (3 - 2 * t)
+def ringm(x, y, cx, cy, r, w): return ss(-.6, .6, w - np.abs(np.hypot(x - cx, y - cy) - r))
+def boxm(x, y, x0, y0, x1, y1, aa=.5): return ss(-aa, aa, np.minimum(np.minimum(x - x0, x1 - x), np.minimum(y - y0, y1 - y)))
+def lum(a): return (a @ np.array([.299, .587, .114], np.float32)) / 255.0
+def orm3(h, w, ao, rgh, met): return np.stack([np.broadcast_to(np.asarray(v, np.float32), (h*SS, w*SS)) for v in (ao, rgh, met)], -1).copy()
+def conv(a, s, ax):
+    n = int(3 * s) + 1; k = np.exp(-.5 * (np.arange(-n, n + 1) / s) ** 2); k /= k.sum(); m = a.shape[ax]
+    p = np.pad(a, [(n, n) if i == ax else (0, 0) for i in range(a.ndim)], mode="edge").astype(np.float32); out = np.zeros(a.shape, np.float32); sl = [slice(None)] * a.ndim
+    for i, q in enumerate(k): sl[ax] = slice(i, i + m); out += np.float32(q) * p[tuple(sl)]
+    return out
+def blur(a, sx, sy):
+    """Gaussian, sigmas in layout units. Wide kernels run on a decimated copy."""
+    a = np.asarray(a, np.float32)
+    for ax, s in ((1, sx * SS), (0, sy * SS)):
+        if s <= .05: continue
+        f = 1
+        while s / f > 6 and a.shape[ax] % (f * 2) == 0 and a.shape[ax] // (f * 2) > 8: f *= 2
+        if f == 1: a = conv(a, s, ax); continue
+        m = a.shape[ax]; b_ = np.moveaxis(a, ax, 0); b_ = b_.reshape(m // f, f, *b_.shape[1:]).mean(1); b_ = conv(b_, s / f, 0)
+        t = np.clip((np.arange(m) + .5) / f - .5, 0, m // f - 1); i = np.floor(t).astype(int); q = (t - i).astype(np.float32).reshape(-1, *[1] * (a.ndim - 1)); a = np.moveaxis(b_[i] * (1 - q) + b_[np.minimum(i + 1, m // f - 1)] * q, 0, ax)
+    return a
 def value_noise_2d(h, w, freqs, seed=1337):
-    """Tileable multi-octave smooth value noise in [0, 1]."""
-    rng = np.random.default_rng(seed)
-    acc = np.zeros((h, w), dtype=np.float32)
-    wsum = 0.0
+    """Tileable value noise in 0..1, lattice given in layout units."""
+    rng = np.random.default_rng(seed); acc = 0; ws = 0.0; H, W = h * SS, w * SS
     for f, amp in freqs:
-        if isinstance(f, tuple):
-            fy_s, fx_s = f
-        else:
-            fy_s = fx_s = f
-        gh, gw = max(2, h // fy_s), max(2, w // fx_s)
-        g0 = rng.random((gh, gw), dtype=np.float32)
-        ys = np.arange(h, dtype=np.float32) * (gh / h)
-        xs = np.arange(w, dtype=np.float32) * (gw / w)
-        y0 = np.floor(ys).astype(np.int32) % gh
-        x0 = np.floor(xs).astype(np.int32) % gw
-        y1 = (y0 + 1) % gh
-        x1 = (x0 + 1) % gw
-        fy = (ys - np.floor(ys))[:, None]
-        fx = (xs - np.floor(xs))[None, :]
-        fy = fy * fy * (3.0 - 2.0 * fy)
-        fx = fx * fx * (3.0 - 2.0 * fx)
-        v00 = g0[y0[:, None], x0[None, :]]
-        v10 = g0[y0[:, None], x1[None, :]]
-        v01 = g0[y1[:, None], x0[None, :]]
-        v11 = g0[y1[:, None], x1[None, :]]
-        n = (v00*(1-fx) + v10*fx)*(1-fy) + (v01*(1-fx) + v11*fx)*fy
-        acc += n * amp
-        wsum += amp
-    return acc / wsum
+        fy, fx = f if isinstance(f, tuple) else (f, f); gh, gw = max(2, h // fy), max(2, w // fx); g0 = rng.random((gh, gw), dtype=np.float32); ax = []
+        for n, gn in ((H, gh), (W, gw)): p = np.arange(n, dtype=np.float32) * (gn / n); i = np.floor(p).astype(int); q = p - i; ax.append((i % gn, (i + 1) % gn, q * q * (3 - 2 * q)))
+        (y0, y1, fy_), (x0, x1, fx_) = ax; fy_ = fy_[:, None]; r0 = g0[:, x0] * (1 - fx_) + g0[:, x1] * fx_; acc = acc + (r0[y0] * (1 - fy_) + r0[y1] * fy_) * amp; ws += amp
+    return acc / ws
 
-def put_tile(ox, oy, alb, orm, hgt=None):
-    h, w = alb.shape[:2]
-    orm_u8 = np.clip(orm, 0, 255).astype(np.uint8)
-    orm_u8[..., 2] = np.where(orm_u8[..., 2] == 118, 120, orm_u8[..., 2])
-    alb_atlas[oy:oy+h, ox:ox+w] = np.clip(alb, 0, 255).astype(np.uint8)
-    orm_atlas[oy:oy+h, ox:ox+w] = orm_u8
-    if hgt is None:
-        hgt = (0.299*alb[...,0] + 0.587*alb[...,1] + 0.114*alb[...,2]) / 255.0
-    hgt_atlas[oy:oy+h, ox:ox+w] = hgt
+# --- photoscans (ambientCG, CC0): scripts/fetch_scans.py -------------------------------------------------------------------------
+SCAN_DIR = os.path.join(ROOT, "assets/raw/scans"); _scan = {}
+def scan(name, h, w, x0=0.0, y0=0.0, fw=1.0, fh=1.0, turn=False):
+    """Crop (fractions of the tile) of a scanned material, resampled to h x w layout units -> albedo 0..255, rough 0..255, slopes gx gy, height 0..1.
+    turn: rotate by 90 degrees (grain along x <-> y)."""
+    H, W = h * SS, w * SS; key = (name, H, W, x0, y0, fw, fh, turn)
+    if key in _scan: return _scan[key]
+    if not os.path.isdir(os.path.join(SCAN_DIR, name)): import fetch_scans; fetch_scans.fetch(name, fetch_scans.SCANS[name])
+    oH, oW = (W, H) if turn else (H, W); out = []
+    for m in ("Color", "Roughness", "NormalGL", "Displacement"):
+        vf = f"crop=floor(iw*{fw}):floor(ih*{fh}):floor(iw*{x0}):floor(ih*{y0}),scale={oW}:{oH}:flags=lanczos+accurate_rnd+full_chroma_int,format=rgb24"
+        r = subprocess.run(["ffmpeg", "-v", "error", "-i", os.path.join(SCAN_DIR, name, f"{name}_{m}.jpg"), "-vf", vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], check=True, capture_output=True).stdout
+        a = np.frombuffer(r, np.uint8).reshape(oH, oW, 3).astype(np.float32); out.append(np.rot90(a, 1).copy() if turn else a)
+    n = out[2] / 127.5 - 1; nz = np.maximum(n[..., 2], .2); gx, gy = -n[..., 0] / nz, n[..., 1] / nz                    # height gradient, y down
+    if turn: gx, gy = gy, -gx
+    r_ = (out[0], out[1][..., 0], gx, gy, out[3][..., 0] / 255); _scan[key] = r_; return r_
+def tint(a, dark, mid, light, lo=2, hi=98):
+    """Recolour a scan by its own luminance: three-stop ramp, percentiles lo..hi mapped to dark..light."""
+    l = lum(a); p0, p1 = np.percentile(l[::4, ::4], (lo, hi)); t = np.clip((l - p0) / (p1 - p0), 0, 1); return np.stack([np.interp(t, (0, .5, 1), (d, m, b_)) for d, m, b_ in zip(dark, mid, light)], -1).astype(np.float32)
+
+def put_tile(ox, oy, alb, orm, hgt=None, dep=None, px=.004, rim=3, slope=None, bump=1.0):
+    """Store a material tile. dep: relief in metres below the surface (drives normals, cavity AO and parallax), px: metres per layout unit, slope: extra (gx, gy)
+    of a scan's normal map, rim: units over which the relief closes at the border so the parallax march never leaves the tile (0 = tileable)."""
+    H, W = alb.shape[:2]; h, w = H // SS, W // SS; orm = np.array(orm, np.float32)
+    if dep is None and hgt is not None: dep = np.clip(np.max(hgt) - np.broadcast_to(hgt, (H, W)), 0, 2) * px * 2.4
+    dep = np.zeros((H, W), np.float32) if dep is None else np.clip(np.broadcast_to(dep, (H, W)), 0, POM_DEPTH).astype(np.float32)
+    if rim: x, y = grid(h, w); e_ = np.minimum(np.minimum(x, w - x), np.minimum(y, h - y)); dep = dep * np.clip((e_ - 2) / rim, 0, 1)
+    orm[..., 0] *= 1 - .55 * np.clip(dep / .02, 0, 1); q = np.pad(-dep / px, 1, mode="wrap" if rim == 0 else "edge") * SS * .5 * bump
+    gx, gy = q[1:-1, 2:] - q[1:-1, :-2], q[2:, 1:-1] - q[:-2, 1:-1]
+    if slope is not None: gx, gy = gx + slope[0], gy + slope[1]
+    o = u8(orm); o[..., 2] = np.where(o[..., 2] == 118, 120, o[..., 2])
+    store(ox, oy, alb=u8(alb), orm=o, nxy=slopes_to_nxy(np.clip(gx, -4, 4), np.clip(gy, -4, 4)), hgt=u8(255 * (1 - dep / POM_DEPTH)))
+
+# --- first-person arms and P320: the source textures at their own size ------------------------------------------------------------
+VM_LAYOUT = [  # x, y, w, h in layout units, AO, roughness, metalness, gamma, texels per unit of the source
+    (   0,   0, 512,  512, 228,  48, 232, 1.15, 2), # 0: blued machined steel magazine
+    ( 512,   0, 512,  512, 232, 176,  18, 1.20, 2), # 1: stippled dark-FDE polymer frame
+    (1024,   0, 512,  512, 236,  38, 240, 1.15, 2), # 2: DLC brushed gunmetal steel slide
+    (1024, 512, 256,  256, 255,  12, 180, 1.00, 2), # 3: glowing green tritium 3-dot night sights
+    (1280, 512, 256,  512, 238, 162,   0, 1.18, 1), # 4: forearm skin (under the sleeve)
+    ( 512, 512, 512,  512, 230, 218,   0, 1.22, 2), # 5: combat sleeve fabric
+    (   0, 512, 512,  512, 230, 152,  28, 1.22, 2), # 6: Oakley hard-knuckle leather/carbon gloves
+]
+VM_GAIN = {6: (.95, .84, .70), 5: (.95, .84, .70), 2: (.66, .63, .61), 1: (.92, .82, .68)}                          # colour match: warm tan glove, near-black slide, dark-earth frame
+for ii, (ox, oy, cw, ch, ao_b, rgh_b, met_b, gam, SS) in enumerate(VM_LAYOUT):
+    im = g["images"][ii]; bv = g["bufferViews"][im["bufferView"]]; off = bv.get("byteOffset", 0); png_p = os.path.join(TMP, f"pistol_tex_{ii}.png")
+    open(png_p, "wb").write(bin_data[off : off + bv["byteLength"]]); H, W = ch * SS, cw * SS
+    r = subprocess.run(["ffmpeg", "-v", "error", "-i", png_p, "-vf", f"scale={W}:{H}:flags=lanczos+accurate_rnd+full_chroma_int", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], check=True, capture_output=True).stdout
+    px = np.frombuffer(r, np.uint8).reshape(H, W, 3).astype(np.float32); px = (px / 255) ** gam * 255; l_ = lum(px)
+    px = np.clip(px + (px - blur(px, .35, .35)) * .5, 0, 255)                                                      # undo the softness of the source
+    ao = np.clip(ao_b - (1 - l_) * 52, 118, 255); rgh = np.full((H, W), float(rgh_b), np.float32); met = np.full((H, W), float(met_b), np.float32); hg = l_; det = 0
+    if ii == 3: dot = l_ > .35; px[dot] = (165, 255, 192); ao[dot] = 255; rgh[dot] = 10; met[dot] = 160
+    elif ii == 2: rgh = np.clip(rgh_b + (.42 - l_) * 78, 22, 108) + 78; met[:] = 60; det = 3                         # parkerised slide, edges worn shiny
+    elif ii == 6: rgh = np.maximum(np.where(l_ < .16, 62, np.clip(rgh_b - (l_ - .25) * 48, 56, 212)), 150); met[:] = 0; det = 4   # matte woven glove
+    elif ii == 5: det = 4
+    elif ii in (0, 1): det = 3
+    met = met // 8 * 8 + det; px = np.clip(px * np.array(VM_GAIN.get(ii, (1, 1, 1)), np.float32), 0, 255)
+    q = np.pad(hg, 1, mode="edge") * 2.85 * SS ** .5; gx, gy = q[1:-1, 2:] - q[1:-1, :-2], q[2:, 1:-1] - q[:-2, 1:-1]; x, y = grid(ch, cw)
+    if ii == 1: st = np.sin(x * math.pi) * np.sin(y * math.pi); gx += .25 * np.cos(x * math.pi) * np.sin(y * math.pi); gy += .25 * np.sin(x * math.pi) * np.cos(y * math.pi)  # stippled grip
+    if ii in (5, 6): gx += .16 * np.cos(x * math.pi / 2); gy += .16 * np.cos(y * math.pi / 2)                       # twill
+    store(ox, oy, alb=u8(px), orm=u8(np.stack([ao, rgh, met], -1)), nxy=slopes_to_nxy(gx, gy))
+SS = 4
+# ==============================================================================
+# 2) SURFACES. Walls, slabs, boards and benches start from photoscans; fasteners, joints, wear and markings are modelled on top as real relief.
+# ==============================================================================
+def spec(h, w, beta=2.0, seed=0, ax=1.0, ay=1.0, lo=0.0, hi=1.0):
+    """Tileable noise with a 1/f^(beta/2) spectrum, zero mean, unit variance. ax/ay > 1 stretch it along x/y, lo..hi = band (fraction of the Nyquist
+    frequency at one texel per unit). The coarse part does not depend on SS; higher densities only add finer octaves."""
+    r = np.random.default_rng(5000 + seed); H, W = h * SS, w * SS; F = np.fft.rfft2(r.standard_normal((h, w))).astype(np.complex64)
+    if SS > 1:
+        G = np.fft.rfft2(np.random.default_rng(9000 + seed).standard_normal((H, W)).astype(np.float32)).astype(np.complex64) / SS; n, m = h // 2, w // 2; G[:n, :m] = F[:n, :m]; G[-n+1:, :m] = F[-n+1:, :m]; F = G
+    fy, fx = np.meshgrid(np.fft.fftfreq(H) * 2 * SS * ay, np.fft.rfftfreq(W) * 2 * SS * ax, indexing="ij"); f = np.hypot(fx, fy).astype(np.float32)
+    A = np.where(f > 0, np.maximum(f, 2 / max(h, w)) ** (-beta / 2), 0) * (f >= lo)
+    if hi < 1: A = A * np.exp(-(f / max(hi, 1e-3)) ** 4)
+    n = np.fft.irfft2(F * A, (H, W)); return ((n - n.mean()) / n.std()).astype(np.float32)
+def lumto(a, rgb): return a * (np.array(rgb, np.float32) / np.maximum(a.mean((0, 1)), 1e-3))      # set the average colour
+def walk(h, w, n, step, seed, jit=.35, drift=None, wd=.30):
+    """Mask of n wandering hairlines (cracks, scratches) of half width wd units, antialiased, tileable."""
+    r = np.random.default_rng(seed); H, W = h * SS, w * SS; m = np.zeros((H, W), np.float32); k_ = max(1, int(math.ceil(wd * SS)))
+    for _ in range(n):
+        x, y, a = r.uniform(0, w), r.uniform(0, h), r.uniform(0, 6.283) if drift is None else drift + r.normal() * .12; L = max(8, int(r.uniform(.4, 1) * step)); t = np.arange(L)
+        an = a + np.cumsum(r.normal(size=L)) * jit; px_, py_ = x + np.cumsum(np.cos(an)) * .7, y + np.cumsum(np.sin(an)) * .7; q = np.minimum(1, np.minimum(t / 12, (L - t) / 12)) * r.uniform(.6, 1, L)
+        ti = np.linspace(0, L - 1, L * SS); px_, py_, q = (np.interp(ti, t, v) for v in (px_ * SS, py_ * SS, blur(q[None], 0, 0)[0])); xi, yi = np.floor(px_).astype(int), np.floor(py_).astype(int)
+        for j in range(-k_, k_ + 2):
+            for i in range(-k_, k_ + 2): np.maximum.at(m, ((yi + j) % H, (xi + i) % W), np.clip(wd * SS + .5 - np.hypot(xi + i - px_, yi + j - py_), 0, 1) * q)
+    return m
+def specks(h, w, n, rmin, rmax, seed):
+    """n small tileable chips with a skewed size distribution and ragged outlines."""
+    r = np.random.default_rng(seed); H, W = h * SS, w * SS; m = np.zeros((H, W), np.float32)
+    for _ in range(n):
+        cx, cy, q = r.uniform(0, W), r.uniform(0, H), (rmin + (rmax - rmin) * r.random() ** 3) * SS; k = int(q * 1.4 + 3); ys = np.arange(int(cy) - k, int(cy) + k + 1); xs = np.arange(int(cx) - k, int(cx) + k + 1)
+        dx, dy = xs[None] + .5 - cx, ys[:, None] + .5 - cy; t = np.arctan2(dy, dx); p = r.uniform(0, 6.283, 3); e = .16 * np.sin(2 * t + p[0]) + .12 * np.sin(3 * t + p[1]) + .08 * np.sin(7 * t + p[2])
+        ix = np.ix_(ys % H, xs % W); m[ix] = np.maximum(m[ix], np.clip(q * (1 + e) + .5 - np.hypot(dx, dy), 0, 1) * min(1, q * 1.6))
+    return m
+
+def timber(h, w, boards, px, seed, tones, ring=.020, knots=.6, wear=1.0, gap=(14, 9, 6), chk=1.0):
+    """Sawn boards, grain along x. Every pixel is placed in its own log: the radius from a wandering pith gives cathedral arches,
+    straight grain and rings bending round knots without any drawing. px = metres per texel, tones = dark -> light ramp."""
+    ph = h / boards; x, y = grid(h, w); out = Z((h, w, 3)); dep = Z((h, w)); rough = Z((h, w)); r = np.random.default_rng(seed)
+    fib = spec(h, w, .9, seed + 1, 34, 1); fib2 = spec(h, w, 1.2, seed + 2, 90, 1.4); blot = spec(h, w, 2.6, seed + 3, 3.0, 1); wob = spec(h, w, 3.2, seed + 4, 7, 1.2); chip = spec(h, w, 1.5, seed + 5, 5, 1)
+    ramp = np.array(tones, np.float32); tx = np.linspace(0, 1, len(ramp))
+    for b in range(boards):
+        s = slice(round(b * ph * SS), round((b + 1) * ph * SS)); X, Y = x[s] * px, (y[s] - b * ph - ph / 2) * px; roll = int(r.integers(w)); R_ = lambda n: np.roll(np.roll(n, roll * SS, 1), int(r.integers(h)) * SS, 0)[s]
+        W_ = R_(wob); py, pz = r.uniform(-.5, .5) * ph * px, r.uniform(.03, .11); L = w * px; tilt = r.uniform(-.035, .035)
+        z = pz + tilt * np.sin(2 * math.pi * (X / L + r.random())) + .010 * W_; rad = np.hypot(Y - py - .012 * np.sin(2 * math.pi * (X / L + r.random())), z)
+        kn = np.zeros_like(rad)
+        for _ in range(int(r.random() < knots) + int(r.random() < knots * .4)):
+            kx, ky, kr = r.uniform(.08, .92) * L, r.uniform(-.28, .28) * ph * px, r.uniform(.007, .014); dx = np.minimum(np.abs(X - kx), L - np.abs(X - kx)); d2 = (dx / 2.4) ** 2 + (Y - ky) ** 2
+            rad = rad + .040 * np.exp(-d2 / (kr * 2.6) ** 2); kn = np.maximum(kn, 1 - ss(kr * .55, kr * 1.15, np.sqrt((dx / 1.5) ** 2 + (Y - ky) ** 2)))
+        ph_ = rad / ring + .35 * np.interp(rad, np.linspace(0, .5, 60), r.standard_normal(60)); fr = ph_ % 1.0; late = ss(.25, .93, fr) * (1 - ss(.93, 1.0, fr))   # pale spring wood -> dark summer wood -> hard edge
+        F, G, B = R_(fib), R_(fib2), R_(blot); v = .58 - .17 * late + .045 * F + .035 * G + .05 * B + r.uniform(-.08, .08) - .38 * kn
+        pores = ss(1.25, 2.1, R_(fib)) * (.5 + .5 * late); v -= .09 * pores
+        ck = ss(2.0, 2.6, R_(fib2)) * chk; e = np.minimum(y[s] - b * ph, (b + 1) * ph - y[s]); gp = 1 - ss(.5, 1.7, e); arr = ss(1.5, 3.4, e + .6 * R_(chip)); v = v - .18 * ck - .08 * (1 - arr) * wear
+        c = np.stack([np.interp(np.clip(v, 0, 1), tx, ramp[:, k]) for k in range(3)], -1); hue = r.uniform(-.05, .05); c = c * np.array([1 + hue * .5, 1, 1 - hue]) * r.uniform(.88, 1.10)
+        c = c * (1 + .16 * np.exp(-((e - 2.6) / 1.0) ** 2) * wear)[..., None]; c = mix(c, gap, np.maximum(gp, .55 * ck * wear)); out[s] = c
+        dep[s] = np.maximum.reduce([gp * .013, ck * .0045, ((1 - late) * .0016 + np.clip(-F, 0, 2) * .0007 + pores * .0012 + (1 - arr) * .0016) * wear, kn * .0014]); rough[s] = (.5 - late) * 34 - F * 12 + pores * 26 + kn * 24 + B * 9 + ck * 40   # weathered: soft spring wood erodes, hard rings stand proud and polish
+    return out, dep, rough
+
+def bolt(a, dep, x, y, cx, cy, r, col=(108, 105, 101), h=.006, head="dome", washer=0.0, sy=1.0, seed=0):
+    """A real fastener: the head stands h metres proud (depth 0 at its crown, the surface around it sits h deep), so normal map, cavity AO and
+    parallax all see it. head: dome | hex | slot | cross | nail. washer = washer radius / head radius, sy = vertical texel stretch. -> a, dep, mask"""
+    dx, dy = x - cx, (y - cy) * sy; t = np.hypot(dx, dy); r0 = np.maximum(np.maximum(np.abs(dx) * .866 + np.abs(dy) * .5, np.abs(dy)), 0) if head == "hex" else t; m = ss(-.5, .5, r - r0); q = np.clip(r0 / r, 0, 1)
+    dep = np.maximum(dep, h * ss(-.2 * r - 3.2, -.6, r * max(1, washer) - t) * 1.0); a = a * (1 - .50 * ss(-.55 * r - 1.5, 0, r * max(1, washer) - t) * (1 - ss(-.5, .5, r * max(1, washer) - t)))[..., None]                    # grime in the contact ring
+    c = np.array(col, np.float32) * (1 + .10 * np.sin(dx * 1.7 + cy) * np.cos(dy * 2.1 + cx))[..., None]
+    if washer: w_ = ss(-.5, .5, r * washer - t); a = a * (1 - w_[..., None]) + c * .82 * w_[..., None]; dep = dep * (1 - w_) + h * .72 * w_; a = a * (1 - .45 * np.exp(-((r0 - r - .7) / .8) ** 2) * w_)[..., None]
+    top = {"dome": h * (1 - np.sqrt(np.clip(1 - q * q, 0, 1))), "slot": h * .35 * q ** 4, "cross": h * .5 * q ** 3, "nail": h * .4 * q ** 3, "hex": h * (.55 * ss(.80, 1.0, q) + .12 * ss(.60, .66, t / r))}[head]
+    dep = dep * (1 - m) + top * m; a = a * (1 - m[..., None]) + c * m[..., None]; an = .6 + cx * .37 + cy * .71
+    if head in ("slot", "cross"):
+        for k in range(2 if head == "cross" else 1): u, v = dx * math.cos(an + k * 1.571) + dy * math.sin(an + k * 1.571), -dx * math.sin(an + k * 1.571) + dy * math.cos(an + k * 1.571); s_ = ss(-.5, .5, max(.7, r * .16) - np.abs(v)) * ss(-.5, .5, r * .72 - np.abs(u)); dep = dep * (1 - s_) + h * .85 * s_; a = mix(a, (24, 23, 23), s_ * .8)
+    return a, dep, m
+def crater(a, dep, x, y, cx, cy, r, depth=.010, lip=.0012, sy=1.0, dark=(20, 19, 20), rag=.0, k=0):
+    """Hole with a crushed rim: the lip rises above, the bore drops below the surface (needs dep >= lip around it)."""
+    dx, dy = x - cx, (y - cy) * sy; t = np.hypot(dx, dy); rr = r * (1 + rag * np.sin(np.arctan2(dy, dx) * 5 + k)); lp = np.exp(-((t - rr * 1.35) / (rr * .30)) ** 2); b_ = ss(-.6, .6, rr - t)
+    dep = np.maximum(dep - lip * lp, 0) * (1 - b_) + depth * (.45 + .55 * np.clip(1 - t / rr, 0, 1)) * b_; return mix(a, dark, b_ * .92), dep
+def put(ox, oy, a, ao, rgh, met, dep=0, px=.004, det=0, rim=3, slope=None, vary=1.0):
+    """put_tile + PBR rules + shared detail layer: the low three bits of the metal channel pick the detail tile (0 none, 1 mineral, 2 wood fibre, 3 worn paint / metal, 4 weave)."""
+    # Coupling measured on CC0 scans (ambientCG): dirt and pits are both darker and rougher; metalness is a yes/no property.
+    h, w = a.shape[0] // SS, a.shape[1] // SS; l_ = lum(np.clip(a, 0, 255)); rgh = rgh + vary * (4 * spec(h, w, 1.2, ox + oy) - np.clip((l_ / np.maximum(blur(l_, 12, 12), .02) - 1) * 60, -26, 26))
+    met = np.where(np.broadcast_to(np.asarray(met, np.float32), a.shape[:2]) > 100, 248, 0); o = orm3(h, w, ao, rgh, met); o[..., 2] = np.clip(np.round(o[..., 2] / 8), 0, 31) * 8 + det
+    put_tile(ox, oy, a, o, None, np.asarray(dep, np.float32), px, rim, slope)
+def boards(name, h, w, n, y0, bh, stops, seed, x0=0.0, fw=1.0, gain=1.0):
+    """n full-length boards cut out of a scan of planks (first joint at y0, pitch bh, fractions of the tile), each from another place, flipped and toned on its own, so nothing repeats."""
+    r = np.random.default_rng(seed); ph = h / n; A = scan(name, h, w, x0, y0, fw, bh * n); cols = tint(A[0], *stops); out = [np.empty_like(m) for m in (cols, *A[1:])]; order = r.permutation(n)
+    for b in range(n):
+        d, q = slice(round(b * ph * SS), round((b + 1) * ph * SS)), order[b]; s0 = round(q * ph * SS); src = slice(s0, s0 + d.stop - d.start); fx, fy = r.random() < .5, r.random() < .5; sh = int(r.integers(w * SS)); f = r.uniform(.86, 1.12); hue = r.uniform(-.045, .045)
+        for k, m in enumerate((cols, *A[1:])):
+            v = np.roll(m[src], sh, 1); v = v[:, ::-1] if fx else v; v = v[::-1] if fy else v
+            if k == 0: v = v * f * np.array([1 + hue * .5, 1, 1 - hue], np.float32)
+            if (k == 2 and fx) or (k == 3 and fy): v = -v
+            out[k][d] = v
+    return out[0], out[1], out[2] * gain, out[3] * gain, out[4]
+
+# --- stall wall: eight sawn boards, 2.5 x 2.5 m, coach bolts, handled edges -------------------------------------------------
+WALLTONES = ((20, 12, 9), (46, 27, 18), (82, 49, 31), (118, 73, 46), (150, 98, 62), (186, 132, 88))
+x, y = grid(512, 512); a, rg, gx, gy, ht = boards("Planks007", 512, 512, 8, .0, .1112, ((30, 17, 11), (92, 55, 35), (166, 112, 72)), 31, gain=1.25)
+e = np.minimum(y % 64, 64 - y % 64) + .5 * spec(512, 512, 1.7, 34, 5, 1); gp = 1 - ss(.6, 1.9, e); arr = ss(1.6, 4.2, e); a = a * (1 + .14 * np.exp(-((e - 3.2) / 1.1) ** 2) - .20 * (1 - arr))[..., None]; a = mix(a, (14, 9, 6), gp); dep = np.maximum(gp * .014, (1 - arr) * .0018) + .0012 * (1 - ht)
+st = spec(512, 512, 2.8, 71, 1.6, 1); a *= (1 - .20 * ss(.4, 1.8, st) - .22 * (1 - ss(0, 44, np.minimum(x, 512 - x))))[..., None]                       # damp stains, dirty ends
+sc = walk(512, 512, 26, 60, 72, .03, 0.0); a = mix(a, (176, 132, 94), sc * .30); mt = Z((512, 512)); ao = Fu((512, 512), 244.); rg = (rg - rg.mean()) * .9 + 40 * gp
+for p in range(8):
+    for bx in (14, 498):
+        for by in (.25, .75):
+            cy = (p + by) * 64; d = np.hypot(x - bx, y - cy); a *= (1 - .45 * np.exp(-(np.maximum(d - 6, 0) / 3.6) ** 2) - .20 * np.exp(-((x - bx) / 3) ** 2) * ss(0, 6, y - cy) * (1 - ss(14, 30, y - cy)))[..., None]  # contact dirt + rust run
+            a, dep, m = bolt(a, dep, x, y, bx, cy, 4.6, (104, 100, 95), .013, "dome", 1.42); w_ = disc(x, y, bx, cy, 6.6); mt = np.maximum(mt, w_ * 176); rg = rg * (1 - w_) - 60 * w_; gx, gy = gx * (1 - w_), gy * (1 - w_)
+    for bx in (170, 342):                                                                                            # countersunk nails into the studs
+        for by in (.22, .78): cy = (p + by) * 64; a, dep, m = bolt(a, dep, x, y, bx + ((p * 7) % 5 - 2), cy, 1.9, (70, 64, 60), .0035, "nail"); mt = np.maximum(mt, m * 120)
+put(0, 1024, a, ao, 164 + rg, mt, dep, .0049, 2, slope=(gx, gy))
+# --- bench tops: five planed boards, satin oil, dents and tool marks ---------------------------------------------------------
+TABLETONES = ((66, 40, 24), (104, 66, 41), (138, 91, 58), (164, 112, 73), (186, 134, 90), (206, 158, 112))
+a, rg, gx, gy, ht = boards("Planks037A", 256, 512, 5, .0, .0625, ((62, 35, 21), (116, 70, 42), (158, 106, 68)), 37, gain=.45); x, y = grid(256, 512); st = spec(256, 512, 2.6, 74)
+e = np.minimum(y % 51.2, 51.2 - y % 51.2); gp = 1 - ss(.4, 1.1, e); a = a * (1 + .10 * np.exp(-((e - 2.2) / .8) ** 2))[..., None]; a = mix(a, (40, 25, 16), gp); dep = gp * .006 + .0007 * (1 - ht); rg = (rg - rg.mean()) * .6 + 30 * gp
+sc = walk(256, 512, 40, 46, 75, .05, wd=.2); a = mix(a, (92, 60, 40), sc * .42); a *= (1 - .16 * ss(.7, 1.9, st))[..., None]; rng_ = ringm(x, y, 372, 92, 15, 1.4) * .5 + ringm(x, y, 120, 170, 13, 1.2) * .4
+a *= (1 - .26 * rng_)[..., None]; put(512, 1024, a, 246, 96 + rg + st * 9, 0, dep, .0035, 2, slope=(gx, gy))
+
+# --- power-trowelled slab floor, 2.5 m, two different slabs -------------------------------------------------------------------
+for k, oy, SS in ((0, 0, 4), (1, 512, 2)):
+    x, y = grid(512, 512); A = scan("Concrete036", 512, 512) if k == 0 else tuple(m[::-1, ::-1] for m in scan("Concrete036", 512, 512, 0, 0, 1, 1, True)); a, rg, gx, gy, ht = A
+    l_ = lum(a); wide = blur(l_, 60, 60); a = tint(a / (wide / wide.mean())[..., None] ** .55, (56, 53, 51), (76, 72, 68), (98, 92, 86), 1, 99); fi = spec(512, 512, .5, 84 + k, lo=.2); a *= (1 + .035 * fi)[..., None]
+    if k: gx, gy = -gx, -gy
+    ck = walk(512, 512, 2, 420, 94 + k, .22); a = mix(a, (30, 30, 32), ck * .45); sr = walk(512, 512, 60, 90, 96 + k, .03, wd=.16); a = mix(a, (118, 118, 118), sr * .22); sk = blur(walk(512, 512, 7, 260, 98 + k, .012), 1.6, 1.6); a = mix(a, (34, 34, 35), np.clip(sk * 1.4, 0, .45))
+    pt = specks(512, 512, 46, .8, 2.3, 100 + k); a = mix(a, (34, 34, 36), pt * .75); oil = ss(1.25, 2.2, spec(512, 512, 3.0, 102 + k)); a *= (1 - .30 * oil)[..., None]
+    e = np.minimum(np.minimum(x, 512 - x), np.minimum(y, 512 - y)); jw = 1 - ss(.9, 1.7, e + .10 * spec(512, 512, 1.5, 104 + k)); a *= (1 - .20 * np.exp(-(e / 16) ** 2))[..., None]; a = mix(a, (15, 15, 17), jw * .92); a *= (1 + .10 * np.exp(-((e - 4) / 1.4) ** 2))[..., None]
+    wet = ss(.35, 1.5, spec(512, 512, 2.9, 106 + k)); put(1536, oy, a, 246 - jw * 90, 92 + (rg - rg.mean()) * .75 - wet * 36 + jw * 70, 0, np.maximum.reduce([jw * .007, ck * .0022, pt * .0022]), .0049, 1, 0, slope=(gx * .8, gy * .8))
+
+SS = 4
+# --- form-cast concrete wall, 3 x 3 m, four panels ------------------------------------------------------------------------------
+x, y = grid(512, 512); a, rg, gx, gy, ht = scan("Concrete008", 512, 512, 0, 0, 2 / 3, 2 / 3); wash = ss(.5, 1.9, spec(512, 512, 2.2, 116, 1, 7)); fi = spec(512, 512, .4, 112, lo=.25)
+pid = (x // 256 + 2 * (y // 256)).astype(int); a = tint(a, (47, 50, 56), (77, 81, 89), (104, 107, 113), 2, 99) * (1 + np.array([.05, -.06, -.03, .06])[pid] + .03 * fi)[..., None]
+a = mix(a, (126, 126, 126), wash * .14); a *= (1 - .22 * ss(.6, 2.0, spec(512, 512, 2.3, 117, 1, 6)))[..., None]                                       # lime runs, dirt runs
+bug = specks(512, 512, 420, .45, 2.0, 118) * (.5 + .5 * ss(-.5, 1, spec(512, 512, 2, 119))); a = mix(a, (38, 39, 43), bug * .80); a *= (1 + .22 * roll(bug, 1, 0) * (1 - bug))[..., None]
+ck = walk(512, 512, 3, 260, 120, .25); a = mix(a, (44, 45, 49), ck * .6); jx, jy = np.minimum(x % 256, 256 - x % 256), np.minimum(y % 256, 256 - y % 256); e = np.minimum(jx, jy); jw = 1 - ss(1.0, 1.9, e + .08 * fi)
+a *= (1 + .13 * np.exp(-((e - 3.6) / 1.2) ** 2) - .12 * np.exp(-(jy / 14) ** 2))[..., None]; a = mix(a, (20, 21, 25), jw * .92); dep = np.maximum.reduce([jw * .008, bug * .0030, ck * .002]); ao = 246 - jw * 100
+for qx in (0, 256):
+    for qy in (0, 256):
+        for cx, cy in ((44, 44), (212, 44), (44, 212), (212, 212)):
+            cx += qx; cy += qy; d = np.hypot(x - cx, y - cy); m = disc(x, y, cx, cy, 3.6); a *= (1 + .10 * np.exp(-((d - 5.6) / 1.1) ** 2) - .20 * np.exp(-((x - cx) / 2.6) ** 2) * ss(0, 5, y - cy) * (1 - ss(12, 60, y - cy)))[..., None]; a = mix(a, (21, 22, 26), m * .92); dep = np.maximum(dep, m * .022); ao = ao - 90 * m; lp = np.exp(-((d - 5.2) / 1.2) ** 2); dep = dep + .002 * (1 - m) * (1 - lp) * (1 - ss(6, 34, d))
+put(1536, 1024, a, ao, 200 + (rg - rg.mean()) * .6 - wash * 14, 0, dep, .0059, 1, slope=(gx, gy))
+
+# --- corrugated deck 256x256 = 1.25 x 1.25 m, 8 trapezoid ribs: lap joint with screws at the top, dust in the valleys -------------
+def deck(size, ribs, base, seed, amt=1.0):
+    x, y = grid(size, size); t = (x / size * ribs) % 1.0; tri = np.abs(t - .5) * 2; crown = 1 - ss(.36, .60, tri); fl = 1 - crown; cl = spec(size, size, 2.4, seed); dr = spec(size, size, 1.6, seed + 1, 1, 12); fi = spec(size, size, .6, seed + 2, lo=.15)
+    a = np.array(base, np.float32) * ((.46 + .54 * crown) * (1 + .09 * cl + .07 * dr + .03 * fi))[..., None]; a *= (1 + .22 * np.exp(-((tri - .37) / .055) ** 2))[..., None]                                    # rolled edge catches the light
+    rs = ss(1.4, 2.6, dr + .5 * cl) * amt; a = mix(a, (80, 64, 54), rs * .30); global cl_; cl_ = cl; return x, y, a, crown, rs, fi
+x, y, a, crown, rs, fi = deck(256, 8, (54, 56, 62), 121); lap = np.exp(-((y - 5) / 1.3) ** 2); a *= (1 - .45 * lap)[..., None]; dep = .006 * crown + .034 * (1 - crown) + .004 * ss(6, 8, y) * crown
+for i in range(8):
+    if i % 2: a, dep, _ = bolt(a, dep, x, y, i * 32, 15, 2.7, (104, 104, 107), .007, "hex", 1.5)                             # self-drilling screws on the crowns
+put(512, 1280, a, 246 - (1 - crown) * 96, 112 + rs * 70 + fi * 8 + 10 * cl_, 0, dep, .0049, 3, 0)
+x, y, a, crown, rs, fi = deck(128, 4, (56, 60, 68), 125, .7); put(1664, 1920, a, 246 - (1 - crown) * 90, 116 + rs * 60 + 10 * cl_, 0, .030 * (1 - crown), .0078, 3, 0)
+# --- painted structural steel 128x256 = .5 x 1 m: brush-out, runs, chips through to primer and bright metal ------------------------
+x, y = grid(256, 128); a, rg, gx, gy, ht = scan("Metal021", 256, 128, 0, 0, .5, 1); rust = .7 * ss(16, 48, a[..., 0] - a[..., 2]); l_ = lum(a); cl = spec(256, 128, 2.5, 131); dr = spec(256, 128, 1.7, 132, 1, 8)
+steel = np.array([50, 55, 64], np.float32) * (1 + .75 * (l_ / np.maximum(blur(l_, 40, 40), .05) - 1) * (1 - rust) + .07 * cl + .06 * dr)[..., None]; a = steel * (1 - .7 * rust[..., None]) + a * np.array([.62, .56, .54]) * .7 * rust[..., None]
+ch = ss(2.35, 2.55, spec(256, 128, 2.0, 134, lo=.02)); a = mix(a, (128, 128, 130), ch * .60); sr = walk(256, 128, 26, 44, 135, .04, wd=.2); a = mix(a, (138, 140, 144), sr * .34)
+put(768, 1280, a, 244, 112 + (rg - rg.mean()) * .4 + 60 * rust + dr * 10 - ch * 30, ch * 255, ch * .0010, .0039, 3, slope=(gx * .8, gy * .8))
+
+# --- shared detail tiles, 256x256 each, denser than the surface they sit on: R = tone (128 = unchanged), GB = normal ----
+def detail(k, tone, hgt, n_amt):
+    gx_ = (np.roll(hgt, -1, 1) - np.roll(hgt, 1, 1)) * n_amt; gy_ = (np.roll(hgt, -1, 0) - np.roll(hgt, 1, 0)) * n_amt; ox, oy = 1024 + (k - 1) % 2 * 256, 1024 + (k - 1) // 2 * 256
+    store(ox, oy, alb=u8(np.stack([128 + tone, 128 - gx_, 128 - gy_], -1)), orm=np.broadcast_to(np.array([255, 128, 0], np.uint8), (256, 256, 3)).copy())
+SS = 1
+sp, pt = spec(256, 256, .8, 141, lo=.03), specks(256, 256, 260, .5, 2.4, 142); h_ = .5 * sp + .35 * spec(256, 256, 1.8, 143) - 2.6 * pt; detail(1, 13 * sp + 9 * spec(256, 256, 2, 144) - 46 * pt + 16 * specks(256, 256, 300, .5, 1.6, 145), h_, 15)
+f1, f2 = spec(256, 256, .7, 146, 22, 1), spec(256, 256, 1.4, 147, 60, 1.5); po = ss(1.5, 2.3, f1); f1 = .8 * f1 + .6 * spec(256, 256, 1.6, 153, 40, 1); detail(2, 10 * f1 + 8 * f2 - 30 * po, .5 * f1 + .4 * f2 - 1.2 * po, 7)
+op, sr, sn = spec(256, 256, 2.4, 148, lo=.05, hi=.5), walk(256, 256, 34, 110, 149, .02), spec(256, 256, .6, 150, lo=.1); detail(3, 5 * op + 4 * sn + 22 * sr - 16 * walk(256, 256, 14, 90, 151, .03), 1.0 * op + .12 * sn - 1.1 * sr, 12)
+x, y = grid(256, 256); q = 8.0; ov = ((x // q + y // q) % 2) > 0; wv = np.where(ov, np.cos((y % q / q - .5) * math.pi), np.cos((x % q / q - .5) * math.pi)); sn = spec(256, 256, .8, 152); detail(4, 22 * (wv - .62) + 7 * sn, 1.5 * wv + .2 * sn, 16)
+SS = 4
+CREAM, NAVY, RED = (214, 203, 184), (34, 40, 54), (186, 38, 34)
+_glyph = {}
+def text(h, w, s_, cx, cy, cap, squeeze=.86, italic=False):
+    """Lettering of cap height `cap` units centred on (cx, cy), rasterised from a real font at the density of the tile."""
+    key = (s_, italic)
+    if key not in _glyph:
+        font = subprocess.run(["fc-match", "-f", "%{file}", "Liberation Sans:bold" + (":italic" if italic else "")], capture_output=True, text=True).stdout or "sans"
+        W = 180 * len(s_) + 120; r = subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=black:s={W}x300,format=gray", "-vf", f"drawtext=fontfile={font}:expansion=none:text='{s_}':fontsize=220:fontcolor=white:x=60:y=40", "-frames:v", "1", "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
+        m = np.frombuffer(r, np.uint8).reshape(300, W); ys, xs = np.where(m > 100); _glyph[key] = m[ys.min():ys.max() + 1, xs.min():xs.max() + 1].astype(np.float32) / 255
+    g_ = _glyph[key]; gh, gw = g_.shape; k = gh / cap; x, y = grid(h, w); u, v = (x - cx) * k / squeeze + gw / 2 - .5, (y - cy) * k + gh / 2 - .5
+    n = max(1, int(round(k / SS))); out = 0                                                                         # box filter over the texel footprint
+    for j in range(n):
+        for i in range(n):
+            uu, vv = u + ((i + .5) / n - .5) * k / SS / squeeze, v + ((j + .5) / n - .5) * k / SS; ui, vi = np.round(uu).astype(int), np.round(vv).astype(int); ok = (ui >= 0) & (ui < gw) & (vi >= 0) & (vi < gh); out = out + np.where(ok, g_[np.clip(vi, 0, gh - 1), np.clip(ui, 0, gw - 1)], 0)
+    return (out / (n * n)).astype(np.float32)
+# --- LED tube 64x256 | hazard stripes 64x256 ---
+x, y = grid(256, 64); core = 1 - ss(21, 24, np.abs(x - 32)); a = mix(Fu((256, 64, 3), 46.0), (255, 247, 226), core)
+put_tile(896, 1280, a, orm3(256, 64, 255, np.where(core > .5, 8, 110), 0), None, (1 - core) * .002, rim=0)
+SS = 2; x, y = grid(256, 64); n = spec(256, 64, 1.8, 64); q = ((x + y) % 42) / 21 - 1; s = ss(-.05, .05, np.minimum(np.abs(q), 1 - np.abs(q)) * np.sign(q)); worn = ss(1.1, 1.5, spec(256, 64, 1.6, 65))
+a = mix(mix(Fu((256, 64, 3), 26), (206, 150, 22), s) * (1 + .10 * n)[..., None], (74, 74, 76), worn * .8); put_tile(960, 1280, a, orm3(256, 64, 240, 140 + 60 * worn, 0), None, worn * .0004, rim=0); SS = 4
+
+# --- targets --------------------------------------------------------------------------------------------------------------------
+def bullseye(a, x, y, cx, cy, R, rings):
+    for r, col in rings: a = mix(a, np.array(col), disc(x, y, cx, cy, R * r))
+    return a
+def board(h, w, base, seed):
+    """Painted plywood face: brush marks, handling dirt."""
+    return np.array(base, np.float32) * (1 + .030 * spec(h, w, 2.2, seed) + .022 * spec(h, w, .9, seed + 1, 18, 1) - .10 * ss(.9, 2.4, spec(h, w, 2.4, seed + 2)))[..., None]
+def shots(a, rg, dep, x, y, pts, r, seed):
+    """Bullet holes in painted wood: ragged bore, splintered bare rim, hairline splits."""
+    q = np.random.default_rng(seed)
+    for i, (cx, cy) in enumerate(pts):
+        dx, dy = x - cx, y - cy; t = np.arctan2(dy, dx); d = np.hypot(dx, dy); p = q.uniform(0, 6.28, 3); e = 1 + .22 * np.sin(3 * t + p[0]) + .18 * np.sin(7 * t + p[1]) + .12 * np.sin(13 * t + p[2])
+        rimm = 1 - ss(r * 1.5, r * 2.0, d / e); a = mix(a, (176, 140, 98), rimm * .9); a = a * (1 - .25 * rimm * np.abs(np.sin(9 * t + p[1])))[..., None]; b_ = ss(-.5, .5, r * (.8 + .2 * e) - d); a = mix(a, (16, 13, 11), b_)
+        dep = np.maximum(dep, np.maximum(b_ * .016, rimm * .0016 * (1 + .5 * np.sin(11 * t)))); rg = rg + 50 * rimm * (1 - b_)
+    return a, rg, dep
+x, y = grid(256, 256); r = np.hypot(x - 128, y - 128)                                                               # round swinging bullseye
+a = board(256, 256, CREAM, 72); a = bullseye(a, x, y, 128, 128, 122, ((.60, NAVY), (.52, CREAM), (.50, NAVY), (.36, CREAM), (.17, RED), (.05, CREAM))); a = mix(a, NAVY, ringm(x, y, 128, 128, 98, 1.0) * .7)
+pts = [(128 + 108 * math.cos(k * math.pi / 4 + .3), 128 + 108 * math.sin(k * math.pi / 4 + .3)) for k in range(8)]; dep = Z((256, 256)) + .003 * ss(116, 124, r); rg = Fu((256, 256), 150.)
+a, rg, dep = shots(a, rg, dep, x, y, [(150, 92), (92, 158), (170, 148), (116, 62)], 3.4, 5)
+for cx, cy in pts: a, dep, _ = bolt(a, dep, x, y, cx, cy, 3.6, (126, 120, 112), .005, "cross", 1.35)
+a *= (1 - .55 * ss(117, 126, r))[..., None]; put(256, 1536, a, 246, rg, 0, dep, .0023, 3, 1)
+def silhouette(a, x, y, h, w):
+    a = mix(a, NAVY, np.maximum(ss(-.5, .5, sdbox(x, y, 92, 12, 164, 76, 14)), np.maximum(disc(x, y, 128, 138, 88), ss(-.5, .5, sdbox(x, y, 40, 138, 216, 250, 10)))))
+    a = mix(a, CREAM, ringm(x, y, 128, 138, 80, .5) * .5); return a
+def sdbox(x, y, x0, y0, x1, y1, r=0): qx, qy = np.abs(x - (x0 + x1) / 2) - (x1 - x0) / 2 + r, np.abs(y - (y0 + y1) / 2) - (y1 - y0) / 2 + r; return r - np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) - np.minimum(np.maximum(qx, qy), 0)
+a = board(256, 256, (208, 200, 184), 73); a = silhouette(a, x, y, 256, 256); a = mix(a, CREAM, ss(-.5, .5, sdbox(x, y, 100, 20, 156, 64, 8))); a = mix(a, RED, ss(-.5, .5, sdbox(x, y, 112, 28, 144, 56, 5)))
+a = bullseye(a, x, y, 128, 138, 74, ((1, CREAM), (.80, NAVY), (.60, CREAM), (.40, RED), (.14, CREAM)))
+for q, (r_, c) in enumerate(((67, NAVY), (52, CREAM), (37, NAVY))):
+    for sx_, sy_ in ((1, 0), (-1, 0), (0, 1), (0, -1)): a = mix(a, c, text(256, 256, str(7 + q), 128 + sx_ * r_, 138 + sy_ * r_, 7))
+a = mix(a, (96, 90, 80), text(256, 256, "RX-24", 24, 247, 4.6)); a = mix(a, (96, 90, 80), text(256, 256, "25 M", 234, 247, 4.6))
+e = np.minimum(np.minimum(x, 256 - x), np.minimum(y, 256 - y)); a = mix(a, (120, 92, 62), 1 - ss(2.5, 4, e + .5 * spec(256, 256, 1.4, 75))); a, rg, dep = shots(a, Fu((256, 256), 172.), Z((256, 256)), x, y, [(104, 118), (150, 160), (133, 128), (141, 92), (118, 181)], 3, 6)
+for cx in (9, 247):
+    for cy in (9, 247): a, dep, _ = bolt(a, dep, x, y, cx, cy, 2.6, (120, 116, 108), .004, "cross")
+put(512, 1536, a, 246, rg, 0, dep, .0023, 3, 1)
+
+# --- shoji lantern 128x128 and lit paper target 128x256: warm paper behind a wooden frame. Roughness below 16 = light source -------------
+def paper(h, w, seed):
+    """Glowing washi: long fibres, clouds, a hot centre."""
+    f = walk(h, w, int(h * w / 210), 34, seed, .10, wd=.10); c = spec(h, w, 2.4, seed + 1); g_ = spec(h, w, .7, seed + 2); return 1 + .05 * c + .03 * g_ - .10 * f
+WOODY3 = ((44, 27, 17), (92, 58, 36), (138, 92, 58))
+x, y = grid(128, 128); fr = np.minimum.reduce([-sdbox(x, y, x0, y0, x1, y1, 1.5) for x0, y0, x1, y1 in ((12, 12, 61, 61), (67, 12, 116, 61), (12, 67, 61, 116), (67, 67, 116, 116))]); gl = ss(-.5, .5, -fr)
+wv, wr, wx_, wy_, wh_ = scan("Planks037A", 128, 128, .02, .01, .25, .055); wh, *_ = scan("Planks037A", 128, 128, .30, .135, .055, .25, True); bars = np.where(np.minimum(np.abs(x - 6), np.minimum(np.abs(x - 64), np.abs(x - 122)))[..., None] < 6, tint(wh, *WOODY3), tint(wv, *WOODY3))
+sh = np.exp(-(np.maximum(-fr, 0) / 7.0)); pp = paper(128, 128, 81) * (1 - .30 * sh); a = bars * (1 - gl[..., None]) + np.array([238, 176, 104], np.float32) * pp[..., None] * gl[..., None]
+put_tile(1280, 1664, a, orm3(128, 128, 240 - gl * 150, 128 - gl * 120, 0), None, gl * .010 + (1 - gl) * .0004 * (1 - wh_), .0023, 3)
+x, y = grid(256, 128); d = sdbox(x, y, 15, 26, 113, 236, 1); gl = ss(-.5, .5, d); wv, wr, gx_, gy_, wh_ = scan("Planks037A", 256, 128, .52, .26, .055, .5, True); fr_ = tint(wv, (120, 52, 14), (196, 96, 28), (238, 138, 52))
+t = np.minimum(np.minimum(x, 128 - x), np.minimum(y, 256 - y)); fr_ = fr_ * (1 - .45 * np.exp(-(t / 2.0) ** 2) - .5 * np.exp(-((d + 1.2) / 1.4) ** 2))[..., None]; pp = paper(256, 128, 84) * (1 - .34 * np.exp(-np.maximum(d, 0) / 9)); a = fr_ * (1 - gl[..., None]) + np.array([236, 172, 100], np.float32) * pp[..., None] * gl[..., None]
+rr_ = np.random.default_rng(87); hole = Z((256, 128)); tear = Z((256, 128))
+for i in range(46):
+    cx, cy, q = 64 + rr_.normal() * 15, 128 + rr_.normal() * 27, rr_.uniform(1.3, 3.6); t_ = np.arctan2(y - cy, x - cx); p = rr_.uniform(0, 6.28, 2); dd = np.hypot(x - cx, y - cy) / (1 + .25 * np.sin(3 * t_ + p[0]) + .2 * np.sin(5 * t_ + p[1])); hole = np.maximum(hole, ss(-.5, .5, q - dd)); tear = np.maximum(tear, np.exp(-((dd - q - .7) / .8) ** 2))
+a = a * (1 - .30 * (tear * gl)[..., None]); a = mix(a, (74, 42, 18), hole * gl); g2 = gl * (1 - hole)
+for cx, cy in ((7.5, 13), (120.5, 13), (7.5, 245), (120.5, 245)): a, _, _ = bolt(a, hole * 0, x, y, cx, cy, 2.8, (128, 118, 104), .004, "cross")
+put_tile(1280, 1792, a, orm3(256, 128, 244 - g2 * 150, 136 - g2 * 128, 0), None, gl * .010 + hole * gl * .012, .0036, 3)
+
+# --- traffic cone 256x128: orange PVC, two reflective honeycomb sleeves, scuffs, black foot ---------------------------------------------
+x, y = grid(128, 256); sc = walk(128, 256, 60, 34, 98, .08, wd=.22); n = spec(128, 256, 2.2, 99); a = np.array([232, 84, 20], np.float32) * (1 + .05 * n - .10 * ss(70, 128, y) * ss(-.3, 1.5, spec(128, 256, 2, 100)))[..., None]; a = mix(a, (250, 150, 96), sc * .5)
+hx = np.minimum(np.abs(((x + 2 * np.floor(y / 3.4641 % 2)) % 4) - 2), np.abs((y % 3.4641) - 1.732)); band = np.maximum(boxm(x, y, -9, 32, 999, 53), boxm(x, y, -9, 79, 999, 100)); bc = np.array([226, 222, 214], np.float32) * (1 - .10 * (1 - ss(.10, .35, hx)) - .10 * ss(.6, 2, spec(128, 256, 1.8, 101)))[..., None]
+a = a * (1 - band[..., None]) + bc * band[..., None]; ed = np.minimum(np.minimum(np.abs(y - 32), np.abs(y - 53)), np.minimum(np.abs(y - 79), np.abs(y - 100))); a *= (1 - .25 * np.exp(-(ed / .8) ** 2))[..., None]; a = mix(a, (28, 28, 30), ss(125, 127, y))
+put(1792, 1664, a, 244, 128 + 40 * sc - 46 * band + 8 * n, 0, .0010 * (1 - band) + sc * .0004, .0035, 0, 0)
+
+# --- raw chain steel 64x128 | conveyor belt rubber 64x128 | stand cabinet 128x128 | drain grate 128x64 -------------------------------------
+x, y = grid(128, 64); m, rg, gx, gy, ht = scan("Metal037", 128, 64, .1, .1, .12, .25); a = np.array([150, 151, 155], np.float32) * (.55 + .45 * lum(m) / lum(m).mean())[..., None]; ru = ss(1.3, 2.4, spec(128, 64, 1.8, 104)); a = mix(a, (104, 66, 44), ru * .7); put(640, 1920, a, 240, 74 + 90 * ru, 255 * (ru < .5), 0, .006, 3, 0, slope=(gx, gy))
+m, rg, gx, gy, ht = scan("Rubber004", 128, 64, 0, 0, .12, .25); cl = 1 - ss(1.2, 2.6, np.abs((y % 16) - 8)); a = np.array([40, 41, 45], np.float32) * (.75 + .30 * lum(m) / lum(m).mean() + .30 * cl)[..., None]; a = mix(a, (96, 92, 86), ss(.8, 2.4, spec(128, 64, 1.9, 105) + cl) * .35); put(704, 1920, a, 236 - 40 * (1 - cl), 176, 0, .004 * (1 - cl), .0094, 0, 0, slope=(gx, gy))
 
 # ==============================================================================
-# TILE 1 (0, 1024, 512x512): Weathered Gun Range Concrete Floor + Spent Brass!
+# PROPS, drawn from shapes instead of being cut out of the render: no baked highlights, no mirrored halves, crisp at arm's length.
 # ==============================================================================
-nc = value_noise_2d(512, 512, [(64, 0.34), (24, 0.26), (8, 0.22), (3, 0.18)], seed=42)
-nc_stain = value_noise_2d(512, 512, [(128, 0.65), (32, 0.35)], seed=43)
-yy, xx = np.mgrid[0:512, 0:512]
-seam = np.ones((512, 512), dtype=np.float32)
-seam_mask = (yy < 3) | (yy > 508) | (xx < 3) | (xx > 508) | ((yy >= 254) & (yy <= 257)) | ((xx >= 254) & (xx <= 257))
-seam[seam_mask] = 0.50
-# Subtle soot & rubber traffic smudges
-oil_mask = np.clip((nc_stain - 0.58) * 2.4, 0.0, 0.36)
-base_c = (78.0 + nc * 48.0) * seam * (1.0 - oil_mask)
-# Subtle concrete surface variation (no repeating lane stripe on every 2m tile!)
-fl_alb = np.stack([base_c * 1.01, base_c * 0.99, base_c * 0.96], axis=-1)
-fl_ao  = np.clip(228.0 * seam - (1.0 - nc) * 36.0 - oil_mask * 35.0, 82, 255)
-# Slightly polished traffic sheen where oil/wear sits so overhead HDR lights glint realistically!
-fl_rgh = np.clip(182.0 + (1.0 - nc) * 46.0 - oil_mask * 55.0, 128, 240)
-fl_met = np.full((512, 512), 6.0, dtype=np.float32)
-fl_hgt = (nc * 0.65 + 0.35) * seam
-# Scattered glinting metallic 9mm spent brass casings!
-rng_b = np.random.default_rng(909)
-for _ in range(36):
-    bx0 = rng_b.integers(40, 495); by0 = rng_b.integers(20, 495)
-    ang = rng_b.uniform(0, math.pi)
-    ca, sa = math.cos(ang), math.sin(ang)
-    ly = yy[max(0,by0-8):min(512,by0+9), max(0,bx0-8):min(512,bx0+9)] - by0
-    lx = xx[max(0,by0-8):min(512,by0+9), max(0,bx0-8):min(512,bx0+9)] - bx0
-    u_c = lx * ca + ly * sa
-    v_c = -lx * sa + ly * ca
-    brass = (np.abs(u_c) <= 4.2) & (np.abs(v_c) <= 1.7)
-    sl_y = slice(max(0,by0-8), min(512,by0+9))
-    sl_x = slice(max(0,bx0-8), min(512,bx0+9))
-    fl_alb[sl_y, sl_x][brass] = np.array([216.0, 178.0, 84.0])
-    fl_rgh[sl_y, sl_x][brass] = 38.0
-    fl_met[sl_y, sl_x][brass] = 236.0
-    fl_hgt[sl_y, sl_x][brass] = 1.25
-put_tile(0, 1024, fl_alb, np.stack([fl_ao, fl_rgh, fl_met], axis=-1), fl_hgt)
+def edge(h, w): x, y = grid(h, w); return np.minimum(np.minimum(x, w - x), np.minimum(y, h - y))
+def enamel(h, w, base, seed, chips=.0, rust=.0, prim=(74, 44, 32), where=None):
+    """Sprayed metal: mottled coat, runs, scratches and rubbed-through chips with a raised primer rim, scanned rust bleeding out of them. -> albedo, rough, metal, depth"""
+    q = np.random.default_rng(seed); f_ = min(.5, w * SS / 2048), min(.5, h * SS / 2048); pm = scan("PaintedMetal004", h, w, q.uniform(0, 1 - f_[0]), q.uniform(0, 1 - f_[1]), *f_); rs = scan("Rust007", h, w, q.uniform(0, 1 - f_[0]), q.uniform(0, 1 - f_[1]), *f_)
+    cl, dr, fi = spec(h, w, 2.4, seed), spec(h, w, 1.8, seed + 1, 1, 6), spec(h, w, .6, seed + 2, lo=.2); pg = (pm[1] - pm[1].mean()) / (pm[1].std() + 1); a = np.array(base, np.float32) * (1 + .06 * cl + .05 * dr + .02 * fi - .03 * pg)[..., None]
+    wear = np.minimum(pm[0][..., 1], pm[0][..., 2]) / 255; n = spec(h, w, 2.1, seed + 3, lo=.012); f = n + (where if where is not None else 0) + .9 * ss(.25, .8, wear); th = 3.2 - 2.4 * chips; ch = ss(th, th + .05, f); rim = np.clip(ss(th - .24, th - .06, f) - ch, 0, 1)
+    sr = np.clip(wear * 1.6, 0, 1) * (1 - ch) * min(1, .35 + chips); a = a * (1 - .20 * ss(.7, 2, cl))[..., None]; a = a + (np.minimum(np.array(base, np.float32) * 1.25 + 42, 215) - a) * (sr * .55)[..., None]; a = mix(a, prim, rim * .75)
+    bare = np.array([148, 147, 146], np.float32) * (1 + .12 * fi)[..., None] * (1 - rust) + rs[0] * np.array([.62, .56, .60], np.float32) * rust; a = a * (1 - ch[..., None]) + bare * ch[..., None]
+    bl = np.clip(roll(np.clip(blur(ch, .8, 7) - .1, 0, 1), 7, 0) * 1.5, 0, 1) * rust * ss(-.8, 1.2, spec(h, w, 1.6, seed + 5, 1.5, 9)); a = mix(a, (112, 62, 36), bl * .6 * (1 - ch))
+    return a, 96 + 8 * fi + 12 * cl + 8 * dr + 6 * pg + rim * 60 + 26 * sr + ch * (110 * rust - 12 + 30 * rust * (rs[4] - .5)) + 60 * bl, ch * 255 * (rust < .5), ch * (.0011 - .0009 * rust * rs[4]) + sr * .00022 + rim * .0002
+def bevel(a, m_dist, w_=2.0, up=.30, dn=.35):
+    """Light the upper / shade the lower rim of a raised part given its signed distance field (> 0 inside)."""
+    gy_ = grad(blur(m_dist, .7, .7), axis=0); b = np.exp(-((m_dist - w_ * .6) / w_) ** 2) * (m_dist > -.5); return a * (1 + b * (up * np.clip(gy_, 0, 1) - dn * np.clip(-gy_, 0, 1)))[..., None]
+def sdbox(x, y, x0, y0, x1, y1, r=0): qx, qy = np.abs(x - (x0 + x1) / 2) - (x1 - x0) / 2 + r, np.abs(y - (y0 + y1) / 2) - (y1 - y0) / 2 + r; return r - np.hypot(np.maximum(qx, 0), np.maximum(qy, 0)) - np.minimum(np.maximum(qx, qy), 0)
+def part(a, dep, d, col, seed, lift=0.0, drop=2.5, tex=.06):
+    """Lay a shape (signed distance d, > 0 inside) over a with a soft contact shadow, a lit bevel and its own colour."""
+    h, w = d.shape[0] // SS, d.shape[1] // SS; sh = np.clip(ss(-drop * 1.6, .5, roll(d, 2, 0)), 0, 1) * (1 - ss(-.5, .5, d)); a = a * (1 - .55 * sh)[..., None]; m = ss(-.5, .5, d); c = np.array(col, np.float32) * (1 + tex * spec(h, w, 1.6, seed))[..., None]
+    a = a * (1 - m[..., None]) + bevel(np.broadcast_to(c, a.shape).copy(), d, 2.0, .12, .14) * m[..., None]; return a, dep * (1 - m) + (np.maximum(0, .004 - lift) + .0016 * (1 - ss(.3, 2.6, d))) * m, m
+def stencil(h, w, tx, cx, cy, s, worn=True):
+    """Sprayed lettering, cap height 5 s, thinned by wear."""
+    m = text(h, w, tx, cx, cy, 5 * s, .80); return m if not worn else m * (1 - .85 * ss(.9, 1.5, spec(h, w, 1.3, len(tx) * 7 + int(cx)))) * (.86 + .14 * spec(h, w, .8, 3 + int(cy)).clip(-1, 1))
 
-# ==============================================================================
-# TILE 2 (512, 1024, 512x512): Ballistic Shoothouse Wall + Acoustic Baffles + Pockmarks
-# ==============================================================================
-nw = value_noise_2d(512, 512, [(64, 0.36), (16, 0.30), (6, 0.22), (2, 0.12)], seed=108)
-w_seam = np.ones((512, 512), dtype=np.float32)
-w_seam[(yy % 128 < 3) | (xx % 256 < 3)] = 0.56
-# Tie-rod dimples
-for ty in (64, 192, 320):
-    for tx in (64, 192, 320, 448):
-        d2 = (xx - tx)**2 + (yy - ty)**2
-        w_seam[d2 < 30] *= 0.55
-wc = (84.0 + nw * 42.0) * w_seam
-w_alb = np.stack([wc * 0.97, wc * 0.98, wc * 1.01], axis=-1)
-w_ao  = np.clip(226.0 * w_seam - (1.0 - nw) * 32.0, 90, 255)
-w_rgh = np.clip(188.0 + (1.0 - nw) * 44.0, 150, 240)
-w_met = np.full((512, 512), 8.0, dtype=np.float32)
-w_hgt = (nw * 0.55 + 0.45) * w_seam
-# Upper dark steel acoustic baffle ribs (y=0..112)
-baffle = (yy < 112)
-rib_g = np.sin(xx * (2.0 * math.pi / 24.0)) * 0.5 + 0.5
-w_alb[baffle] = np.stack([34.0 + rib_g[baffle]*22 + nw[baffle]*10,
-                          38.0 + rib_g[baffle]*22 + nw[baffle]*10,
-                          42.0 + rib_g[baffle]*24 + nw[baffle]*10], axis=-1)
-w_rgh[baffle] = 108.0 + (1.0 - rib_g[baffle]) * 48.0
-w_met[baffle] = 182.0
-w_hgt[baffle] = 0.35 + rib_g[baffle] * 0.65
-# Lower dark rubberized ballistic wainscot (y=404..511)
-wain = yy >= 404
-w_alb[wain] = np.stack([34.0 + nw[wain]*16, 36.0 + nw[wain]*16, 38.0 + nw[wain]*16], axis=-1)
-w_rgh[wain] = 196.0
-# Worn tactical caution stripe (y=382..403) — 32px period divides 512 evenly (16 exact cycles -> 100% seamless tiling!)
-cs_band = (yy >= 382) & (yy < 404)
-diag = ((xx + yy) // 32) % 2 == 0
-yel = cs_band & diag
-blk = cs_band & (~diag)
-w_alb[yel] = np.stack([198.0 + nw[yel]*26, 146.0 + nw[yel]*20, 24.0 + nw[yel]*10], axis=-1)
-w_alb[blk] = np.stack([26.0 + nw[blk]*14, 28.0 + nw[blk]*14, 30.0 + nw[blk]*14], axis=-1)
-w_rgh[cs_band] = 136.0
-# Realistic organic concrete bullet spall chips in mid-wall!
-rng_p = np.random.default_rng(771)
-for _ in range(28):
-    px0 = rng_p.integers(24, 488); py0 = rng_p.integers(135, 365)
-    dxp = xx - px0; dyp = yy - py0
-    ang_p = np.arctan2(dyp, dxp)
-    jag = 1.0 + 0.35 * np.sin(ang_p * 5.0 + px0) + 0.22 * np.cos(ang_p * 3.0 - py0)
-    rr2 = (dxp*dxp + dyp*dyp) / (jag * jag)
-    crater = rr2 < 12
-    rim = (rr2 >= 12) & (rr2 < 32)
-    w_alb[crater] *= 0.32
-    w_alb[rim] = np.clip(w_alb[rim] * 1.28, 0, 255)
-    w_hgt[crater] = 0.04
-    w_hgt[rim] = 0.92
-put_tile(512, 1024, w_alb, np.stack([w_ao, w_rgh, w_met], axis=-1), w_hgt)
+# timber trims: sawn bench apron, dark rack frame, crate boards
+a, dep, rg = timber(32, 256, 1, .007, 161, TABLETONES, ring=.022, knots=0, wear=.5, chk=.5); y = grid(32, 256)[1]; a = lumto(a, (96, 58, 36)); a *= (1 + .35 * np.exp(-((y - 2.5) / 1.6) ** 2) - .35 * ss(22, 32, y))[..., None]; put(1024, 1888, a, 246, 140 + rg, 0, dep, .005, 2)
+a, dep, rg = timber(64, 256, 2, .0063, 162, WALLTONES, ring=.026, knots=.4, wear=.8, chk=.7); a = lumto(a, (70, 44, 31)); put(1792, 1792, a, 244, 150 + rg, 0, dep, .006, 2)
+CRATETONES = ((58, 36, 20), (100, 66, 38), (142, 98, 58), (172, 126, 80), (194, 150, 100))
+for k, ox in ((0, 1408), (1, 1536)):
+    oy = 1664 if k == 0 else 1920; a, dep, rg = timber(128, 128, 3, .0022, 163 + k, CRATETONES, ring=.013, knots=.5, wear=1, chk=.6); x, y = grid(128, 128)
+    if k == 0: a = mix(a, (40, 28, 20), stencil(128, 128, "20-X", 64, 64, 4.2) * .72)
+    for bx in (0, 1):
+        d = sdbox(x, y, 0 if bx == 0 else 111, 0, 17 if bx == 0 else 128, 128); b2, _, _ = timber(128, 128, 1, .0022, 167 + k + bx, CRATETONES, ring=.012, knots=0, wear=.6); b2 = np.transpose(b2, (1, 0, 2)); m = ss(-.5, .5, d)[..., None]; a = a * (1 - .4 * ss(-5, 0, d) * (1 - m[..., 0]))[..., None]; a = a * (1 - m) + b2 * .92 * m; dep = dep * (1 - m[..., 0])
+        for ny in (13, 29, 56, 72, 99, 115): a, dep, _ = bolt(a, dep, x, y, 8 if bx == 0 else 120, ny, 2.1, (74, 69, 65), .0022, "nail")
+    put(ox, oy, a, 246, 158 + rg, 0, dep, .0022, 2)
 
-# ==============================================================================
-# TILE 3 (1024, 1024, 512x512): High-Res Anisotropic Weathered Timber Planks!
-# ==============================================================================
-grain_l = value_noise_2d(512, 512, [((8, 128), 0.45), ((4, 48), 0.32), ((2, 16), 0.23)], seed=311)
-grain_w = value_noise_2d(512, 512, [(64, 0.6), (24, 0.4)], seed=312)
-# Warp annual growth rings organically around wood knots!
-knot_warp = np.zeros((512, 512), dtype=np.float32)
-knot_dark = np.ones((512, 512), dtype=np.float32)
-for kx, ky, kr in ((110, 32, 13), (360, 96, 15), (210, 224, 12), (420, 352, 14), (90, 480, 13)):
-    d2 = ((xx - kx)*0.48)**2 + (yy - ky)**2
-    knot_warp += 14.0 * np.exp(-d2 / (kr*kr*2.8))
-    knot_dark *= (1.0 - 0.52 * np.exp(-d2 / (kr*kr*0.65)))
-rings = 0.5 + 0.5 * np.sin((yy * 0.28 + grain_w * 9.5 + grain_l * 4.2 + knot_warp))
-plank_id = yy // 64
-plank_rng = np.array([0.86, 1.03, 0.92, 1.07, 0.89, 1.01, 0.95, 1.05], dtype=np.float32)
-p_tint = plank_rng[plank_id]
-p_gap = ((yy % 64) < 3) | ((yy % 64) > 61)
-v_joint = ((plank_id % 2 == 0) & (np.abs(xx - 256) < 2)) | ((plank_id % 2 == 1) & ((xx < 2) | (xx > 509)))
-wood_v = (0.56 + 0.28 * rings + 0.16 * grain_l) * p_tint * knot_dark
-wd_alb = np.stack([wood_v * 140.0, wood_v * 102.0, wood_v * 68.0], axis=-1)
-wd_hgt = (0.38 + 0.36 * rings + 0.26 * grain_l) * (0.55 + 0.45 * knot_dark)
-# Countersunk steel nails/screws near plank ends
-for p_i in range(8):
-    ny0 = p_i * 64 + 14; ny1 = p_i * 64 + 50
-    nx_list = (18, 240, 272, 494) if p_i % 2 == 0 else (18, 494)
-    for nx0 in nx_list:
-        for ny_c in (ny0, ny1):
-            d2 = (xx - nx0)**2 + (yy - ny_c)**2
-            nail = d2 < 9
-            wd_alb[nail] = np.array([68.0, 70.0, 74.0])
-            wd_hgt[nail] = 0.15
-wd_alb[p_gap | v_joint] *= 0.30
-wd_hgt[p_gap | v_joint] = 0.04
-wd_ao  = np.where(p_gap | v_joint, 85.0, np.clip(222.0 - (1.0 - rings) * 32.0, 120, 255))
-wd_rgh = np.clip(174.0 + (1.0 - grain_l) * 48.0, 135, 232)
-wd_met = np.full((512, 512), 4.0, dtype=np.float32)
-put_tile(1024, 1024, wd_alb, np.stack([wd_ao, wd_rgh, wd_met], axis=-1), wd_hgt)
+# olive ammunition chest: front 256x128, end 128x128, lid 128x64
+OL = (72, 82, 52); x, y = grid(128, 256); a, rg, mt, dep = enamel(128, 256, OL, 171, .34, .2, (52, 46, 30), .9 * np.exp(-edge(128, 256) / 5)); dep = dep + .006
+for d in (sdbox(x, y, 3, 31, 253, 34), ): a = mix(a, (18, 20, 13), ss(-.6, .6, d) * .9); dep = np.maximum(dep, ss(-.6, .6, d) * .014)
+for x0 in (0, 74, 172, 246): a, dep, _ = part(a, dep, sdbox(x, y, x0, 0, x0 + 10, 128, 1), np.array(OL) * .92, 172 + x0)
+for y0 in (0, 119): a, dep, _ = part(a, dep, sdbox(x, y, 0, y0, 256, y0 + 9, 1), np.array(OL) * .95, 180 + y0)
+for x0 in (28, 198):                                                                                               # over-centre latches
+    a, dep, _ = part(a, dep, sdbox(x, y, x0, 18, x0 + 30, 62, 3), (74, 74, 66), 190 + x0); a, dep, m = part(a, dep, sdbox(x, y, x0 + 7, 25, x0 + 23, 55, 3), (108, 106, 96), 191 + x0, .004); mt = np.maximum(mt, m * 140); a = mix(a, (22, 22, 18), ss(-.5, .5, sdbox(x, y, x0 + 11, 44, x0 + 19, 50, 2)))
+for x0 in (98, 150): a, dep, _ = part(a, dep, sdbox(x, y, x0, 44, x0 + 9, 66, 2), (52, 54, 42), 200 + x0)
+a, dep, m = part(a, dep, sdbox(x, y, 100, 54, 157, 64, 4), (44, 45, 38), 204, .004); a = mix(a, (178, 168, 118), stencil(128, 256, "5-56", 128, 92, 3.2) * .62)
+for bx in (5, 79, 177, 251):
+    for by in (10, 26, 44, 60, 78, 96, 116): a, dep, _ = bolt(a, dep, x, y, bx, by, 2.0, (96, 100, 76), .005)
+put(1024, 1536, a, 246, rg + 10, mt, dep, .0023, 3)
+x, y = grid(128, 128); a, rg, mt, dep = enamel(128, 128, OL, 211, .34, .2, (52, 46, 30), .9 * np.exp(-edge(128, 128) / 5)); dep = dep + .006; a = mix(a, (18, 20, 13), ss(-.6, .6, sdbox(x, y, 0, 31, 128, 34)) * .9)
+for x0 in (0, 118): a, dep, _ = part(a, dep, sdbox(x, y, x0, 0, x0 + 10, 128, 1), np.array(OL) * .92, 212 + x0)
+a, dep, _ = part(a, dep, sdbox(x, y, 34, 50, 94, 62, 3), (40, 42, 34), 213); a, dep, _ = part(a, dep, sdbox(x, y, 38, 58, 90, 78, 8) - 0, (30, 31, 27), 214); a = mix(a, np.array(OL) * .7, ss(-.5, .5, sdbox(x, y, 46, 62, 82, 71, 4))); put(1536, 1792, a, 246, rg + 10, mt, dep, .0030, 3)
+x, y = grid(64, 128); a, rg, mt, dep = enamel(64, 128, np.array(OL) * 1.06, 221, .40, .15, (52, 46, 30), .9 * np.exp(-edge(64, 128) / 4))
+for x0 in (34, 90): a, dep, _ = part(a, dep, sdbox(x, y, x0, 0, x0 + 6, 64, 1), np.array(OL) * .96, 222 + x0)
+put(1792, 1856, a, 246, rg + 10, mt, dep, .0046, 3)
+# stackable green ammunition crate 256x128: pressed panel, yellow lot stripe, carrying slot
+GR = (56, 68, 44); x, y = grid(128, 256); a, rg, mt, dep = enamel(128, 256, GR, 231, .40, .1, (30, 36, 24), 1.0 * np.exp(-edge(128, 256) / 5)); d = sdbox(x, y, 13, 11, 243, 117, 7); a = a * (1 - .55 * np.exp(-((d - 1.0) / 1.5) ** 2) + .30 * np.exp(-((d + 2.0) / 1.3) ** 2))[..., None]; dep = dep + ss(0, 3, d) * .007
+for yy_ in (58, 78, 98): r_ = sdbox(x, y, 26, yy_ - 3.5, 230, yy_ + 3.5, 3.5); a = bevel(a, r_, 2.2, .34, .40); dep = dep - ss(-1, 2, r_) * .004
+a, dep, m = part(a, dep, sdbox(x, y, 48, 17, 202, 33, 3), (222, 172, 34), 233, .001, 1.5, .05); a = mix(a, (24, 24, 22), stencil(128, 256, "M80-762", 125, 25, 2.0) * .9)
+for bx in (20, 236):
+    for by in (18, 110): a, dep, _ = bolt(a, dep, x, y, bx, by, 4.4, (72, 92, 62), .006, "dome", 1.3)
+put(1024, 1664, a, 246, rg + 6, mt, dep, .0022, 3)
+# aluminium flight case: front 256x128, end 128x128, lid 128x64
+def alu(h, w, seed, ribs):
+    x, y = grid(h, w); t = (x / w * ribs) % 1; br = spec(h, w, .9, seed, 1, 26); a = np.array([150, 149, 147], np.float32) * (1 + .035 * br + .05 * spec(h, w, 2.4, seed + 1))[..., None] * (1 - .30 * np.exp(-((t - .5) / .06) ** 2) + .12 * np.exp(-((t - .60) / .04) ** 2))[..., None]; a = mix(a, (92, 90, 88), walk(h, w, 26, 36, seed + 2, .06) * .5); return a, np.exp(-((t - .5) / .07) ** 2) * .003 + .004
+x, y = grid(128, 256); a, dep = alu(128, 256, 241, 9)
+for d in (sdbox(x, y, 0, 0, 256, 11), sdbox(x, y, 0, 117, 256, 128), sdbox(x, y, 0, 0, 11, 128), sdbox(x, y, 245, 0, 256, 128), sdbox(x, y, 0, 31, 256, 41)): a, dep, _ = part(a, dep, d, (164, 163, 160), 243)
+a = mix(a, (24, 24, 26), ss(-.5, .5, sdbox(x, y, 0, 35.3, 256, 36.7))); mt = Z((128, 256))
+for x0 in (44, 180): a, dep, m = part(a, dep, sdbox(x, y, x0, 16, x0 + 32, 72, 4), (40, 40, 43), 244 + x0); mt = mt * (1 - m); a, dep, _ = part(a, dep, sdbox(x, y, x0 + 7, 22, x0 + 25, 44, 3), (150, 149, 146), 245 + x0, .003); a, dep, _ = part(a, dep, sdbox(x, y, x0 + 9, 48, x0 + 23, 66, 3), (112, 111, 110), 246 + x0, .003); a = mix(a, (18, 18, 20), disc(x, y, x0 + 16, 57, 2.6))
+a, dep, m = part(a, dep, sdbox(x, y, 100, 50, 156, 63, 5), (30, 30, 33), 250); mt = mt * (1 - m)
+for bx in (5.5, 250.5):
+    for by in (5.5, 122.5): a, dep, _ = bolt(a, dep, x, y, bx, by, 9, (170, 169, 166), .007, "dome")
+put(1280, 1536, a, 246, 92, mt, dep, .0018, 3)
+x, y = grid(128, 128); a, dep = alu(128, 128, 255, 5)
+for d in (sdbox(x, y, 0, 0, 128, 11), sdbox(x, y, 0, 117, 128, 128), sdbox(x, y, 0, 0, 11, 128), sdbox(x, y, 117, 0, 128, 128), sdbox(x, y, 0, 31, 128, 41)): a, dep, _ = part(a, dep, d, (164, 163, 160), 256)
+a, dep, _ = part(a, dep, sdbox(x, y, 40, 56, 88, 80, 6), (34, 34, 37), 257); put(1664, 1792, a, 246, 92, 0, dep, .0027, 3)
+a, dep = alu(64, 128, 258, 5); x, y = grid(64, 128); a, dep, _ = part(a, dep, 5 - edge(64, 128) + 0, (164, 163, 160), 259); put(1920, 1856, a, 246, 92, 0, dep, .0036, 3)
 
-# ==============================================================================
-# TILE 4 (1536, 1024, 512x512 -> 4x 256x256): Tires, Sandbags, Cinderblock, Steel+HDR LED!
-# ==============================================================================
-y2, x2 = np.mgrid[0:256, 0:256]
+# steel drum 256x256: blue shell, oxide-red band, two rolling hoops, dents and heavy chipping
+x, y = grid(256, 256); hoop = np.maximum(np.exp(-((y - 86) / 4.5) ** 2), np.exp(-((y - 170) / 4.5) ** 2)); lipm = np.exp(-(np.minimum(y, 256 - y) / 4) ** 2); wh = 1.5 * hoop + 1.3 * lipm + .5 * ss(150, 256, y)
+b1, r1, m1, d1 = enamel(256, 256, (34, 74, 116), 261, .62, .9, (128, 116, 104), wh); b2, r2, m2, d2 = enamel(256, 256, (150, 54, 32), 266, .52, .95, (92, 52, 38), wh); q = ss(-1.5, 1.5, np.minimum(y - 88, 168 - y) + 1.2 * spec(256, 256, 1.2, 269))[..., None]
+a = b1 * (1 - q) + b2 * q; q = q[..., 0]; a *= (1 + .26 * np.exp(-((np.minimum(np.abs(y - 82), np.abs(y - 166))) / 2.2) ** 2) - .40 * np.exp(-((np.minimum(np.abs(y - 92.5), np.abs(y - 176.5))) / 2.6) ** 2))[..., None]
+a = mix(a, (206, 200, 184), stencil(256, 256, "RX-20", 60, 128, 5) * .75 + stencil(256, 256, "RX-20", 188, 128, 5) * .75); a *= (1 - .45 * ss(214, 256, y))[..., None]; put(0, 1792, a, 246, r1 * (1 - q) + r2 * q + 16, m1 * (1 - q) + m2 * q, (d1 * (1 - q) + d2 * q) + .004 * (1 - hoop), .0045, 3)
+# propane bottle 256x256: brass valve collar, red shell, hazard band, flame placard, weld seam
+a, rg, mt, dep = enamel(256, 256, (176, 24, 20), 271, .30, .35, (70, 26, 20), 1.0 * np.exp(-((y - 240) / 9) ** 2)); br = 1 - ss(28, 31, y); bs = np.array([196, 158, 88], np.float32) * (1 + .05 * spec(256, 256, .9, 275, 26, 1) - .25 * (np.sin(y * 1.3) > .55))[..., None]
+a = a * (1 - br[..., None]) + bs * br[..., None]; a *= (1 - .45 * np.exp(-((y - 32) / 2.4) ** 2))[..., None]; hz = boxm(x, y, -9, 84, 999, 118); st = ((x + y) % 32) < 16; hzc = np.where(st[..., None], np.array([222, 166, 26]), np.array([22, 21, 21])).astype(np.float32) * (1 + .05 * spec(256, 256, 1.6, 276))[..., None]; nk = ss(1.8, 1.95, spec(256, 256, 2.0, 277, lo=.015)); a = a * (1 - (hz * (1 - nk))[..., None]) + hzc * (hz * (1 - nk))[..., None]
+a *= (1 - .30 * np.exp(-((np.minimum(np.abs(y - 82.5), np.abs(y - 119.5))) / 1.4) ** 2))[..., None]; wd = np.exp(-((y - 206) / 2.2) ** 2); a *= (1 + .16 * wd - .20 * np.exp(-((y - 211) / 2) ** 2))[..., None]
+for cx in (64, 192):
+    d = 27 - (np.abs(x - cx) + np.abs(y - 160)); a = mix(a, (226, 220, 208), ss(-.6, .6, d)); a = mix(a, (178, 26, 22), ss(-.6, .6, d - 3.5)); fl = np.maximum(disc(x, y, cx, 165, 7.0), ss(-.6, .6, (170 - np.abs(x - cx) * 3.4 - 12) - (170 - y) * 0 - (160 - y) * 0 - 141 + (y - 143) * 1.0) * (y > 143) * (y < 166) * (np.abs(x - cx) < (y - 143) * .34 + .4)); fl = fl * (1 - disc(x, y, cx, 167, 3.0)); a = mix(a, (240, 234, 222), fl)
+put(256, 1792, a, 248, np.where(br > .5, 74, rg - 32), br * 255 + mt * (1 - br), dep, .0036, 3)
+# drinks can 256x128: red shell, white wave and lettering, bare rims
+x, y = grid(128, 256); a = np.array([176, 18, 22], np.float32) * (1 + .03 * spec(128, 256, 1.8, 281) + .16 * ss(20, 100, y) - .08)[..., None]; wave = 74 + 13 * np.sin(x / 128 * 2 * np.pi + .6); d = 6.5 + 3.4 * np.sin(x / 128 * 2 * np.pi - .5) - np.abs(y - wave); a = mix(a, (230, 228, 224), ss(-.6, .6, d)); a = mix(a, (196, 198, 202), ss(-.6, .6, 1.4 - np.abs(y - wave - 14)))
+for cx in (40, 168): a = mix(a, (236, 234, 230), stencil(128, 256, "RAX", cx + 8, 48, 5.0, False))
+rim = np.maximum(1 - ss(20, 23, y), ss(118, 121, y)); al = np.array([172, 174, 178], np.float32) * (1 + .05 * spec(128, 256, .8, 282, 30, 1) + .16 * np.sin(y * .9) * (y < 24))[..., None]; a = a * (1 - rim[..., None]) + al * rim[..., None]; a *= (1 - .35 * np.exp(-((y - 21.5) / 1.3) ** 2) - .30 * np.exp(-((y - 119.5) / 1.2) ** 2))[..., None]
+for cx, w_ in ((104, 1), (232, 1)):
+    for i, q in enumerate((2, 1, 3, 1, 2, 2, 1, 1, 3, 1, 2)): a = mix(a, (232, 232, 230) if i % 2 else (18, 18, 20), boxm(x, y, cx - 9 + i * 1.7, 96, cx - 9 + (i + 1) * 1.7, 110, .3))
+put(512, 1792, a, 250, 58 - rim * 6, rim * 255, 0, .003, 3)
+# terracotta 256x128: thrown rings, lime bloom, damp foot
+sx = lambda s, b=1.6, **k_: spec(128, 256, b, s, **k_); tr = np.sin(y * .85 + .8 * sx(291, 2.4, ax=8)) * .5 + np.sin(y * 2.1) * .3; a = np.array([158, 78, 46], np.float32) * (1 + .06 * sx(292, 2.4) + .035 * sx(293, .7) + .030 * tr)[..., None]; a = mix(a, (204, 168, 140), ss(.7, 2.2, sx(294, 2.0) + .8 * ss(60, 128, y)) * .42); a = mix(a, (88, 44, 30), ss(1.1, 2.2, sx(295, 2.2)) * .35)
+lip = ss(30, 33, y) * (1 - ss(36, 46, y)); a *= (1 - .38 * lip + .10 * (y < 31))[..., None]; pt = specks(128, 256, 200, .4, 1.5, 296); a = mix(a, (80, 40, 28), pt * .6); put(1792, 1536, a, 246, 186, 0, pt * .0015 + .001 * (tr < -.4), .003, 1)
+# porcelain jar 256x256: cobalt peony scroll between banded borders, craquelure, iron-brown mouth
+x, y = grid(256, 256); wh = np.array([172, 168, 158], np.float32) * (1 + .025 * spec(256, 256, 2.5, 301))[..., None]; ink = Z((256, 256)); U = lambda c: (x - c + 128) % 256 - 128
+def flower(cx, cy, R, ph):
+    global ink
+    dx, dy = U(cx), y - cy; r, t = np.hypot(dx, dy), np.arctan2(dy, dx) + ph
+    for k, (n, rr, w_) in enumerate(((8, R, .30), (6, R * .66, .34), (5, R * .36, .5))): pet = rr * (.80 + .20 * np.abs(np.cos(t * n / 2))); ink = np.maximum(ink * (1 - ss(-.8, .8, pet - r)), ss(-.8, .8, pet - r) * (.30 + .45 * ss(pet * (1 - w_), pet, r) + .35 * np.exp(-((pet - r - .8) / 1.0) ** 2) + .25 * (np.abs(np.sin(t * n / 2)) < .14)))
+    ink = np.maximum(ink, disc(x, y, cx % 256, cy, R * .14))
+def leaf(cx, cy, L, a_):
+    global ink
+    dx, dy = U(cx), y - cy; u = dx * math.cos(a_) + dy * math.sin(a_); v = -dx * math.sin(a_) + dy * math.cos(a_); w_ = L * .30 * np.clip(np.sin(np.clip(u / L, 0, 1) * math.pi), 0, 1) ** .8; m = ss(-.6, .6, w_ - np.abs(v)) * (u > 0) * (u < L); ink = np.maximum(ink, m * (.62 + .3 * ss(0, L * .3, np.abs(v)) - .45 * np.exp(-(v / .7) ** 2)))
+for i in range(4):
+    cx = 32 + i * 64; cy = 130 + (14 if i % 2 else -12); st = np.exp(-((y - (131 + 26 * np.sin((x - 32) / 64 * math.pi))) / 1.3) ** 2); ink = np.maximum(ink, st * .8)
+    for q in range(5): leaf(cx + 25 * math.cos(q * 1.257 + i), cy + 25 * math.sin(q * 1.257 + i), 19, q * 1.257 + i + .5)
+    flower(cx, cy, 21, i * .7); leaf(cx + 32, cy + 34, 15, 1.2); leaf(cx + 32, cy + 34, 15, 2.4); leaf(cx + 32, cy - 40, 14, -1.4)
+for y0, y1 in ((52, 70), (196, 214)):
+    b_ = boxm(x, y, -9, y0, 999, y1); ln = np.maximum(ringm(x, y, 0, 0, -1, 0) * 0, np.maximum(np.exp(-((y - y0) / 1.1) ** 2), np.exp(-((y - y1) / 1.1) ** 2))); t = (x % 16) - 8; sc_ = ss(-.7, .7, 1.3 - np.abs(np.hypot(t, y - y1 + 2) - 8)) + ss(-.7, .7, 1.2 - np.abs(np.hypot(t, y - y1 + 2) - 4)); ink = np.maximum(ink * (1 - b_), np.maximum(ln, b_ * np.clip(sc_, 0, 1) * .85))
+t = (x % 21.333) - 10.667; pt = ss(-.7, .7, 7.6 * np.sqrt(np.clip(1 - (238 - y) / 22, 0, 1)) - np.abs(t)) * (y > 216) * (y < 240); ink = np.maximum(ink, pt * .55 + .4 * np.exp(-((np.abs(t) - 7.4 * np.sqrt(np.clip(1 - (238 - y) / 22, 0, 1))) / 1) ** 2) * (y > 216) * (y < 240))
+ink = np.clip(blur(ink, .55, .55), 0, 1) * (.90 + .10 * spec(256, 256, 1.8, 303)); cob = np.array([38, 58, 142], np.float32) * (1 - .45 * ink)[..., None] + np.array([10, 16, 54]) * .45 * ink[..., None]; a = wh * (1 - np.clip(ink * 1.05, 0, 1)[..., None]) + cob * np.clip(ink * 1.05, 0, 1)[..., None]
+crz = 1 - ss(.02, .07, np.abs(spec(256, 256, 2.2, 304, lo=.02))); a = mix(a, (170, 158, 138), crz * .16); bn = np.clip(1 - ss(26, 40, y + 4 * spec(256, 256, 2, 305)) + ss(244, 250, y), 0, 1); a = a * (1 - bn[..., None]) + np.array([104, 66, 38], np.float32) * (1 + .12 * spec(256, 256, 1.8, 306))[..., None] * bn[..., None]; put(1536, 1536, a, 248, 78 + 50 * bn, 0, 0, .003, 0)
 
-# 4A (1536, 1024, 256x256): Vulcanized Rubber Tire Berm Bullet Trap
-ntire = value_noise_2d(256, 256, [(16, 0.5), (4, 0.5)], seed=401)
-chev = np.sin((y2 * 0.24 + np.abs((x2 % 64) - 32) * 0.22))
-lug = (chev > -0.15) & ((x2 % 64) > 3) & ((x2 % 64) < 60)
-tr_base = np.where(lug, 30.0 + ntire * 16.0, 48.0 + ntire * 22.0) # dusty range dirt in grooves!
-tr_alb = np.stack([tr_base * 1.05, tr_base * 0.99, tr_base * 0.92], axis=-1)
-tr_ao  = np.where(lug, 224.0, 115.0)
-tr_rgh = np.where(lug, 168.0 + ntire * 32.0, 232.0)
-tr_met = np.full((256, 256), 4.0, dtype=np.float32)
-tr_hgt = np.where(lug, 0.85 + ntire * 0.15, 0.15 + ntire * 0.10)
-put_tile(1536, 1024, tr_alb, np.stack([tr_ao, tr_rgh, tr_met], axis=-1), tr_hgt)
+def lead(t, k):
+    """Ragged outline of the paint a bullet knocks off / the lead it leaves: a different star every time."""
+    q = np.random.default_rng(900 + int(k) * 7).uniform(0, 6.28, 5); return .86 + .16 * np.sin(2 * t + q[0]) + .13 * np.sin(3 * t + q[1]) + .11 * np.sin(5 * t + q[2]) + .12 * np.sin(9 * t + q[3]) + .10 * np.sin(17 * t + q[4])
+# reactive targets: rail board 256x256, hanging gongs 128x128, rack plate 128x128
+x, y = grid(256, 256); a, rg, mt, dep = enamel(256, 256, (204, 194, 176), 311, .36, .5, (120, 104, 88), 1.0 * np.exp(-edge(256, 256) / 6)); a = bullseye(a, x, y, 128, 128, 100, ((1, NAVY), (.86, CREAM), (.80, NAVY), (.62, CREAM), (.44, NAVY), (.36, CREAM), (.26, RED), (.09, CREAM)))
+hp = [(104, 70), (171, 118), (92, 158), (150, 176), (135, 104), (122, 139), (200, 84)]; spl = np.zeros_like(x)
+for i, (cx, cy) in enumerate(hp): d = np.hypot(x - cx, y - cy); t = np.arctan2(y - cy, x - cx); spl = np.maximum(spl, ss(-.8, .8, 6.2 * lead(t, i) - d))
+a = a * (1 - spl[..., None] * .92) + np.array([112, 110, 108], np.float32) * (1 + .22 * spec(256, 256, 1, 312))[..., None] * spl[..., None] * .92
+dep = dep + .0025 * (1 - spl)
+for i, (cx, cy) in enumerate(hp): a, dep = crater(a, dep, x, y, cx, cy, 3.0, .007, .0022, 1, (50, 48, 47), .15, i)
+for cx in (17, 239):
+    for cy in (17, 239): a, dep, _ = bolt(a, dep, x, y, cx, cy, 6.0, (132, 129, 124), .006, "slot", 1.45)
+a = bevel(a, edge(256, 256), 3, .3, .35); put(0, 1536, a, 246, rg + 24, np.maximum(mt, spl * 120), dep, .0023, 3)
+x, y = grid(128, 128); r = np.hypot(x - 64, y - 64)
+for ox, col, seed in ((768, (178, 34, 30), 321), (896, (206, 196, 178), 326)):
+    a, rg, mt, dep = enamel(128, 128, col, seed, .42, .35, (92, 70, 58), 1.0 * np.exp(-np.abs(r - 60) / 4)); 
+    if ox == 896: a = bullseye(a, x, y, 64, 64, 30, ((1, NAVY), (.80, CREAM), (.52, RED), (.18, CREAM)))
+    else: a = mix(a, (206, 196, 178), ringm(x, y, 64, 64, 22, 1.6) * .75)
+    rr_ = np.random.default_rng(seed)
+    for i in range(9): cx, cy = 64 + rr_.normal() * 22, 64 + rr_.normal() * 22; t = np.arctan2(y - cy, x - cx); s_ = ss(-.7, .7, 4.8 * lead(t, i) - np.hypot(x - cx, y - cy)); a = a * (1 - s_[..., None] * .9) + np.array([124, 122, 120], np.float32) * (1 + .15 * spec(128, 128, 1, seed + 2))[..., None] * s_[..., None] * .9; dep = dep * (1 - s_) + .001 * s_; a, dep = crater(a, dep, x, y, cx, cy, 2.2, .006, .001, 1, (54, 52, 51), .15, i); mt = np.maximum(mt, s_ * 130)
+    for q in range(6): cx, cy = 64 + 49 * math.cos(q * 1.0472 + .26), 64 + 49 * math.sin(q * 1.0472 + .26); a, dep, _ = bolt(a, dep, x, y, cx, cy, 3.6, (124, 122, 118), .006, "hex", 1.35)
+    a *= (1 - .5 * ss(59, 63, r))[..., None]; put(ox, 1536, a, 246, rg + 6, mt, dep, .002, 3)
+for ox, col, seed in ((768, (172, 30, 28), 331), (896, (204, 194, 176), 336)):                                       # wheel discs: rolled rim, spokes' bolts, strikes
+    a, rg, mt, dep = enamel(128, 128, col, seed, .30, .3, (92, 70, 58), 1.1 * np.exp(-np.abs(r - 61) / 3)); rr_ = np.random.default_rng(seed); rm = np.exp(-((r - 56) / 3.2) ** 2); dep = .005 * (1 - rm) + dep; a *= (1 - .30 * np.exp(-((r - 50.5) / 1.6) ** 2))[..., None]
+    for i, (cx, cy) in enumerate(((52, 47), (83, 60), (60, 88))): t = np.arctan2(y - cy, x - cx); s_ = ss(-.7, .7, 5.0 * lead(t, i) - np.hypot(x - cx, y - cy)); a = a * (1 - s_[..., None] * .9) + np.array([124, 122, 120], np.float32) * s_[..., None] * .9; a, dep = crater(a, dep, x, y, cx, cy, 2.3, .010, .0015, 1, (54, 52, 51), .15, i); mt = np.maximum(mt, s_ * 130)
+    for q in range(6): a, dep, m = bolt(a, dep, x, y, 64 + 45 * math.cos(q * 1.0472 + .5), 64 + 45 * math.sin(q * 1.0472 + .5), 2.9, (124, 122, 118), .011, "hex", 1.4)
+    a *= (1 - .5 * ss(60, 63.5, r))[..., None]; put(ox, 1664, a, 246, rg + 4, mt, dep, .0025, 3)
+a, rg, mt, dep = enamel(128, 128, (150, 146, 140), 341, .5, .15, (104, 98, 92), .8 * np.exp(-edge(128, 128) / 4)); rr_ = np.random.default_rng(342)
+for i in range(9):                                                                                                  # bare steel around a dent, grey lead fanned out over the paint
+    cx, cy = rr_.uniform(20, 108), rr_.uniform(26, 108); t = np.arctan2((y - cy) * 1.95, x - cx); d = np.hypot(x - cx, (y - cy) * 1.95); le = lead(t, 40 + i); a = mix(a, (84, 83, 84), np.exp(-(d / (9.5 * le)) ** 2) * (.34 + .16 * np.sin(23 * t + i)))
+    s_ = ss(-.6, .6, 4.3 * le - d); a = mix(a, (150, 149, 147), s_ * .8); a, dep = crater(a, dep, x, y, cx, cy, 2.6, .0045, .0010, 1.95, (74, 72, 71), .15, i)
+for cx in (12, 116):
+    for cy in (7, 121): a, dep, _ = bolt(a, dep, x, y, cx, cy, 5.2, (120, 117, 112), .010, "hex", 1.45, 1.95)
+put(512, 1920, a, 246, rg, 0, dep, .0045, 3)
 
-# 4B (1792, 1024, 256x256): Stacked Woven Burlap Sandbags
-nbur = value_noise_2d(256, 256, [(32, 0.45), (8, 0.35), (2, 0.20)], seed=402)
-bag_row = y2 // 64
-bx_sh = (x2 + (bag_row % 2) * 64) % 128
-by_loc = (y2 % 64) / 64.0
-bx_loc = bx_sh / 128.0
-bulge = np.sin(bx_loc * math.pi) ** 0.55 * np.sin(by_loc * math.pi) ** 0.55
-weave = 0.5 + 0.25 * np.sin(x2 * 1.55) + 0.25 * np.sin(y2 * 1.55)
-sb_v = (0.48 + 0.44 * bulge) * (0.85 + 0.15 * weave) * (0.86 + 0.28 * nbur)
-sb_alb = np.stack([sb_v * 158.0, sb_v * 142.0, sb_v * 108.0], axis=-1)
-sb_ao  = np.clip(95.0 + bulge * 155.0, 80, 255)
-sb_rgh = np.clip(218.0 + (1.0 - weave) * 28.0, 195, 248)
-sb_met = np.zeros((256, 256), dtype=np.float32)
-sb_hgt = bulge * 0.80 + weave * 0.20
-put_tile(1792, 1024, sb_alb, np.stack([sb_ao, sb_rgh, sb_met], axis=-1), sb_hgt)
+# machinery: conveyor side rail 256x64 (repeats every 1.6 m), trolley 128x128, gear motor 128x128, trolley rail 256x32
+x, y = grid(64, 256); br = spec(64, 256, .9, 351, 60, 1); a = np.array([134, 138, 144], np.float32) * (1 + .018 * br + .05 * spec(64, 256, 2.4, 352))[..., None]; dep = Fu((64, 256), .004); mt = Z((64, 256))
+for y0, y1, c in ((0, 9, 158), (55, 64, 146)): a, dep, _ = part(a, dep, sdbox(x, y, -4, y0, 260, y1, 1), (c, c + 3, c + 7), 353 + y0)
+a = mix(a, (30, 31, 34), ss(-.5, .5, sdbox(x, y, -4, 11, 260, 14)) * .85)
+for x0 in (0, 128): a = mix(a, (34, 35, 38), boxm(x, y, x0 - .8, 14, x0 + .9, 55)); [a := bolt(a, dep, x, y, x0 + bx, by, 3.0, (112, 114, 118), .006, "hex", 1.3)[0] for bx in (7, 121) for by in (21, 48)]
+a, dep, m = part(a, dep, sdbox(x, y, 20, 19, 74, 50, 3), (30, 32, 36), 357); mt *= (1 - m); a = mix(a, (70, 255, 110), disc(x, y, 31, 34, 4.4)); a = mix(a, (188, 34, 28), disc(x, y, 47, 34, 4.6)); a = mix(a, (210, 160, 30), disc(x, y, 62, 34, 4.0)); s = ((x + y) % 14) < 7; h_ = boxm(x, y, 146, 22, 200, 46); a = a * (1 - h_[..., None]) + np.where(s[..., None], np.array([206, 152, 24]), np.array([24, 24, 25])) * h_[..., None]
+sl = np.maximum.reduce([ss(-.5, .5, sdbox(x, y, 88 + i * 7, 22, 91 + i * 7, 47, 1.5)) for i in range(5)] + [ss(-.5, .5, sdbox(x, y, 214 + i * 7, 22, 217 + i * 7, 47, 1.5)) for i in range(5)]); a = mix(a, (22, 23, 26), sl * .92); dep = np.maximum(dep, sl * .010); put(1024, 1792, a, 246, 92 + 5 * br, mt, dep, .0065, 0)
+x, y = grid(128, 128); a, rg, mt, dep = enamel(128, 128, (208, 148, 22), 361, .52, .3, (96, 70, 34), 1.0 * np.exp(-edge(128, 128) / 5)); dep = dep + .004
+a, dep, m = part(a, dep, sdbox(x, y, 22, 44, 106, 108, 5), (40, 41, 45), 362); a, dep, _ = part(a, dep, sdbox(x, y, 30, 52, 98, 82, 3), (70, 72, 78), 363, .002)
+for i in range(5): sl = ss(-.5, .5, sdbox(x, y, 35 + i * 12, 57, 41 + i * 12, 77, 2)); a = mix(a, (14, 14, 16), sl); dep = np.maximum(dep, sl * .010)
+for i, c in enumerate(((196, 36, 30), (90, 96, 104), (90, 96, 104))): a, dep, _ = bolt(a, dep, x, y, 42 + i * 22, 95, 4.8, c, .008, "dome", 1.25)
+for cx in (12, 116):
+    for cy in (14, 64, 114): a, dep, _ = bolt(a, dep, x, y, cx, cy, 4.6, (120, 117, 110), .010, "hex", 1.4)
+a = mix(a, (28, 27, 24), stencil(128, 128, "T-02", 64, 22, 3.6) * .85); put(1024, 1920, a, 246, rg + 4, mt, dep, .0034, 3)
+a, rg, mt, dep = enamel(128, 128, (96, 100, 108), 371, .40, .2, (60, 52, 46), .9 * np.exp(-edge(128, 128) / 5)); r = np.hypot(x - 64, y - 66); a, dep, _ = part(a, dep, 50 - r, (70, 73, 80), 372); a, dep, _ = part(a, dep, 43 - r, (46, 48, 54), 373)
+for i in range(5): rv = 14 + i * 6; g_ = np.exp(-((r - rv) / 1.5) ** 2); a *= (1 - .75 * g_)[..., None]; a *= (1 + .35 * np.exp(-((r - rv - 2.6) / 1.0) ** 2))[..., None]; dep = np.maximum(dep, g_ * .008)
+a, dep, _ = part(a, dep, 9 - r, (124, 126, 130), 374); a = mix(a, (36, 36, 40), disc(x, y, 64, 66, 3))
+for q in range(8): a, dep, _ = bolt(a, dep, x, y, 64 + 46.5 * math.cos(q * .7854 + .39), 66 + 46.5 * math.sin(q * .7854 + .39), 3.2, (142, 142, 144), .009, "hex")
+a, dep, _ = part(a, dep, sdbox(x, y, 84, 6, 122, 20, 2), (214, 206, 188), 383, .003); a = mix(a, (40, 40, 42), stencil(128, 128, "4-6", 103, 13, 2.0)); put(1152, 1920, a, 246, rg - 6, np.maximum(mt, 50), dep, .0045, 3)
+x, y = grid(32, 256); a = np.array([128, 131, 138], np.float32) * (1 + .05 * spec(32, 256, .8, 391, 40, 1) + .16 * np.exp(-((y - 10) / 6) ** 2) - .38 * ss(20, 31, y))[..., None]; a = mix(a, (84, 74, 66), ss(1.2, 2.4, spec(32, 256, 2, 392, 3, 1)) * .3); put(1024, 1856, a, 246, 66, 255, 0, .007, 3)
 
-# 4C (1536, 1280, 256x256): Concrete Cinderblock & Tactical Cover Barrier
-ncb = value_noise_2d(256, 256, [(32, 0.38), (12, 0.32), (4, 0.18), (2, 0.12)], seed=403)
-cb_row = y2 // 64
-cb_bx  = (x2 + (cb_row % 2) * 64) % 128
-mortar = ((y2 % 64) < 4) | (cb_bx < 4)
-cb_v = np.where(mortar, 52.0 + ncb * 16.0, 96.0 + ncb * 44.0)
-cb_alb = np.stack([cb_v * 0.99, cb_v * 0.99, cb_v * 1.01], axis=-1)
-cb_ao  = np.where(mortar, 105.0, np.clip(226.0 - (1.0 - ncb) * 38.0, 120, 255))
-cb_rgh = np.clip(202.0 + (1.0 - ncb) * 40.0, 170, 245)
-cb_met = np.full((256, 256), 6.0, dtype=np.float32)
-cb_hgt = np.where(mortar, 0.12, 0.65 + ncb * 0.35)
-# Sleek tactical hazard trim along top edge (y=8..26) for cover barriers
-c_band = (y2 >= 8) & (y2 <= 26)
-c_diag = ((x2 + y2) // 16) % 2 == 0
-cb_alb[c_band & c_diag]  = np.array([204.0, 152.0, 26.0])
-cb_alb[c_band & ~c_diag] = np.array([28.0, 30.0, 32.0])
-cb_rgh[c_band] = 132.0
-put_tile(1536, 1280, cb_alb, np.stack([cb_ao, cb_rgh, cb_met], axis=-1), cb_hgt)
+# drum lid 128x128: rolled rim, stamped ring, two bungs; plywood target back 128x128; crate lid and end 128x64; wheel spoke 128x32; hub flange 64x64
+x, y = grid(128, 128); r = np.hypot(x - 64, y - 64); a, rg, mt, dep = enamel(128, 128, (34, 74, 116), 401, .58, .9, (128, 116, 104), 1.2 * np.exp(-np.abs(r - 59) / 4)); st = np.exp(-((r - 40) / 2.0) ** 2); dep = dep + .006 * (1 - ss(54, 58, r)) - .004 * st; a *= (1 - .35 * np.exp(-((r - 55) / 1.8) ** 2) - .16 * np.exp(-((r - 43.5) / 1.4) ** 2))[..., None]; a *= (1 - .25 * ss(.9, 2.1, spec(128, 128, 2.6, 404)))[..., None]
+a, dep, _ = bolt(a, dep, x, y, 64, 34, 8.5, (30, 62, 98), .010, "hex", 1.25); a, dep, _ = bolt(a, dep, x, y, 86, 84, 5.0, (96, 94, 92), .008, "hex", 1.3); put(1024, 768, a, 246, rg + 12, mt, np.maximum(dep, 0), .0036, 3)
+a, dep, rg = timber(128, 128, 1, .0050, 411, ((96, 66, 42), (128, 92, 60), (150, 112, 76), (168, 130, 92)), ring=.045, knots=.9, wear=.5, chk=.5); dep = dep + .006
+for d in (sdbox(x, y, 0, 0, 128, 12), sdbox(x, y, 0, 116, 128, 128), sdbox(x, y, 0, 0, 12, 128), sdbox(x, y, 116, 0, 128, 128), sdbox(x, y, 12, 58, 116, 70)): a, dep, _ = part(a, dep, d, (122, 84, 52), 412, .004, 3.0, .10)
+for cx in (6, 34, 64, 94, 122):
+    for cy in (6, 64, 122): a, dep, _ = bolt(a, dep, x, y, cx, cy, 2.4, (120, 116, 108), .004, "cross")
+a = mix(a, (48, 40, 34), stencil(128, 128, "R-3", 64, 36, 4.0) * .55); put(1152, 768, a, 246, 176 + rg, 0, np.maximum(dep, 0), .0040, 2)
+x, y = grid(64, 128); a, rg, mt, dep = enamel(64, 128, GR, 421, .44, .1, (30, 36, 24), 1.0 * np.exp(-edge(64, 128) / 4)); d = sdbox(x, y, 8, 6, 120, 58, 5); a = a * (1 - .35 * np.exp(-((d - 1) / 1.4) ** 2))[..., None]; dep = dep + ss(0, 3, d) * .006
+for x0 in (30, 54, 78): r_ = sdbox(x, y, x0, 14, x0 + 18, 50, 6); a = bevel(a, r_, 2.0, .16, .20); dep = dep - ss(-1, 2.5, r_) * .005
+for cx in (14, 114):
+    for cy in (12, 52): a, dep, _ = bolt(a, dep, x, y, cx, cy, 2.6, (74, 92, 62), .006, "dome", 1.3)
+put(1024, 896, a, 246, rg + 6, mt, np.maximum(dep, 0), .0044, 3)
+a, rg, mt, dep = enamel(64, 128, GR, 431, .42, .1, (30, 36, 24), 1.0 * np.exp(-edge(64, 128) / 4)); d = sdbox(x, y, 6, 5, 122, 59, 5); a = a * (1 - .35 * np.exp(-((d - 1) / 1.4) ** 2))[..., None]; dep = dep + ss(0, 3, d) * .006
+d = sdbox(x, y, 40, 16, 88, 36, 6); a = a * (1 - .72 * ss(-.8, 2.5, d))[..., None]; dep = dep + ss(-.5, 3, d) * .016; a, dep, _ = part(a, dep, sdbox(x, y, 37, 19, 91, 25, 3), (58, 60, 54), 432, .004); r_ = sdbox(x, y, 16, 44, 112, 51, 3.5); a = bevel(a, r_, 2.0, .16, .20); dep = dep - ss(-1, 2, r_) * .004
+for cx in (13, 115):
+    for cy in (12, 52): a, dep, _ = bolt(a, dep, x, y, cx, cy, 2.4, (74, 92, 62), .006, "dome", 1.3)
+put(1152, 896, a, 246, rg + 6, mt, np.maximum(dep, 0), .0032, 3)
+x, y = grid(32, 128); a, rg, mt, dep = enamel(32, 128, (196, 182, 160), 441, .46, .6, (104, 78, 60), 1.0 * np.exp(-edge(32, 128) / 3)); r_ = sdbox(x, y, 10, 11, 118, 21, 5); dep = dep + ss(-1, 2, r_) * .005; a *= (1 - .22 * np.exp(-((r_ - .5) / 1.3) ** 2))[..., None]
+for cx in (5, 123): a, dep, _ = bolt(a, dep, x, y, cx, 16, 3.0, (120, 116, 110), .007, "hex", 1.3)
+put(1024, 960, a, 246, rg + 10, mt, dep, .0050, 3)
+x, y = grid(64, 64); r = np.hypot(x - 32, y - 32); a, rg, mt, dep = enamel(64, 64, (88, 92, 100), 451, .42, .3, (62, 54, 48), .9 * np.exp(-np.abs(r - 30) / 3)); dep = dep + .006 * ss(16, 18, r); a *= (1 - .4 * np.exp(-((r - 17.5) / 1.3) ** 2))[..., None]
+for q in range(6): a, dep, _ = bolt(a, dep, x, y, 32 + 24 * math.cos(q * 1.0472), 32 + 24 * math.sin(q * 1.0472), 3.2, (138, 138, 140), .009, "hex", 1.3)
+a, dep, _ = bolt(a, dep, x, y, 32, 32, 9, (150, 148, 142), .010, "dome"); put(1152, 960, a, 246, rg, mt, dep, .0050, 3)
 
-# 4D (1792, 1280, 256x256): Left=Riveted Structural Steel I-Beam | Right=BLAZING HDR OVERHEAD LED STRIP!
-nst = value_noise_2d(256, 256, [(24, 0.45), (6, 0.35), (2, 0.20)], seed=404)
-st_alb = np.stack([52.0 + nst * 24.0, 56.0 + nst * 24.0, 62.0 + nst * 26.0], axis=-1)
-st_ao  = np.clip(218.0 - (1.0 - nst) * 32.0, 120, 255)
-st_rgh = np.clip(104.0 + (1.0 - nst) * 48.0, 74, 168)
-st_met = np.full((256, 256), 116.0, dtype=np.float32)
-st_hgt = 0.50 + nst * 0.25
-# Rivets on left half (x=0..127)
-for ry in range(16, 256, 32):
-    for rx in (14, 112):
-        d2 = (x2 - rx)**2 + (y2 - ry)**2
-        st_hgt[d2 < 16] = 0.95
-        st_alb[d2 < 16] *= 1.18
-# Right half (x=128..255): Industrial LED/Fluorescent Bay Light Tube!
-# Outer dark housing frame (16px border), blazing warm-white HDR diffuser core (triggers +3.2x HDR Emissive!)
-led_core = (x2 >= 144) & (x2 <= 239) & (y2 >= 16) & (y2 <= 239)
-led_frame = (x2 >= 128) & (~led_core)
-st_alb[led_frame] = np.array([34.0, 38.0, 42.0])
-st_rgh[led_frame] = 90.0; st_met[led_frame] = 210.0
-# Slight warm fluorescent tube gradient across width
-tube_g = 1.0 - 0.05 * ((x2 - 192.0) / 48.0) ** 2
-st_alb[led_core, 0] = np.clip(255.0 * tube_g[led_core], 240, 255)
-st_alb[led_core, 1] = np.clip(248.0 * tube_g[led_core], 232, 255)
-st_alb[led_core, 2] = np.clip(226.0 * tube_g[led_core], 210, 250)
-st_ao[led_core]  = 255.0
-st_rgh[led_core] = 10.0   # < 0.18 AND R+G+B > 2.0 -> triggers +3.2x HDR EMISSIVE + KAWASE BLOOM!
-st_met[led_core] = 16.0
-st_hgt[led_core] = 0.88
-put_tile(1792, 1280, st_alb, np.stack([st_ao, st_rgh, st_met], axis=-1), st_hgt)
+# carton 128x64: corrugated kraft board, packing tape, handling marks, crushed corners; its lid 64x64; ribbed rubber 64x64
+def kraft(h, w, seed):
+    x, y = grid(h, w); a = np.array([168, 126, 82], np.float32) * (1 + .030 * spec(h, w, .8, seed, 1, 9) + .05 * spec(h, w, 2.4, seed + 1) - .05 * (np.cos(x * 2 * math.pi / 4) * .5 + .5))[..., None]
+    e = edge(h, w) + 1.2 * spec(h, w, 1.6, seed + 2); a *= (1 - .30 * np.exp(-(e / 2.2) ** 2))[..., None]; a = mix(a, (206, 170, 124), np.clip(1 - np.abs(e - 3.2) / 1.3, 0, 1) * .35); return a, .0006 * (np.cos(x * 2 * math.pi / 4) * .5 + .5), x, y
+a, dep, x, y = kraft(64, 128, 501); tp = boxm(x, y, 53, -2, 75, 17 + 1.5 * np.sin(x * 2.1), .5); a = mix(a, (196, 160, 104), tp * .75); rg = 206 - tp * 120
+a = mix(a, (44, 32, 24), np.maximum(stencil(64, 128, "RX-24", 32, 46, 2.0), stencil(64, 128, "12X-330", 32, 55, 1.4)) * .82)
+for cx in (92, 108):                                                                                                                                  # this side up
+    ar = np.maximum(boxm(x, y, cx - 1.4, 34, cx + 1.4, 47), ss(-.6, .6, 5.5 - np.abs(x - cx) * 1.0 - np.abs(y - 33) * 1.0) * (y < 35)); a = mix(a, (44, 32, 24), ar * .82)
+a = mix(a, (44, 32, 24), boxm(x, y, 84, 51, 116, 53) * .82); a = mix(a, (44, 32, 24), np.maximum(ss(-.5, .5, 1 - np.abs(np.maximum(np.abs(x - 100) - 17, np.abs(y - 41) - 15))), 0) * .55)
+put(1792, 1920, a, 246, rg, 0, dep, .0028, 2)
+a, dep, x, y = kraft(64, 64, 511); fl = np.exp(-((y - 32) / .8) ** 2); a *= (1 - .65 * fl)[..., None]; tp = boxm(x, y, -2, 26, 66, 38, .5); a = mix(a, (196, 160, 104), tp * .72); a *= (1 - .10 * tp * np.clip(spec(64, 64, 1, 514, 6, 1), 0, 2))[..., None]
+put(1792, 1984, a, 246, 206 - tp * 120, 0, dep + fl * .003, .0045, 2)
+x, y = grid(64, 64); n = spec(64, 64, .9, 521); rib = np.cos(y * 2 * math.pi / 8) * .5 + .5; a = np.array([31, 32, 35], np.float32) * (1 + .10 * n + .10 * spec(64, 64, 2.4, 522) + .35 * rib)[..., None]; a = mix(a, (92, 88, 80), ss(1.3, 2.6, spec(64, 64, 2.0, 523)) * .45)
+put(1856, 1984, a, 244, 176 + 10 * n, 0, .003 * (1 - rib), .0050, 1)
+a, rg, mt, dep = enamel(32, 128, (38, 39, 43), 531, .45, .2, (52, 46, 40), .9 * np.exp(-edge(32, 128) / 3)); put(1408, 2016, a, 244, rg + 14, 0, dep, .0030, 3)
 
-# ==============================================================================
-# TILE 5 (0, 1536, 512x512): High-Res Tactical IPSC Silhouette & Bullseye Target!
-# ==============================================================================
-ntg = value_noise_2d(512, 512, [(24, 0.5), (6, 0.5)], seed=501)
-tg_alb = np.stack([38.0 + ntg*16, 42.0 + ntg*16, 48.0 + ntg*16], axis=-1) # dark steel backing
-tg_ao  = np.full((512, 512), 224.0, dtype=np.float32)
-tg_rgh = np.full((512, 512), 78.0, dtype=np.float32)
-tg_met = np.full((512, 512), 210.0, dtype=np.float32)
-tg_hgt = 0.35 + ntg * 0.10
-paper = (xx >= 24) & (xx <= 487) & (yy >= 20) & (yy <= 491)
-tg_alb[paper] = np.stack([224.0 + ntg[paper]*14, 218.0 + ntg[paper]*14, 204.0 + ntg[paper]*14], axis=-1)
-tg_rgh[paper] = 212.0; tg_met[paper] = 4.0; tg_hgt[paper] = 0.65 + ntg[paper]*0.08
-# Dark torso silhouette outline + head box!
-head = paper & (xx >= 198) & (xx <= 314) & (yy >= 44) & (yy <= 126)
-torso = paper & (xx >= 88) & (xx <= 424) & (yy >= 134) & (yy <= 466)
-sil = head | torso
-tg_alb[sil] = np.stack([34.0 + ntg[sil]*12, 36.0 + ntg[sil]*12, 42.0 + ntg[sil]*12], axis=-1)
-# Concentric razor-sharp bullseye rings on chest (256, 268)
-dx = (xx - 256.0) / 138.0
-dy = (yy - 268.0) / 152.0
-rr = np.sqrt(dx*dx + dy*dy)
-r_white = torso & (rr < 0.72) & (rr >= 0.44)
-r_bull  = torso & (rr < 0.20)
-r_lines = torso & ((np.abs(rr - 0.92) < 0.014) | (np.abs(rr - 0.72) < 0.014) | (np.abs(rr - 0.44) < 0.014) | (np.abs(rr - 0.20) < 0.014))
-tg_alb[r_white] = np.array([218.0, 214.0, 202.0])
-tg_alb[r_bull]  = np.array([218.0, 32.0, 26.0])
-tg_rgh[r_bull]  = 145.0
-tg_alb[r_lines] = np.array([205.0, 202.0, 194.0])
-# Head A-zone red box
-head_a = head & (xx >= 224) & (xx <= 288) & (yy >= 64) & (yy <= 106)
-tg_alb[head_a] = np.array([196.0, 36.0, 30.0])
-# Crosshair ticks
-tick = torso & (rr < 0.90) & (((np.abs(xx - 256) <= 1) & (rr > 0.07)) | ((np.abs(yy - 268) <= 1) & (rr > 0.07)))
-tg_alb[tick] = np.array([210.0, 208.0, 200.0])
-# Realistic 9mm paper bullet perforations clustered near center mass!
-for hx0, hy0 in ((244, 258), (268, 276), (252, 286), (274, 248), (235, 294), (256, 84)):
-    d2 = (xx - hx0)**2 + (yy - hy0)**2
-    tg_alb[d2 < 18] = np.array([14.0, 14.0, 16.0])
-    tg_hgt[d2 < 18] = 0.05
-put_tile(0, 1536, tg_alb, np.stack([tg_ao, tg_rgh, tg_met], axis=-1), tg_hgt)
+# --- bottles 128x128 each, whole circumference: green, amber, blue, clear. Material 6 = glass: the texture only holds the colour of the glass and its
+#     flaws, light comes through it in the renderer (p4q_no_em). Mould seams, seed bubbles, knurled heel, printed labels, crimped caps ---
+def bottle(k, body, thin, fill, label=None, neck=None):
+    x, y = grid(128, 128); n = spec(128, 128, 2.2, 610 + k, 1, 3); st = spec(128, 128, 1.8, 620 + k, 14, 1); a = np.broadcast_to(np.array(body, np.float32), (128 * SS, 128 * SS, 3)).copy()
+    a = mix(a, thin, np.clip((1 - ss(fill - .7, fill + .7, y)) * .85 + .35 * ss(116, 126, y) + .05 * n + .04 * st, 0, 1)); a *= (1 + .5 * np.exp(-((y - fill) / .7) ** 2) - .45 * np.exp(-((y - fill - 1.5) / .9) ** 2))[..., None]      # empty neck, meniscus
+    bb = specks(128, 128, 60, .12, .42, 630 + k); a = mix(a, thin, bb * .8); sc = walk(128, 128, 16, 26, 640 + k, .05, wd=.12); a = mix(a, np.array(thin) * .6 + 90, sc * .25); dep = Fu((128, 128), .0012); rg = Fu((128, 128), 22.) + 40 * sc
+    dep = dep - .0007 * np.exp(-(np.minimum(np.abs(x - 32), np.abs(x - 96)) / .35) ** 2) * (y > 9); kn = ss(118, 119, y) * (1 - ss(123, 124, y)) * ss(.0, .5, np.sin(x * math.pi) * np.sin(y * math.pi)); dep = dep - kn * .0007; mt = Z((128, 128))         # mould seams, knurled heel
+    for r_, d_ in ((13.2, .0008), (31, .0004)): dep = dep - d_ * np.exp(-((y - r_) / .5) ** 2)
+    if label: a, rg, dep = label(a, rg, dep, x, y)
+    if neck: m = boxm(x, y, -9, 18, 200, 27); a = a * (1 - m[..., None]) + np.array(neck, np.float32) * (1 + .05 * n)[..., None] * m[..., None]; e = np.minimum(np.abs(y - 19.2), np.abs(y - 25.8)); a = mix(a, (206, 176, 104), m * (1 - ss(.15, .45, e))); rg = rg * (1 - m) + 120 * m
+    cp = 1 - ss(7.4, 7.9, y); fl = np.cos(x * 2 * math.pi / 128 * 21); c = np.array(neck or (188, 184, 176), np.float32) * (1 + .20 * fl * ss(3.5, 7, y) - .3 * np.exp(-((y - 7.6) / .5) ** 2) + .05 * n)[..., None]; a = a * (1 - cp[..., None]) + c * cp[..., None]; rg = rg * (1 - cp) + 74 * cp; dep = dep * (1 - cp) + (.0012 - .0010 * fl * ss(3, 7, y)) * cp
+    put(768 + k % 2 * 128, 1792 + k // 2 * 128, a, 250, rg, mt, dep, .0019, np.where((rg < 70) & (y > 8), 6, 0), 1, vary=.1)
+def sticker(y0, y1, c0, c1, ink, words, seed, frac=.40):
+    """Paper label on both sides of the bottle: coloured field, gilt rules, lettering, scuffed corners."""
+    def f(a, rg, dep, x, y):
+        X = (x + 32) % 64 - 32 + 0; X = np.abs((x % 64) - 32); n = spec(128, 128, 1.8, seed); d = sdbox((x % 64), y, 32 - 64 * frac, y0, 32 + 64 * frac, y1, 1.4); e = d + .25 * ss(1, 2, n); m = ss(-.5, .5, e); c = mix(np.broadcast_to(np.array(c0, np.float32), a.shape) * (1 + .03 * n)[..., None], c1, ss(-.5, .5, sdbox((x % 64), y, 34 - 64 * frac, y0 + 7.5, 30 + 64 * frac, y1 - 7.0, .6)))
+        c = mix(c, (198, 164, 92), ss(-.5, .5, .22 - np.abs(d - 1.1))); w_ = Z((128, 128))
+        for tx, cy, cap, sq in words:
+            for cx in (32, 96): w_ = np.maximum(w_, text(128, 128, tx, cx, cy, cap, sq))
+        c = mix(c, ink, w_); a = a * (1 - .35 * ss(-1.4, 0, d) * (1 - m))[..., None]; a = a * (1 - m[..., None]) + c * m[..., None]; return a, rg * (1 - m) + (150 + 8 * n) * m, dep - .0004 * m
+    return f
+bottle(0, (18, 132, 44), (110, 214, 120), 47, sticker(70, 99, (222, 214, 190), (20, 74, 40), (236, 226, 196), (("KIEFER", 84.5, 5.6, 1.0), ("PILSNER", 73.8, 2.6, 1.0), ("0.33 L  -  5.0 %", 95.6, 1.9, .95)), 651), (28, 86, 44))
+bottle(1, (214, 112, 14), (250, 190, 90), 49, sticker(68, 98, (214, 188, 140), (120, 30, 22), (240, 226, 190), (("AMBER", 83, 6.2, 1.05), ("RANGE  ALE", 72.2, 2.6, 1.0), ("BREWED 1978", 94.4, 2.0, 1.0)), 652), (134, 34, 26))
+bottle(2, (24, 58, 214), (120, 164, 250), 45, sticker(74, 96, (224, 226, 232), (28, 44, 110), (240, 242, 248), (("COBALT", 85, 4.6, 1.05), ("TONIC WATER", 77.6, 2.0, 1.0)), 654), (150, 154, 164))
+bottle(3, (184, 208, 202), (222, 236, 232), 52, sticker(74, 95, (232, 236, 238), (44, 104, 158), (240, 244, 246), (("AQUA", 84.6, 5.2, 1.1),), 653), (70, 128, 180))
 
-# ==============================================================================
-# TILE 6 (512, 1536, 512x512 -> 4x 256x256): 4 PHOTOREALISTIC GLASS BOTTLES!
-# ==============================================================================
-def make_glass_bottle_tile(glass_rgb, foil_rgb, lbl_bg, lbl_accent, seed):
-    ng = value_noise_2d(256, 256, [(32, 0.5), (8, 0.5)], seed=seed)
-    # Subtle internal caustic depth gradient + vertical glass highlight sheen
-    sheen = 0.78 + 0.32 * np.sin(x2 * (2.0 * math.pi / 128.0) + ng * 0.6)
-    g_alb = np.stack([
-        glass_rgb[0] * sheen * (0.90 + 0.20 * ng),
-        glass_rgb[1] * sheen * (0.90 + 0.20 * ng),
-        glass_rgb[2] * sheen * (0.90 + 0.20 * ng),
-    ], axis=-1)
-    g_ao  = np.full((256, 256), 246.0, dtype=np.float32)
-    g_rgh = np.full((256, 256), 11.0, dtype=np.float32)   # mirror-gloss specular glass!
-    g_met = np.full((256, 256), 126.0, dtype=np.float32)  # strong Fresnel HDRI glass reflection!
-    g_hgt = 0.60 + 0.04 * ng
-    # Metallic bottle cap / foil neck wrap (y=0..56)
-    cap = y2 < 18
-    foil = (y2 >= 18) & (y2 < 58)
-    g_alb[cap]  = np.array(foil_rgb) * 1.05
-    g_rgh[cap]  = 34.0; g_met[cap] = 235.0; g_hgt[cap] = 0.85
-    g_alb[foil] = np.array(foil_rgb) * 0.88
-    g_rgh[foil] = 48.0; g_met[foil] = 215.0; g_hgt[foil] = 0.72
-    # Paper wrap-around bottle label w/ vintage emblem crest & typography lines (y=130..218)
-    lbl = (y2 >= 130) & (y2 <= 218) & (x2 >= 20) & (x2 <= 236)
-    lbl_bdr = lbl & ((y2 <= 135) | (y2 >= 213) | (x2 <= 25) | (x2 >= 231))
-    lbl_in  = lbl & ((y2 == 139) | (y2 == 209))
-    lbl_crest = lbl & (((x2 - 128)**2 + (y2 - 166)**2) < 22*22)
-    lbl_core  = lbl & (((x2 - 128)**2 + (y2 - 166)**2) < 13*13)
-    lbl_txt   = lbl & (y2 >= 194) & (y2 <= 202) & (x2 >= 56) & (x2 <= 200) & (((x2 // 4) % 3) != 0)
-    lbl_neck  = (y2 >= 72) & (y2 <= 94) & (x2 >= 76) & (x2 <= 180)
-    g_alb[lbl]       = np.array(lbl_bg) * (0.94 + 0.10 * ng[lbl, None])
-    g_alb[lbl_bdr]   = np.array(lbl_accent)
-    g_alb[lbl_in]    = np.array(foil_rgb) * 0.85
-    g_alb[lbl_crest] = np.array(lbl_accent)
-    g_alb[lbl_core]  = np.array(foil_rgb)
-    g_alb[lbl_txt]   = np.array([34.0, 32.0, 30.0])
-    g_alb[lbl_neck]  = np.array(lbl_accent)
-    g_rgh[lbl | lbl_neck] = 178.0; g_met[lbl | lbl_neck] = 4.0; g_hgt[lbl | lbl_neck] = 0.74
-    # Thick embossed glass punt at bottom (y > 238)
-    punt = y2 > 238
-    g_alb[punt] *= 0.65; g_hgt[punt] = 0.78
-    return g_alb, np.stack([g_ao, g_rgh, g_met], axis=-1), g_hgt
+# --- dark cabinet 128x128 | drain grate 128x64 ----------------------------------------------------------------------------------
+a, rg, mt, dep = enamel(128, 128, (52, 58, 70), 661, .36, .3, (70, 58, 50), .9 * np.exp(-edge(128, 128) / 5)); x, y = grid(128, 128); d = sdbox(x, y, 8, 8, 120, 120, 4); a = a * (1 - .45 * np.exp(-((d - .6) / 1.0) ** 2) + .12 * np.exp(-((d + 1.4) / 1.0) ** 2))[..., None]; put(1920, 1920, a, 244, rg + 20, mt, dep + ss(0, 2, d) * .003, .0040, 3)
+x, y = grid(64, 128); q = np.abs(((x % 10) - 5) / 5); s = ss(.26, .40, q); m, rg, gx, gy, ht = scan("Metal037", 64, 128, .3, .3, .25, .12); a = np.array([118, 120, 126], np.float32) * ((.10 + .90 * s) * (.6 + .4 * lum(m) / lum(m).mean()))[..., None]; e = np.minimum(y, 64 - y); fr = 1 - ss(6.6, 7.4, e); a = mix(a, (120, 122, 128), fr)
+a *= (1 + .25 * np.exp(-((q - .42) / .05) ** 2) * (1 - fr))[..., None]; put(1408, 1920, a, 220, 84, 255 * np.maximum(s, fr), .034 * (1 - s) * (1 - fr), .004, 3, slope=(gx, gy))
+# --- solid swatches 32 px: sconce glow, green LED, brass, orange wood, dark rubber, white glaze, glass chips...
+SW = {}; SS = 1
+for k, (nm, col, ao, rg, mt) in enumerate((("GLOW", (255, 190, 112), 150, 8, 0), ("LEDG", (90, 255, 110), 160, 8, 0), ("BRASS", (214, 164, 78), 240, 52, 225), ("ORANGE", (196, 96, 26), 240, 130, 0),
+        ("DARK", (26, 27, 31), 230, 120, 60), ("GLAZE", (222, 212, 196), 245, 60, 0), ("SGREEN", (40, 168, 66), 250, 20, 6), ("SAMBER", (240, 156, 28), 250, 20, 6),
+        ("SBLUE", (44, 84, 232), 250, 20, 6), ("SCLEAR", (196, 220, 216), 250, 20, 6), ("TERRA", (184, 88, 50), 235, 180, 0), ("WOODY", (176, 122, 70), 235, 160, 0),
+        ("YLINE", (196, 146, 40), 235, 120, 0), ("GRATE", (128, 130, 134), 240, 92, 90), ("BLACK", (12, 12, 14), 200, 200, 0), ("CARD", (150, 112, 74), 235, 200, 0), ("WOODB", (92, 56, 34), 235, 130, 0), ("STRUT", (168, 150, 130), 240, 110, 30), ("GREY", (120, 122, 126), 240, 110, 60), ("RUST", (120, 58, 34), 235, 170, 0), ("SLATE", (64, 76, 90), 240, 214, 0))):
+    n = value_noise_2d(32, 32, [(8, .5), (3, .5)], 130 + k); sx, sy = (1408 + (k % 4) * 32, 1792 + (k // 4) * 32) if k < 16 else (1408 + (k - 16) * 32, 1984) if k < 20 else (1216 + (k - 20) * 32, 960); f = 1.0 if nm in ("GLOW", "LEDG", "SLATE") else (.86 + .28 * n)[..., None]
+    put_tile(sx, sy, np.array(col, np.float32) * f * np.ones((32, 32, 1), np.float32), orm3(32, 32, ao, rg, mt), rim=0); SW[nm] = (sx, sy, 32, 32)
+SS = 4
 
-put_tile(512, 1536, *make_glass_bottle_tile((152, 74, 18),  (212, 172, 68),  (234, 224, 198), (156, 32, 24), 601)) # Amber Beer
-put_tile(768, 1536, *make_glass_bottle_tile((24, 114, 48),  (198, 168, 62),  (238, 234, 220), (36, 82, 42),  602)) # Emerald Wine
-put_tile(512, 1792, *make_glass_bottle_tile((162, 214, 222),(210, 214, 220), (242, 242, 244), (206, 28, 28), 603)) # Clear Soda
-put_tile(768, 1792, *make_glass_bottle_tile((26, 68, 178),  (198, 206, 218), (234, 238, 246), (22, 48, 112), 604)) # Cobalt Bottle
-
-# ==============================================================================
-# BONUS TOP-HALF TACTICAL RANGE SIGNAGE (1280, 512, 256x256): "LIVE FIRE / RANGE" Metal Plaque!
-# ==============================================================================
-nsg = value_noise_2d(256, 256, [(16, 0.5), (4, 0.5)], seed=911)
-sg_alb = np.stack([224.0 + nsg*18, 174.0 + nsg*16, 28.0 + nsg*10], axis=-1) # industrial safety yellow metal
-sg_ao  = np.full((256, 256), 232.0, dtype=np.float32)
-sg_rgh = np.clip(64.0 + nsg * 42.0, 40, 128)
-sg_met = np.full((256, 256), 140.0, dtype=np.float32)
-sg_hgt = 0.62 + nsg * 0.08
-# Black enamel outer border + bold crimson DANGER header bar + iconic crosshair emblem!
-sg_bdr = (x2 < 14) | (x2 > 241) | (y2 < 14) | (y2 > 241)
-sg_hdr = (x2 >= 20) & (x2 <= 235) & (y2 >= 22) & (y2 <= 82)
-sg_alb[sg_bdr] = np.array([24.0, 24.0, 26.0]); sg_hgt[sg_bdr] = 0.85
-sg_alb[sg_hdr] = np.array([196.0, 26.0, 24.0])
-# Bold white stencil blocks inside DANGER header
-sg_hblk = sg_hdr & (y2 >= 40) & (y2 <= 64) & (x2 >= 44) & (x2 <= 212) & (((x2 - 44) % 28) < 18)
-sg_alb[sg_hblk] = np.array([242.0, 240.0, 234.0])
-# Center black target crosshair icon (128, 162)
-cd2 = (x2 - 128)**2 + (y2 - 162)**2
-sg_ring = ((cd2 >= 36*36) & (cd2 <= 44*44)) | ((cd2 >= 14*14) & (cd2 <= 21*21))
-sg_cross = (cd2 <= 52*52) & ((np.abs(x2 - 128) <= 3) | (np.abs(y2 - 162) <= 3))
-sg_alb[sg_ring | sg_cross] = np.array([22.0, 24.0, 26.0])
-# 4 corner mounting rivets
-for rx0 in (24, 232):
-    for ry0 in (24, 232):
-        rd2 = (x2 - rx0)**2 + (y2 - ry0)**2
-        sg_alb[rd2 < 20] = np.array([150.0, 154.0, 160.0]); sg_met[rd2 < 20] = 235.0; sg_hgt[rd2 < 20] = 0.95
-put_tile(1280, 512, sg_alb, np.stack([sg_ao, sg_rgh, sg_met], axis=-1), sg_hgt)
-
-# ==============================================================================
-# TILE 7 (1024, 1536, 512x512 -> 4x 256x256): Propane, Rusty Drum, Soda Cans, Clay/Cone!
-# ==============================================================================
-# 7A (1024, 1536): Red Pressurized Explosive Propane / Fuel Canister!
-npr = value_noise_2d(256, 256, [(24, 0.5), (6, 0.5)], seed=701)
-pr_alb = np.stack([208.0 + npr*24, 28.0 + npr*12, 24.0 + npr*10], axis=-1)
-pr_ao  = np.full((256, 256), 232.0, dtype=np.float32)
-pr_rgh = np.clip(46.0 + npr * 26.0, 32, 85)
-pr_met = np.full((256, 256), 144.0, dtype=np.float32)
-pr_hgt = 0.60 + npr * 0.08
-# Brass valve assembly at top (y < 36)
-valve = y2 < 36
-pr_alb[valve] = np.array([204.0, 166.0, 64.0])
-pr_rgh[valve] = 38.0; pr_met[valve] = 238.0; pr_hgt[valve] = 0.82
-# Welded steel seam rings
-weld = ((y2 >= 62) & (y2 <= 67)) | ((y2 >= 214) & (y2 <= 219))
-pr_alb[weld] *= 0.72; pr_hgt[weld] = 0.92
-# Yellow/black FLAMMABLE warning band (y=86..118)
-haz = (y2 >= 86) & (y2 <= 118)
-hdiag = ((x2 + y2) // 18) % 2 == 0
-pr_alb[haz & hdiag]  = np.array([232.0, 186.0, 24.0])
-pr_alb[haz & ~hdiag] = np.array([24.0, 24.0, 26.0])
-pr_rgh[haz] = 110.0; pr_met[haz] = 20.0
-# White hazard diamond on front (x=96..160, y=132..196)
-diam = (np.abs(x2 - 128) + np.abs(y2 - 164)) < 30
-diam_in = (np.abs(x2 - 128) + np.abs(y2 - 164)) < 24
-pr_alb[diam]    = np.array([238.0, 238.0, 236.0])
-pr_alb[diam_in] = np.array([228.0, 118.0, 18.0])
-put_tile(1024, 1536, pr_alb, np.stack([pr_ao, pr_rgh, pr_met], axis=-1), pr_hgt)
-
-# 7B (1280, 1536): Weathered Rusty 55-Gallon Oil Drum
-nod = value_noise_2d(256, 256, [(32, 0.45), (12, 0.30), (4, 0.25)], seed=702)
-nrust = value_noise_2d(256, 256, [(48, 0.55), (12, 0.45)], seed=703)
-od_alb = np.stack([42.0 + nod*20, 82.0 + nod*28, 96.0 + nod*30], axis=-1) # chipped industrial slate-teal
-od_ao  = np.clip(218.0 - (1.0 - nod) * 35.0, 110, 255)
-od_rgh = np.clip(92.0 + nod * 48.0, 62, 165)
-od_met = np.full((256, 256), 192.0, dtype=np.float32)
-od_hgt = 0.50 + nod * 0.14
-# 2 raised rolling-hoop steel ribs
-rib_m = ((y2 >= 84) & (y2 <= 96)) | ((y2 >= 164) & (y2 <= 176))
-od_alb[rib_m] *= 1.18; od_rgh[rib_m] = 64.0; od_hgt[rib_m] = 0.92
-# Rust corrosion patches (matte rough iron oxide!)
-rust_m = nrust > 0.56
-od_alb[rust_m] = np.stack([124.0 + nod[rust_m]*38, 56.0 + nod[rust_m]*22, 26.0 + nod[rust_m]*12], axis=-1)
-od_rgh[rust_m] = 216.0; od_met[rust_m] = 28.0; od_hgt[rust_m] = 0.42 + nod[rust_m]*0.22
-# Center white industrial stripe
-od_st = (y2 >= 114) & (y2 <= 146) & (~rust_m)
-od_alb[od_st] = np.stack([194.0 + nod[od_st]*18, 190.0 + nod[od_st]*18, 176.0 + nod[od_st]*18], axis=-1)
-put_tile(1280, 1536, od_alb, np.stack([od_ao, od_rgh, od_met], axis=-1), od_hgt)
-
-# 7C (1024, 1792): Brushed Metallic Aluminum Soda Cans!
-nca = value_noise_2d(256, 256, [(16, 0.5), (3, 0.5)], seed=704)
-ca_alb = np.stack([198.0 + nca*22, 26.0 + nca*10, 32.0 + nca*10], axis=-1)
-ca_ao  = np.full((256, 256), 240.0, dtype=np.float32)
-ca_rgh = np.full((256, 256), 36.0, dtype=np.float32)
-ca_met = np.full((256, 256), 218.0, dtype=np.float32)
-ca_hgt = 0.60 + nca * 0.05
-# Brushed aluminum top & bottom bevels
-alu = (y2 < 32) | (y2 > 224)
-ca_alb[alu] = np.array([212.0, 216.0, 222.0])
-ca_rgh[alu] = 26.0; ca_met[alu] = 244.0; ca_hgt[alu] = 0.78
-# Dynamic silver wave stripe across center
-wave = np.abs((y2 - 128.0) - np.sin(x2 * (2.0*math.pi/256.0)) * 22.0) < 18.0
-ca_alb[wave] = np.array([232.0, 234.0, 238.0])
-put_tile(1024, 1792, ca_alb, np.stack([ca_ao, ca_rgh, ca_met], axis=-1), ca_hgt)
-
-# 7D (1280, 1792): Top Half=Terracotta Clay Pot | Bottom Half=Reflective Traffic Cone!
-ntc = value_noise_2d(256, 256, [(24, 0.5), (6, 0.35), (2, 0.15)], seed=705)
-tc_alb = np.zeros((256, 256, 3), dtype=np.float32)
-tc_ao  = np.full((256, 256), 224.0, dtype=np.float32)
-tc_rgh = np.full((256, 256), 192.0, dtype=np.float32)
-tc_met = np.zeros((256, 256), dtype=np.float32)
-tc_hgt = 0.55 + ntc * 0.20
-# Top (y=0..127): Terracotta clay pot
-top_m = y2 < 128
-tc_alb[top_m] = np.stack([168.0 + ntc[top_m]*32, 82.0 + ntc[top_m]*20, 48.0 + ntc[top_m]*14], axis=-1)
-pot_rim = (y2 >= 18) & (y2 <= 24)
-tc_alb[pot_rim] *= 0.65; tc_hgt[pot_rim] = 0.90
-# Bottom (y=128..255): High-Vis Safety Orange Traffic Cone w/ 2 Retro-Reflective White Bands!
-bot_m = y2 >= 128
-tc_alb[bot_m] = np.stack([234.0 + ntc[bot_m]*16, 86.0 + ntc[bot_m]*14, 18.0 + ntc[bot_m]*8], axis=-1)
-tc_rgh[bot_m] = 112.0
-refl = ((y2 >= 152) & (y2 <= 170)) | ((y2 >= 186) & (y2 <= 202))
-tc_alb[refl] = np.array([242.0, 244.0, 248.0])
-tc_rgh[refl] = 20.0; tc_met[refl] = 96.0
-cbase = y2 >= 232
-tc_alb[cbase] = np.array([34.0, 36.0, 38.0]); tc_rgh[cbase] = 198.0
-put_tile(1280, 1792, tc_alb, np.stack([tc_ao, tc_rgh, tc_met], axis=-1), tc_hgt)
-
-# ==============================================================================
-# TILE 8 (1536, 1536, 512x512 -> 4x 256x256): Ammo Crate, AR500 Gong, Cardboard, Corrugated Steel
-# ==============================================================================
-# 8A (1536, 1536): Military Olive-Drab Stamped Steel Ammo Crate
-nk = value_noise_2d(256, 256, [(24, 0.45), (8, 0.30), (3, 0.25)], seed=801)
-border = (x2 < 16) | (x2 > 239) | (y2 < 16) | (y2 > 239)
-rib = ((y2 % 32) < 6) & (~border)
-latch = ((y2 > 96) & (y2 < 160)) & ((x2 < 26) | (x2 > 229))
-c_alb = np.stack([54.0 + nk*18, 66.0 + nk*22, 44.0 + nk*14], axis=-1)
-c_ao  = 222.0 - (1.0 - nk) * 30.0
-c_rgh = 136.0 + (1.0 - nk) * 36.0
-c_met = np.full((256, 256), 76.0, dtype=np.float32)
-c_hgt = 0.50 + nk * 0.12
-c_alb[rib] *= 1.18; c_rgh[rib] = 104.0; c_hgt[rib] = 0.85
-c_alb[border] = np.stack([36.0 + nk[border]*14, 40.0 + nk[border]*14, 36.0 + nk[border]*14], axis=-1)
-c_rgh[border] = 74.0; c_met[border] = 205.0; c_hgt[border] = 0.78
-c_alb[latch] = np.array([96.0, 100.0, 104.0]); c_rgh[latch] = 50.0; c_met[latch] = 235.0; c_hgt[latch] = 0.95
-stnc = (y2 >= 44) & (y2 <= 54) & (x2 >= 52) & (x2 <= 204)
-c_alb[stnc] = np.array([206.0, 174.0, 62.0])
-put_tile(1536, 1536, c_alb, np.stack([c_ao, c_rgh, c_met], axis=-1), c_hgt)
-
-# 8B (1792, 1536): AR500 Reactive Steel Gong / Popper (Hammered with Gleaming Bullet Spatter!)
-nar = value_noise_2d(256, 256, [(16, 0.5), (4, 0.5)], seed=802)
-ar_alb = np.stack([224.0 + nar*16, 114.0 + nar*18, 28.0 + nar*12], axis=-1) # tactical safety orange paint!
-ar_ao  = np.full((256, 256), 232.0, dtype=np.float32)
-ar_rgh = np.full((256, 256), 124.0, dtype=np.float32)
-ar_met = np.full((256, 256), 90.0, dtype=np.float32)
-ar_hgt = 0.65 + nar * 0.08
-# White inner chest plate
-ar_in = (x2 >= 36) & (x2 <= 220) & (y2 >= 36) & (y2 <= 220)
-ar_alb[ar_in] = np.stack([226.0 + nar[ar_in]*14, 224.0 + nar[ar_in]*14, 218.0 + nar[ar_in]*14], axis=-1)
-# Raw gleaming steel bullet spatter pockmarks clustered in the center!
-rng_s = np.random.default_rng(808)
-for _ in range(32):
-    sx0 = int(128 + rng_s.normal(0, 34)); sy0 = int(128 + rng_s.normal(0, 38))
-    rad = rng_s.uniform(5.0, 12.0)
-    d2 = (x2 - sx0)**2 + (y2 - sy0)**2
-    sp = d2 < rad*rad
-    ar_alb[sp] = np.array([148.0, 152.0, 158.0])
-    ar_rgh[sp] = 28.0; ar_met[sp] = 242.0; ar_hgt[sp] = 0.25
-put_tile(1792, 1536, ar_alb, np.stack([ar_ao, ar_rgh, ar_met], axis=-1), ar_hgt)
-
-# 8C (1536, 1792): Corrugated Kraft Cardboard Shipping / Ammo Box
-ncr = value_noise_2d(256, 256, [(32, 0.5), (8, 0.3), (2, 0.2)], seed=803)
-flute = 0.5 + 0.5 * np.sin(x2 * (2.0 * math.pi / 8.0))
-cbx_v = (0.86 + 0.22 * ncr) * (0.96 + 0.04 * flute)
-cbx_alb = np.stack([cbx_v * 164.0, cbx_v * 126.0, cbx_v * 82.0], axis=-1)
-cbx_ao  = np.clip(222.0 - (1.0 - ncr) * 24.0, 140, 255)
-cbx_rgh = np.clip(218.0 + (1.0 - ncr) * 24.0, 190, 245)
-cbx_met = np.zeros((256, 256), dtype=np.float32)
-cbx_hgt = 0.50 + 0.08 * flute + 0.12 * ncr
-# Packing tape seam across top/middle
-tape = (y2 >= 116) & (y2 <= 140)
-cbx_alb[tape] = np.array([152.0, 122.0, 82.0])
-cbx_rgh[tape] = 68.0; cbx_hgt[tape] = 0.72
-# Shipping label corner
-slbl = (x2 >= 164) & (x2 <= 234) & (y2 >= 26) & (y2 <= 82)
-cbx_alb[slbl] = np.array([228.0, 224.0, 214.0])
-barc = slbl & (y2 >= 58) & (y2 <= 74) & ((x2 // 3) % 2 == 0)
-cbx_alb[barc] = np.array([26.0, 26.0, 28.0])
-put_tile(1536, 1792, cbx_alb, np.stack([cbx_ao, cbx_rgh, cbx_met], axis=-1), cbx_hgt)
-
-# 8D (1792, 1792): Corrugated Galvanized Zinc Sheet Metal (Roof & Industrial Siding!)
-nzn = value_noise_2d(256, 256, [(32, 0.45), (8, 0.35), (2, 0.20)], seed=804)
-corr = 0.5 + 0.5 * np.sin(x2 * (2.0 * math.pi / 24.0))
-zn_v = (78.0 + corr * 54.0) * (0.85 + 0.30 * nzn)
-zn_alb = np.stack([zn_v * 0.96, zn_v * 0.99, zn_v * 1.04], axis=-1)
-zn_ao  = np.clip(140.0 + corr * 105.0, 110, 255)
-zn_rgh = np.clip(72.0 + (1.0 - nzn) * 62.0, 46, 155)
-zn_met = np.full((256, 256), 212.0, dtype=np.float32)
-zn_hgt = 0.15 + corr * 0.80
-put_tile(1792, 1792, zn_alb, np.stack([zn_ao, zn_rgh, zn_met], axis=-1), zn_hgt)
-
-# Write Albedo & ORM PPMs
-with open(OUT_ALB, "wb") as f: f.write(f"P6\n{ATLAS_SZ} {ATLAS_SZ}\n255\n".encode()); f.write(alb_atlas.tobytes())
-with open(OUT_ORM, "wb") as f: f.write(f"P6\n{ATLAS_SZ} {ATLAS_SZ}\n255\n".encode()); f.write(orm_atlas.tobytes())
-
-# Synthesize 2048x2048 High-Contrast Tangent-Space Normal Map from explicit height layer + tactile micro-relief!
-gx = (np.roll(hgt_atlas, -1, axis=1) - np.roll(hgt_atlas, 1, axis=1)) * 2.85
-gy = (np.roll(hgt_atlas, -1, axis=0) - np.roll(hgt_atlas, 1, axis=0)) * 2.85
-# Polymer frame stippling (512..1023, 0..511)
-py_g, px_g = np.mgrid[0:512, 0:512]
-stip = np.where(((px_g ^ py_g) & 1) != 0, 0.18, -0.18).astype(np.float32)
-gx[0:512, 512:1024] += stip; gy[0:512, 512:1024] -= stip
-# Twill weave on gloves (0..511, 512..1023) & sleeves (512..1023, 512..1023)
-tw_x = np.where((px_g & 2) != 0, 0.12, -0.12).astype(np.float32)
-tw_y = np.where((py_g & 2) != 0, 0.12, -0.12).astype(np.float32)
-for ox in (0, 512):
-    gx[512:1024, ox:ox+512] += tw_x; gy[512:1024, ox:ox+512] += tw_y
-
-nx, ny, nz = -gx, -gy, np.ones_like(gx)
-inv_n = 1.0 / np.sqrt(nx*nx + ny*ny + nz*nz)
-nrm_atlas = np.empty((ATLAS_SZ, ATLAS_SZ, 3), dtype=np.uint8)
-nrm_atlas[..., 0] = np.clip(128.0 + nx * inv_n * 127.0, 0, 255).astype(np.uint8)
-nrm_atlas[..., 1] = np.clip(128.0 + ny * inv_n * 127.0, 0, 255).astype(np.uint8)
-nrm_atlas[..., 2] = np.clip(128.0 + nz * inv_n * 127.0, 0, 255).astype(np.uint8)
-with open(OUT_NRM, "wb") as f: f.write(f"P6\n{ATLAS_SZ} {ATLAS_SZ}\n255\n".encode()); f.write(nrm_atlas.tobytes())
-print(f"Wrote {ATLAS_SZ}x{ATLAS_SZ} HD PBR atlas: {OUT_ALB}, {OUT_ORM}, {OUT_NRM}")
-
+OUT_VT = os.path.join(OUT_DIR, "pistol_range.n3vt")
 if PREVIEW_ONLY:
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", OUT_ALB, os.path.join(OUT_DIR, "atlas_alb.png")], check=True)
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", OUT_ORM, os.path.join(OUT_DIR, "atlas_orm.png")], check=True)
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", OUT_NRM, os.path.join(OUT_DIR, "atlas_nrm.png")], check=True)
-    print(f"Preview PNGs written to {OUT_DIR}/atlas_*.png")
-    sys.exit(0)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "4096x4096", "-i", "-", os.path.join(OUT_DIR, "atlas_alb.png")], input=LV[2]["alb"].tobytes(), check=True); sys.exit(0)
+vt_pack.write(OUT_VT, LV); ALB1, ORM1 = LV[1]["alb"], LV[1]["orm"]; del LV
+np.savez(os.path.join(TMP, "atlas1.npz"), alb=ALB1, orm=ORM1) if os.environ.get("KEEP_ATLAS") else None
 
 # ==============================================================================
 # 2) Compact Active Skeleton Joints (79 / 142 -> 0..78, fits in 4 KiB L1d!)
@@ -817,7 +818,7 @@ print(f"Viewmodel P320 + Arms: {n_vm_verts} verts, {len(vm_faces)} tris")
 # ==============================================================================
 # 3) Sample 5 Real FPS Skeletal Animation Clips: 0=Idle, 1=Walk, 2=Run, 3=Fire, 4=Reload
 # ==============================================================================
-def sample_anim_frame(anim_idx, t):
+def sample_anim_frame(anim_idx, t, pinned={}):
     anim = g["animations"][anim_idx]
     nt, nr, ns = list(base_t), list(base_r), list(base_s)
     for ch in anim["channels"]:
@@ -841,6 +842,11 @@ def sample_anim_frame(anim_idx, t):
         if p == "translation": nt[nid] = v
         elif p == "rotation":  nr[nid] = v
         elif p == "scale":     ns[nid] = v
+    for nid, src in pinned.items():      # hold a joint at another clip's first pose; joints that clip leaves alone sit at their rest pose
+        nt[nid], nr[nid], ns[nid] = base_t[nid], base_r[nid], base_s[nid]
+        for ch in g["animations"][src]["channels"]:
+            if ch["target"]["node"] == nid:
+                v = read_acc(g["animations"][src]["samplers"][ch["sampler"]]["output"])[0]; {"translation": nt, "rotation": nr, "scale": ns}[ch["target"]["path"]][nid] = v
     return eval_world_mats(nt, nr, ns)
 
 w_idle = sample_anim_frame(4, 0.0)
@@ -851,419 +857,476 @@ def apply_vm_overlay(jmats, M_overlay):
     return [mat4_mul(M_top, m) for m in jmats]
 
 clip_meta, all_frames = [], []
-st = len(all_frames); nf = 30
-for i in range(nf):
-    ph = (i / nf) * 2.0 * math.pi
-    ov = mat4_rot_xyz(0.008*math.sin(ph), 0.006*math.cos(ph*0.5), 0.004*math.sin(ph),
-                      0.004*math.cos(ph*0.5), 0.007*math.sin(ph), 0.0)
-    all_frames.append(apply_vm_overlay(idle_jmats, ov))
-clip_meta.append((st, nf, 15.0, 0))
+def add_loop(nf, fps, ov):
+    st = len(all_frames)
+    for i in range(nf): all_frames.append(apply_vm_overlay(idle_jmats, ov(i / nf * 2.0 * math.pi)))
+    clip_meta.append((st, nf, fps, 0))
+SLIDE, BARREL = (next(i for i, n in enumerate(g['nodes']) if n.get('name') == nm) for nm in ('j_slide_07', 'j_barrel_06'))
+def add_clip(anim, t0, t1, nf, fps, closed=False):
+    st = len(all_frames)
+    for i in range(nf):
+        w = sample_anim_frame(anim, t0 + (i / max(1, nf - 1)) * (t1 - t0), {SLIDE: 4, BARREL: 4} if closed else {})
+        all_frames.append(apply_vm_overlay([mat4_mul(w[all_joints[oj]], all_ibms[oj]) for oj in active_orig], mat4_id()))
+    clip_meta.append((st, nf, fps, 0))
+sn, cs = math.sin, math.cos
+add_loop(30, 15.0, lambda p: mat4_rot_xyz(.0008*sn(p), .0006*cs(p), .0004*sn(p), .0003*cs(p), .0006*sn(p), 0.0))                              # 0 idle (breathing; Lua adds sway)
+add_loop(36, 60.0, lambda p: mat4_rot_xyz(.018*sn(2*p), .022*sn(p), -.028*sn(p), .024*sn(p), -.022*abs(sn(p)) + .008, -.012*cs(2*p)))   # 1 walk
+add_loop(30, 60.0, lambda p: mat4_rot_xyz(-.18 + .045*sn(2*p), -.34 + .055*sn(p), .24 + .06*sn(p), -.06 + .042*sn(p), -.095 + .035*cs(2*p), -.04 + .02*sn(p)))  # 2 run
+add_clip(1, 0.0, .46, 28, 60.0)        # 3 fire A
+add_clip(5, 0.0, 3.1667, 95, 36.0)     # 4 reload (slide locked back -> release)
+add_clip(2, 0.0, .46, 28, 60.0)        # 5 fire B
+add_clip(3, 0.0, .46, 28, 60.0)        # 6 last round: slide locks open
+add_clip(0, 0.0, 1.625, 49, 30.0)      # 7 draw
+add_clip(3, 1.499, 1.499, 1, 1.0)      # 8 empty hold (slide open)
+add_clip(5, 0.0, 3.1667, 95, 36.0, True)  # 9 tactical reload: a round is still chambered, so the slide stays shut
+# Iron-sight alignment for ADS: measured on the skinned idle pose, exported so Lua can place the real sights on the crosshair.
+def skinned(jm):
+    J = np.array(jm).reshape(-1, 4, 4); P = np.c_[np.array(vm_pos), np.ones(len(vm_pos))]; sk = np.array(vm_skin); wt = sk[:, 4:] / 255.0
+    return sum(np.einsum("nij,nj->ni", J[sk[:, k]], P) * wt[:, k:k+1] for k in range(4))[:, :3]
+# the corner search boxes were read off a pose turned by _ov, the measurement itself uses the neutral one
+_idle = skinned(apply_vm_overlay(idle_jmats, mat4_rot_xyz(0, 0, 0, 0, 0, 0))); _ov = np.array(mat4_rot_xyz(0, .003, 0, .0015, 0, 0)).reshape(4, 4); _n = [g["accessors"][m["primitives"][0]["attributes"]["POSITION"]]["count"] for m in g["meshes"]]; _s = _idle[sum(_n[:4]):sum(_n[:5])]
+_q = _s @ _ov[:3, :3].T + _ov[:3, 3]; _rear, _front, _rq = _s[_s[:, 2] < .75], _s[_s[:, 2] > .85], _q[_s[:, 2] < .75]
+_l, _r = _rear[np.abs(_rq[:, 0] - .1387) < .002], _rear[np.abs(_rq[:, 0] - .1565) < .002]; _lt, _rt = _l[_l[:, 1].argmax()], _r[_r[:, 1].argmax()]
+_roll = math.atan2(_rt[1] - _lt[1], _rt[0] - _lt[0])
+def _rot(p, y, r): return np.array(mat4_rot_xyz(p, y, r)).reshape(4, 4)[:3, :3]
+_z = (_rear @ _rot(0, 0, -_roll).T); _f = (_front @ _rot(0, 0, -_roll).T); _post = _f[_f[:, 1] > _f[:, 1].max() - .004]
+_rc = np.array([(_lt @ _rot(0, 0, -_roll).T)[0] * .5 + (_rt @ _rot(0, 0, -_roll).T)[0] * .5, _z[:, 1].max(), _z[:, 2].mean()]); _fc = np.array([(_post[:, 0].min() + _post[:, 0].max()) / 2, _post[:, 1].max(), _post[:, 2].mean()])
+_d = _fc - _rc; _yaw = -math.atan2(_d[0], _d[2]); _pit = math.atan2(_d[1], math.hypot(_d[0], _d[2])); _c = _rot(_pit, _yaw, 0) @ _rc
+print(f"ADS (camera space): pitch {_pit:.5f} yaw {_yaw:.5f} roll {-_roll:.5f}  rear sight at ({_c[0]:.5f}, {_c[1]:.5f}, {_c[2]:.5f}); front {(_rot(_pit, _yaw, 0) @ _fc).round(5)}")
 
-st = len(all_frames); nf = 36
-for i in range(nf):
-    ph = (i / nf) * 2.0 * math.pi
-    ov = mat4_rot_xyz(0.018*math.sin(2*ph), 0.022*math.sin(ph), -0.028*math.sin(ph),
-                      0.024*math.sin(ph), -0.022*abs(math.sin(ph)) + 0.008, -0.012*math.cos(2*ph))
-    all_frames.append(apply_vm_overlay(idle_jmats, ov))
-clip_meta.append((st, nf, 60.0, 0))
-
-st = len(all_frames); nf = 30
-for i in range(nf):
-    ph = (i / nf) * 2.0 * math.pi
-    ov = mat4_rot_xyz(-0.18 + 0.045*math.sin(2*ph), -0.34 + 0.055*math.sin(ph), 0.24 + 0.06*math.sin(ph),
-                      -0.06 + 0.042*math.sin(ph), -0.095 + 0.035*math.cos(2*ph), -0.04 + 0.02*math.sin(ph))
-    all_frames.append(apply_vm_overlay(idle_jmats, ov))
-clip_meta.append((st, nf, 60.0, 0))
-
-st = len(all_frames); nf = 28; dur = 0.46
-for i in range(nf):
-    t = (i / (nf - 1)) * dur
-    w = sample_anim_frame(1, t)
-    jm = [mat4_mul(w[all_joints[oj]], all_ibms[oj]) for oj in active_orig]
-    all_frames.append(apply_vm_overlay(jm, mat4_id()))
-clip_meta.append((st, nf, 60.0, 0))
-
-st = len(all_frames); nf = 95; dur = 3.1667
-for i in range(nf):
-    t = (i / (nf - 1)) * dur
-    w = sample_anim_frame(5, t)
-    jm = [mat4_mul(w[all_joints[oj]], all_ibms[oj]) for oj in active_orig]
-    all_frames.append(apply_vm_overlay(jm, mat4_id()))
-clip_meta.append((st, nf, 30.0, 0))
 
 # ==============================================================================
-# 4) Build Realistic Tactical Shoothouse / Gun Range + 3D Lathe Bottles & Junk!
+# 4) RANGE SCENE. Layout is measured from the approved concept render (eye 1.65 m at x=0, z=0, +z downrange; 85 degree lens, so the hall is as deep as the picture says).
+#    The builder only supplies meshes, bodies and semantic tags; every behaviour lives in scripts/range_game.lua.
 # ==============================================================================
 GY = -1.25
 w_pos, w_uv, w_faces, ecs_entities = [], [], [], []
+COMP_TRANSFORM, COMP_RIGIDBODY, COMP_COLLIDER, COMP_MESH = 1, 2, 4, 8
+COMP_TARGET, COMP_GLASS, COMP_EXPLOSIVE, COMP_JUNK, COL_DEBRIS, COL_GHOST = 16, 32, 64, 128, 256, 512
+# Entity kind = (mask >> 10) & 63, mirrored by the K_* constants in range_game.lua
+K = dict(BOTTLE=1, VASE=5, POT=6, CAN=7, PROPANE=8, DRUM=9, WCRATE=10, ACRATE=11, CARD=12, CONE=13, PLATE=14, GONG=15, PENDULUM=16, CHAIN=17,
+         RAILT=18, TROLLEY=19, DISC=20, HUB=21, SILH=22, PAPER=23, BELT=24, SLAT=25, LANTERN=26, CASE=27, TLAMP=28, BLAST=29, GRENADE=30,
+         SH_GLASS=32, SH_GLAZE=36, SH_TERRA=37, SH_WOOD=38, BULLET=39, NECK=40, BASE=44, CASING=48, SLUG=49)
+# Material component: mean density of the object's bounding volume in kg/m3 (a bottle is mostly air, an ammunition crate is not) or ("kg", mass),
+# friction, restitution, share of a bullet's momentum that stays in it, hardness (1 = a jacketed bullet flattens and falls).
+MATERIAL = {k: v for ks, v in {
+    ("BOTTLE", "BOTTLE1", "BOTTLE2", "BOTTLE3"): (230, .38, .22, .10, 0), ("VASE",): (130, .45, .12, .18, 0), ("POT",): (200, .60, .12, .30, 0),
+    ("CAN",): (260, .35, .34, .22, 0), ("PROPANE",): (300, .45, .20, 1.0, .9), ("DRUM",): (125, .45, .18, .75, .8), ("WCRATE",): (260, .50, .12, .45, 0),
+    ("ACRATE",): (370, .50, .08, 1.0, 1), ("CARD",): (24, .45, .10, .12, 0), ("CONE",): (("kg", 2.0), .85, .30, .15, 0), ("CASE",): (190, .50, .10, 1.0, .8),
+    ("LANTERN",): (55, .50, .12, .15, 0), ("TLAMP",): (("kg", 1.8), .50, .12, .15, 0), ("PAPER",): (("kg", 4.0), .55, .10, .06, 0),
+    ("GONG",): (5600, .4, .3, 1.0, 1),
+    ("PLATE",): (("kg", 9.3), .4, .3, 1.0, 1), ("PENDULUM",): (("kg", 5.5), .5, .2, .60, 0), ("RAILT",): (("kg", 3.0), .5, .2, .35, 0), ("DISC",): (("kg", 1.2), .4, .3, 1.0, 1),
+    ("HUB", "TROLLEY"): (("kg", 6.0), .4, .2, 1.0, 1), ("SILH",): (("kg", 2.5), .5, .2, .35, 0),
+    ("SH_GLASS", "SH_GLASS1", "SH_GLASS2", "SH_GLASS3", "SH_GLAZE", "SH_TERRA"): (1100, .40, .28, .0, 0), ("SH_WOOD",): (520, .50, .20, 0, 0), ("NECK", "NECK1", "NECK2", "NECK3", "BASE", "BASE1", "BASE2", "BASE3"): (620, .40, .25, 0, 0),
+    ("BULLET", "SLUG"): (("kg", .008), .35, .25, 0, 1), ("GRENADE",): (("kg", .40), .55, .32, 1.0, 1), ("CASING",): (("kg", .006), .30, .46, 0, 0)}.items() for k in ks}
+KIND_NAME = {v: k for k, v in K.items()}; KIND_NAME.update({K[b_] + c: f"{b_}{c}" for b_ in ("BOTTLE", "SH_GLASS", "NECK", "BASE") for c in (1, 2, 3)})
+def material(kind, half, cyl):
+    """-> mass, friction, restitution, absorption, hardness of one entity"""
+    rho, fr, re_, ab, hd = MATERIAL.get(KIND_NAME.get(kind), (("kg", 0.0), .55, .2, 1.0, .6)); hx, hy, hz = half; V = (2 * math.pi * hx * hx * hy) if cyl else 8 * hx * hy * hz
+    return (rho[1] if isinstance(rho, tuple) else max(.006, rho * V)), fr, re_, ab, hd
 
-# Semantic ECS Component Mask Bits (read live by range_game.lua via ecs.get_mask!)
-COMP_TRANSFORM = 1
-COMP_RIGIDBODY = 2
-COMP_COLLIDER  = 4
-COMP_MESH      = 8
-COMP_TARGET    = 16   # Knockdown paper / steel targets (+100 * combo, auto-respawn!)
-COMP_GLASS     = 32   # Glossy glass bottles (+50 * combo, crisp burst + high spin!)
-COMP_EXPLOSIVE = 64   # Red propane canisters (+75 * combo, MASSIVE chain explosion!)
-COMP_JUNK      = 128  # Shootable range junk: cans, drums, pots, cones, boxes (+25!)
+def R(x, y, w, h, pad=2.0): return ((x + pad) / ATLAS_SZ, (y + pad) / ATLAS_SZ, (x + w - pad) / ATLAS_SZ, (y + h - pad) / ATLAS_SZ)
+def sub(r, a, b, c, d): u0, v0, u1, v1 = r; return (u0 + a*(u1-u0), v0 + b*(v1-v0), u0 + c*(u1-u0), v0 + d*(v1-v0))
+class Mat:
+    """Repeating surface: rect covers mw x mh metres; faces longer than that are split; 'long' turns the grain along the long side,
+    'ribs' = corrugations across the rect: cells are cut on whole ribs so that neighbouring sheets line up;
+    'rows' does the same vertically (cast panels: joints run through)."""
+    def __init__(s, rect, mw, mh, long=False, ribs=0, rows=0): s.r, s.mw, s.mh, s.long, s.ribs, s.rows = rect, mw, mh, long, ribs, rows
+PLANK, TABLE = R(0, 1024, 512, 512), R(512, 1024, 512, 256)
+FLOORS, WALL = [R(1536, 512 * k, 512, 512, 1.25) for k in (0, 1)], R(1536, 1024, 512, 512, 1.25)
+M_WALL, M_DECK = Mat(WALL, 3.0, 3.0, ribs=2, rows=2), Mat(R(512, 1280, 256, 256, 0), 1.25, 1.25, ribs=8)
+M_STEEL, M_WOOD = Mat(R(768, 1280, 128, 256), .5, 1.0), Mat(TABLE, 1.8, .9, True)
+M_RAW, M_BELT = Mat(R(640, 1920, 64, 128), .4, .8), Mat(R(704, 1920, 64, 128), .6, 1.2)
+LED, HAZ = R(896, 1280, 64, 256), R(960, 1280, 64, 256)
+SQT, RNDT, SILT = R(0, 1536, 256, 256), R(256, 1536, 256, 256), R(512, 1536, 256, 256)
+GONGR, GONGW, DISCR, DISCW = R(768, 1536, 128, 128), R(896, 1536, 128, 128), R(768, 1664, 128, 128), R(896, 1664, 128, 128)
+OLIVE, GREENC, SILVER, LANT, WCRATE = R(1024, 1536, 256, 128), R(1024, 1664, 256, 128), R(1280, 1536, 256, 128), R(1280, 1664, 128, 128), R(1408, 1664, 128, 128)
+VASE, TERRA, CONE = R(1536, 1536, 256, 256), R(1792, 1536, 256, 128), R(1792, 1664, 256, 128)
+DRUM, PROP, CAN, PLATE = R(0, 1792, 256, 256), R(256, 1792, 256, 256), R(512, 1792, 256, 128), R(512, 1920, 128, 128)
+BOT = [R(768 + k % 2 * 128, 1792 + k // 2 * 128, 128, 128, 1) for k in range(4)]
+CONV, RAIL, TEDGE = R(1024, 1792, 256, 64), R(1024, 1856, 256, 32), R(1024, 1888, 256, 32)
+YELL, MOTOR, LITP = R(1024, 1920, 128, 128), R(1152, 1920, 128, 128), R(1280, 1792, 128, 256)
+CARTON, CARTOP, RUBBER = R(1792, 1920, 128, 64), R(1792, 1984, 64, 64), R(1856, 1984, 64, 64)
+OLIVE_S, SILVER_S, OLIVE_T, SILVER_T, WCRATE_S, STAND = R(1536, 1792, 128, 128), R(1664, 1792, 128, 128), R(1792, 1856, 128, 64), R(1920, 1856, 128, 64), R(1536, 1920, 128, 128), R(1920, 1920, 128, 128)
+M_DARKW, M_DECK2, YCAP = Mat(R(1792, 1792, 256, 64), 1.6, .4, True), Mat(sub(R(1664, 1920, 128, 128, 0), 0, .02, 1, .98), 1.0, .96, ribs=4), sub(YELL, .18, .04, .80, .20)
+LID, TBACK, CTOP, CSIDE, SPOKE, HUBF = R(1024, 768, 128, 128), R(1152, 768, 128, 128), R(1024, 896, 128, 64), R(1152, 896, 128, 64), R(1024, 960, 128, 32), R(1152, 960, 64, 64)
+GRATE = R(1408, 1920, 128, 64)
+S = {k: R(*v, 8) for k, v in SW.items()}; S["DARK"] = R(1408, 2016, 128, 32)      # small dark fittings: painted steel, not a flat swatch
 
-def uv_rect(x, y, w, h, pad=4.0):
-    return ((x + pad)/ATLAS_SZ, (y + pad)/ATLAS_SZ, (x + w - pad)/ATLAS_SZ, (y + h - pad)/ATLAS_SZ)
+def rx(a): c, s = math.cos(a), math.sin(a); return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+def ry(a): c, s = math.cos(a), math.sin(a); return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+def rz(a): c, s = math.cos(a), math.sin(a); return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+def quat(ax, a): s = math.sin(a / 2); return (ax[0] * s, ax[1] * s, ax[2] * s, math.cos(a / 2))
+def qmul(a, b):
+    ax, ay, az, aw = a; bx, by, bz, bw = b
+    return (aw*bx + ax*bw + ay*bz - az*by, aw*by - ax*bz + ay*bw + az*bx, aw*bz + ax*by - ay*bx + az*bw, aw*bw - ax*bx - ay*by - az*bz)
+FACE = quat((1, 0, 0), -math.pi / 2)      # local +Y (disc face) -> -Z (towards the shooter), local +Z -> up
+hsh = np.random.default_rng(2024)
 
-UV_FLOOR     = uv_rect(   0, 1024, 512, 512)
-UV_WALL      = uv_rect( 512, 1024, 512, 512)
-UV_WOOD      = uv_rect(1024, 1024, 512, 512)
-UV_TIRES     = uv_rect(1536, 1024, 256, 256)
-UV_SANDBAG   = uv_rect(1792, 1024, 256, 256)
-UV_CINDER    = uv_rect(1536, 1280, 256, 256)
-UV_STEEL     = uv_rect(1792, 1280, 128, 256)
-UV_LED_LIGHT = uv_rect(1920, 1280, 128, 256)
-UV_TARGET    = uv_rect(   0, 1536, 512, 512)
-UV_BOT_AMBER = uv_rect( 512, 1536, 256, 256)
-UV_BOT_GREEN = uv_rect( 768, 1536, 256, 256)
-UV_BOT_CLEAR = uv_rect( 512, 1792, 256, 256)
-UV_BOT_BLUE  = uv_rect( 768, 1792, 256, 256)
-UV_PROPANE   = uv_rect(1024, 1536, 256, 256)
-UV_DRUM      = uv_rect(1280, 1536, 256, 256)
-UV_CAN       = uv_rect(1024, 1792, 256, 256)
-UV_CLAYPOT   = uv_rect(1280, 1792, 256, 128)
-UV_CONE      = uv_rect(1280, 1920, 256, 128)
-UV_CRATE     = uv_rect(1536, 1536, 256, 256)
-UV_GONG      = uv_rect(1792, 1536, 256, 256)
-UV_CARDBOARD = uv_rect(1536, 1792, 256, 256)
-UV_CORRUG    = uv_rect(1792, 1792, 256, 256)
-UV_SIGN      = uv_rect(1280,  512, 256, 256)
+class Mesh:
+    def __init__(s): s.v, s.t, s.f = [], [], []
+    def quad(s, p, uv):
+        b = len(s.v); s.v += [tuple(q) for q in p]; s.t += list(uv); s.f += [(b, b+1, b+2), (b, b+2, b+3)]
+    def box(s, sx, sy, sz, m, at=(0, 0, 0), rot=None, skip="", **faces):
+        """faces: front(-z) back(+z) left(-x) right(+x) top bottom override the default material m."""
+        hx, hy, hz = sx / 2, sy / 2, sz / 2; rot = np.eye(3) if rot is None else rot; at = np.array(at, float)
+        #            origin (uv 0,1 = lower-left), u axis, v-up axis, width, height
+        F = dict(front=((-hx, -hy, -hz), (1, 0, 0), (0, 1, 0), sx, sy), back=((hx, -hy, hz), (-1, 0, 0), (0, 1, 0), sx, sy),
+                 left=((-hx, -hy, hz), (0, 0, -1), (0, 1, 0), sz, sy), right=((hx, -hy, -hz), (0, 0, 1), (0, 1, 0), sz, sy),
+                 top=((-hx, hy, -hz), (1, 0, 0), (0, 0, 1), sx, sz), bottom=((-hx, -hy, hz), (1, 0, 0), (0, 0, -1), sx, sz))
+        for k, (o, u, v, w, h) in F.items():
+            if k[0] in skip.split() or k in skip.split(): continue
+            mt = faces.get(k, m); o, u, v = map(lambda q: np.array(q, float), (o, u, v))
+            P = lambda a, b: rot @ (o + u * a + v * b) + at
+            if not isinstance(mt, Mat):
+                u0, v0, u1, v1 = mt; s.quad((P(0, 0), P(0, h), P(w, h), P(w, 0)), ((u0, v1), (u0, v0), (u1, v0), (u1, v1))); continue
+            turn = mt.long and h > w; tw, th = (mt.mh, mt.mw) if turn else (mt.mw, mt.mh)
+            sl = .28 if mt.long else .02; nx, ny = max(1, math.ceil(w / tw - (.02 if turn else sl))), max(1, math.ceil(h / th - (sl if turn else .02))); cw, chh = w / nx, h / ny
+            if mt.ribs:
+                def cuts(L, tile, n): k = max(1, round(L / tile * n)); return [(a / k * L, min(k, a + n) / k * L, (min(k, a + n) - a) / n) for a in range(0, k, n)]
+                u0, v0, u1, v1 = mt.r; rows = cuts(h, th, mt.rows) if mt.rows else [(j * chh, (j + 1) * chh, min(1, chh / th)) for j in range(ny)]
+                for xa, xb, fu in cuts(w, tw, mt.ribs):
+                    for ya, yb, fv in rows:
+                        ua, ub = (u0, u0 + (u1-u0) * fu) if not mt.rows or hsh.random() < .5 else (u1, u1 - (u1-u0) * fu); vb = v1 - (v1-v0) * fv
+                        s.quad((P(xa, ya), P(xa, yb), P(xb, yb), P(xb, ya)), ((ua, v1), (ua, vb), (ub, vb), (ub, v1)))
+                continue
+            fw, fh = min(1, cw / tw), min(1, chh / th); u0, v0, u1, v1 = mt.r
+            ra, rb = float(hsh.random()), float(hsh.random())
+            for i in range(nx):
+                for j in range(ny):
+                    a = hsh.uniform(0, 1 - fw) if fw < .999 else 0; b = hsh.uniform(0, 1 - fh) if fh < .999 else 0
+                    flip = mt is M_STEEL
+                    if flip and hsh.random() < .5 and fw > .5: a, dw = a + fw, -fw
+                    else: dw = fw
+                    dh = fh
+                    if mt.long:                   # boards run on across the joint: every other tile is mirrored instead of starting a new plank
+                        a, b = ra * (1 - fw), rb * (1 - fh)
+                        if turn and j % 2: b, dh = b + fh, -fh
+                        if not turn and i % 2: a, dw = a + fw, -fw
+                    if turn: uv = [(u0 + (u1-u0) * y, v0 + (v1-v0) * x) for x, y in ((a, b), (a, b + dh), (a + dw, b + dh), (a + dw, b))]
+                    else:    uv = [(u0 + (u1-u0) * x, v1 - (v1-v0) * y) for x, y in ((a, b), (a, b + dh), (a + dw, b + dh), (a + dw, b))]
+                    s.quad((P(i*cw, j*chh), P(i*cw, (j+1)*chh), P((i+1)*cw, (j+1)*chh), P((i+1)*cw, j*chh)), uv)
+        return s
+    def lathe(s, prof, uv, segs=14, at=(0, 0, 0), rot=None, cap=None, capb=None, rep=1):
+        """Surface of revolution, prof = [(y, r, v)] bottom -> top; rings are split at hard creases. cap: planar rect for the +Y face."""
+        rot = np.eye(3) if rot is None else rot; at = np.array(at, float); u0, v0, u1, v1 = uv
+        def ring(y, r, vf):
+            b = len(s.v)
+            for k in range(segs + 1):
+                a = k / segs * 2 * math.pi; s.v.append(tuple(rot @ np.array((math.cos(a) * r, y, math.sin(a) * r)) + at))
+                q = (k / segs * rep) % 1.0 if k < segs else 1.0; s.t.append((u0 + q * (u1 - u0), v0 + vf * (v1 - v0)))
+            return b
+        prev, pd = None, None
+        for (y0, r0, a0), (y1, r1, a1) in zip(prof, prof[1:]):
+            d = math.atan2(r1 - r0, y1 - y0); lo = prev if prev is not None and abs(d - pd) < .75 else ring(y0, r0, a0); hi = ring(y1, r1, a1)
+            for k in range(segs): s.f += [(lo + k, hi + k, hi + k + 1), (lo + k, hi + k + 1, lo + k + 1)]
+            prev, pd = hi, d
+        for (y, r, vf), up, c in ((prof[-1], True, cap), (prof[0], False, capb)):
+            if r < 1e-4: continue
+            c0 = len(s.v); cu = c or (u0 + .45 * (u1 - u0), v0 + (vf - .004) * (v1 - v0), u0 + .55 * (u1 - u0), v0 + (vf + .004) * (v1 - v0))
+            for k in range(segs + 1):
+                a = k / segs * 2 * math.pi; x, z = (math.cos(a), math.sin(a)) if k < segs else (0, 0)
+                s.v.append(tuple(rot @ np.array((x * r, y, z * r)) + at)); s.t.append((cu[0] + (.5 + .5 * x) * (cu[2] - cu[0]), cu[1] + (.5 - .5 * z) * (cu[3] - cu[1])))
+            for k in range(segs):
+                n = (k + 1) % segs; s.f.append((c0 + segs, c0 + n, c0 + k) if up else (c0 + segs, c0 + k, c0 + n))
+        return s
+    def rod(s, p0, p1, r, uv, segs=8, r1=None):
+        p0, p1 = np.array(p0, float), np.array(p1, float); d = p1 - p0; L = np.linalg.norm(d); y = d / L
+        x = np.cross(y, (0, 0, 1) if abs(y[2]) < .9 else (1, 0, 0)); x /= np.linalg.norm(x); z = np.cross(x, y)
+        uv = uv.r if isinstance(uv, Mat) else uv; return s.lathe([(0, r, .95), (L, r1 or r, .05)], uv, segs, p0, np.stack([x, y, z], 1))
+    def chain(s, top, bot, r=.019, t=.0085):
+        """Open oval links, alternating face-on and edge-on, with a shackle ring at the bottom."""
+        top, bot = np.array(top, float), np.array(bot, float); L = np.linalg.norm(top - bot); n = max(3, int(L / .062)); d = (bot - top) / L; st = L / n; hl = st * .64
+        for i in range(n):
+            c = top + d * (i + .5) * st; e = np.array((r, 0, 0.) if i % 2 else (0, 0, r * .75)); sd = "top bottom"
+            for q in (-1, 1): s.box(t, hl * 1.15, t, RAWS, at=c + e * q, skip=sd)
+            if i % 2:
+                for q in (-1, 1):
+                    for u in (-1, 1): s.box(t, r * 1.25, t, RAWS, at=c + e * q * .52 + d * u * hl * .80, rot=rz(q * u * .85), skip=sd)
+        for q in range(10): a = q * .6283; s.box(t, r * 1.6, t, RAWS, at=bot + d * .012 + np.array((math.cos(a) * r * 2.1, math.sin(a) * r * 2.1, -.006)), rot=rz(a), skip=sd)
+        return s
+RAWS = sub(M_RAW.r, .1, .1, .5, .5)
 
-def register_ecs(v_start, cx, cy, cz, hx, hy, hz, dynamic=False, mass=4.0, rest=0.28, extra_mask=0):
-    v_count = (n_vm_verts + len(w_pos)) - v_start
-    cmask = COMP_TRANSFORM | COMP_COLLIDER | COMP_MESH | (COMP_RIGIDBODY if dynamic else 0) | extra_mask
-    bflags = 1 if dynamic else 0
-    inv_m = (1.0 / mass) if dynamic else 0.0
-    ecs_entities.append((cmask, bflags, v_start, v_count, (cx, cy, cz), inv_m, rest, (hx, hy, hz)))
+def emit(mesh, pos, oid=200):
+    b = n_vm_verts + len(w_pos)
+    for v, t in zip(mesh.v, mesh.t): w_pos.append((v[0] + pos[0], v[1] + pos[1], v[2] + pos[2])); w_uv.append(t)
+    w_faces.extend((oid, b + i, b + j, b + k) for i, j, k in mesh.f); return b
+def static(mesh, x=0, h=0, z=0): emit(mesh, (x, GY + h, z))
+def body(mesh, x, h, z, half, kind, tags=0, flag=1, cyl=False, q=(0, 0, 0, 1)):
+    """One ECS entity; the mesh is authored around its centre of mass. h = centre height above the floor. Weight and feel come from MATERIAL."""
+    mass, fr, rest, ab, hd = material(kind, half, cyl)
+    b = emit(mesh, (x, GY + h, z), 201)
+    m = COMP_TRANSFORM | COMP_COLLIDER | COMP_MESH | (COMP_RIGIDBODY if flag == 1 else 0) | tags | (kind << 10)
+    ecs_entities.append((m, flag, b, len(mesh.v), (x, GY + h, z), 1.0 / mass if flag == 1 or tags & COL_DEBRIS or kind == K["GRENADE"] else 0.0, rest, half, 1.0 if cyl else 0.0, q, (mass, fr, ab, hd)))
+CONCRETE, WOODEN, STEEL = (0.0, .55, 1.0, .6), (0.0, .50, 1.0, 0.0), (0.0, .42, 1.0, 1.0)      # static surfaces: mass, friction, absorption, hardness
+def solid(x, h, z, sx, sy, sz, kind=0, mat=CONCRETE):
+    """Invisible static collider (visuals are baked with static())."""
+    ecs_entities.append((COMP_TRANSFORM | COMP_COLLIDER | (kind << 10), 0, n_vm_verts + len(w_pos), 0, (x, GY + h, z), 0.0, .2, (sx/2, sy/2, sz/2), 0.0, (0, 0, 0, 1), mat))
+def yaw(a): return quat((0, 1, 0), a)
 
-def add_box(cx, cy, cz, sx, sy, sz, uv_r, obj_id=200, dynamic=False, mass=4.0, rest=0.28, extra_mask=0, collider=True):
-    u0, v0, u1, v1 = uv_r
-    v_start = n_vm_verts + len(w_pos)
-    hx, hy, hz = sx*0.5, sy*0.5, sz*0.5
-    corners = [
-        (cx-hx, cy-hy, cz-hz), (cx+hx, cy-hy, cz-hz), (cx+hx, cy+hy, cz-hz), (cx-hx, cy+hy, cz-hz),
-        (cx-hx, cy-hy, cz+hz), (cx+hx, cy-hy, cz+hz), (cx+hx, cy+hy, cz+hz), (cx-hx, cy+hy, cz+hz),
-    ]
-    quads = [
-        (0, 3, 2, 1), # front (-Z)
-        (5, 6, 7, 4), # back  (+Z)
-        (4, 7, 3, 0), # left  (-X)
-        (1, 2, 6, 5), # right (+X)
-        (3, 7, 6, 2), # top   (+Y)
-        (4, 0, 1, 5), # bot   (-Y)
-    ]
-    uvs = [(u0, v1), (u0, v0), (u1, v0), (u1, v1)]
-    for q in quads:
-        bv = n_vm_verts + len(w_pos)
-        for ci, ui in zip(q, uvs):
-            w_pos.append(corners[ci]); w_uv.append(ui)
-        w_faces.append((obj_id, bv, bv+1, bv+2))
-        w_faces.append((obj_id, bv, bv+2, bv+3))
-    if collider:
-        register_ecs(v_start, cx, cy, cz, hx, hy, hz, dynamic=dynamic, mass=mass, rest=rest, extra_mask=extra_mask)
+# ---------------------------------------------------------------- A) shell: floor, walls, deck, frames
+X1, X2, Z0, ZF, Z1, HC = 4.70, 7.6, -3.0, 6.3, 30.6, 4.25
+fl = Mesh(); q = 2.5
+for i in range(-4, 5):
+    for j in range(-2, 13):
+        x0, z0 = i * q - .95, j * q + .19; u0, v0, u1, v1 = FLOORS[(i + j) % 2]; c = [(u0, v1), (u0, v0), (u1, v0), (u1, v1)]; k = int(hsh.integers(4)); c = c[k:] + c[:k]; c = c[::-1] if hsh.random() < .5 else c
+        if (x0 + q < -X2 - .1 or x0 > X2 + .1): continue
+        fl.quad(((x0, 0, z0), (x0, 0, z0 + q), (x0 + q, 0, z0 + q), (x0 + q, 0, z0)), c)
+static(fl)
+sh = Mesh(); HW = 2.95
+def wall_x(x, z0, z1, side):      # wall plane facing the room: side=+1 -> right-hand wall
+    f = "l" if side > 0 else "r"; keep = {"l": "front back right top bottom", "r": "front back left top bottom"}[f]
+    sh.box(.3, HW, z1 - z0, M_WALL, at=(x + side * .15, HW / 2, (z0 + z1) / 2), skip=keep)
+    sh.box(.3, HC - HW + .1, z1 - z0, M_DECK, at=(x + side * .15, (HC + HW) / 2 + .05, (z0 + z1) / 2), skip=keep)
+    sh.box(.08, .10, z1 - z0, M_STEEL, at=(x - side * .04, HW, (z0 + z1) / 2), skip="front back")
+for sd in (-1, 1):
+    wall_x(sd * X1, Z0, ZF, sd); wall_x(sd * X2, ZF, Z1, sd)
+    sh.box(X2 - X1, HC, .12, M_WALL, at=(sd * (X1 + X2) / 2, HC / 2, ZF - .06), skip="front left right top bottom")
+sh.box(2 * X1, HC, .3, M_WALL, at=(0, HC / 2, Z0 - .15), skip="front left right top bottom")
+sh.box(2 * X2, HC, .3, M_WALL, at=(0, HC / 2, Z1 + .15), skip="back left right top bottom")
+sh.box(2 * X2, .2, ZF + .2 - Z0, M_DECK, at=(0, HC + .1, (Z0 + ZF + .2) / 2), skip="front back left right top"); sh.box(2 * X2, .2, Z1 - ZF + .1, M_DECK, at=(0, HC + .1, (ZF + .2 + Z1 + .3) / 2), skip="front back left right top")
+# back-wall safety stripe + low steel bullet trap
+def striped(m, w, h, d, at):      # hazard band built from tall-texture strips laid sideways
+    n = max(1, round(w / (h * 3.4))); cw = w / n; u0, v0, u1, v1 = HAZ
+    for i in range(n):
+        x = at[0] - w / 2 + i * cw; y0, y1, z = at[1] - h / 2, at[1] + h / 2, at[2] - d / 2
+        m.quad(((x, y0, z), (x, y1, z), (x + cw, y1, z), (x + cw, y0, z)), ((u0, v0), (u1, v0), (u1, v1), (u0, v1)))
+striped(sh, 13.4, .17, .10, (0, 2.12, Z1 - .02))
+sh.box(15.0, .55, .5, M_STEEL, at=(0, .275, Z1 - .3), skip="back bottom"); solid(0, .275, Z1 - .3, 15, .55, .5)
+static(sh)
+def ibeam_x(m, x0, x1, h, z, H=.30, D=.22):
+    m.box(x1 - x0, H * .16, D, M_STEEL, at=((x0+x1)/2, h + H * .42, z), skip="left right"); m.box(x1 - x0, H * .16, D, M_STEEL, at=((x0+x1)/2, h - H * .42, z), skip="left right")
+    m.box(x1 - x0, H * .7, D * .35, M_STEEL, at=((x0+x1)/2, h, z), skip="left right top bottom")
+def column(m, x, z, w=.30, h=HC):
+    for q_ in (-1, 1): m.box(w, h, w * .16, M_STEEL, at=(x, h/2, z + q_ * w * .42), skip="top bottom")
+    m.box(w * .42, h, w * .7, M_STEEL, at=(x, h/2, z), skip="top bottom front back"); m.box(w * 1.5, .05, w * 1.5, M_STEEL, at=(x, .025, z), skip="bottom")
+fr = Mesh()
+for sd in (-1, 1): fr.box(.26, HC, .10, M_STEEL, at=(sd * 4.60, HC / 2, ZF), skip="top bottom"); fr.box(.05, HC, .14, M_STEEL, at=(sd * 4.485, HC / 2, ZF), skip="top bottom"); fr.box(.36, .06, .22, M_STEEL, at=(sd * 4.60, .03, ZF), skip="bottom")
+fr.box(9.1, .29, .20, M_STEEL, at=(0, 3.70, ZF), skip="left right"); [fr.box(9.1, .022, .23, M_STEEL, at=(0, 3.70 + q_ * .145, ZF), skip="left right") for q_ in (-1, 1)]
+for z in (10.65, 15.0, 19.5, 24.0, 28.5):
+    ibeam_x(fr, -X2, X2, 3.66, z, .26, .22)
+    for sd in (-1, 1): column(fr, sd * 7.05, z)
+static(fr)
+for sd in (-1, 1):
+    solid(sd * (X1 + .4), 2.1, (Z0 + ZF) / 2, .8, 4.6, ZF - Z0); solid(sd * (X2 + .25), 2.1, (ZF + Z1) / 2, .5, 4.6, Z1 - ZF + .4); solid(sd * 6.35, 2.1, ZF - .1, 3.3, 4.6, .24)
+    solid(sd * 4.60, 2.1, ZF, .28, 4.6, .14, mat=STEEL)
+    for z in (10.65, 15.0, 19.5, 24.0, 28.5): solid(sd * 7.05, 2.1, z, .30, 4.6, .30, mat=STEEL)
+solid(0, HC + 1.0, (Z0 + Z1) / 2, 17.0, 2.0, Z1 - Z0 + 2, mat=STEEL); solid(0, 2.1, Z0 - .25, 10.6, 4.6, .5); solid(0, 2.1, Z1 + .25, 15.6, 4.6, .5)
+# strip lights: dark channel, glowing tube
+li = Mesh()
+def strip(x, z, L): li.box(.30, .05, L + .16, M_STEEL, at=(x, 4.10, z)); li.box(.23, .05, L, LED, at=(x, 4.055, z), skip="top"); [li.box(.02, .14, .02, RAWS, at=(x, 4.18, z + q_ * L * .4), skip="top bottom") for q_ in (-1, 1)]
+for z, L in ((-1.2, 2.4), (5.70, 2.5), (10.5, 2.6), (16.35, 2.6), (21.6, 2.6), (26.1, 2.4)):
+    for sd in (-1, 1): strip(sd * 3.1, z, L)
+li.box(.9, .05, .16, LED, at=(0, 3.95, 27.9)); static(li)
+# caged sconces on the columns and side walls
+def sconce(x, h, z, rot):
+    m = Mesh(); m.box(.13, .32, .04, S["DARK"], at=(0, 0, .02)); m.lathe([(-.145, .02, .9), (-.125, .045, .9), (-.09, .058, .9), (.09, .058, .1), (.125, .045, .1), (.145, .02, .1)], S["GLOW"], 12, (0, 0, -.09))
+    m.lathe([(.145, .075, .9), (.165, .070, .5), (.195, .03, .1)], S["DARK"], 12, (0, 0, -.09)); m.lathe([(-.19, .03, .9), (-.165, .065, .5), (-.145, .070, .1)], S["DARK"], 12, (0, 0, -.09))
+    for k in range(6): a = k * math.pi / 3 + math.pi / 6; m.box(.009, .30, .009, S["DARK"], at=(.074 * math.cos(a), 0, -.09 + .074 * math.sin(a)), skip="top bottom")
+    for y in (-.07, .07): m.lathe([(y - .005, .078, .9), (y + .005, .078, .1)], S["DARK"], 10, (0, 0, -.09))
+    r = Mesh(); r.v = [tuple(rot @ np.array(p)) for p in m.v]; r.t, r.f = m.t, m.f; static(r, x, h, z)
+for sd in (-1, 1):
+    sconce(sd * 4.44, 2.60, ZF - .10, np.eye(3))
+    for z in (13.5, 21.9): sconce(sd * (X2 - .05), 2.35, z, ry(sd * math.pi / 2))
+# firing-line channel with drain grate and yellow line
+ch = Mesh(); ch.box(9.2, .004, .10, M_STEEL, at=(0, .002, 3.90), skip="bottom"); [ch.box(9.2, .014, .022, M_RAW, at=(0, .007, 3.90 + q_ * .05), skip="bottom") for q_ in (-1, 1)]; ch.box(.42, .016, .085, GRATE, at=(0, .009, 3.90), skip="bottom", front=S["DARK"], back=S["DARK"])
+ch.box(9.2, .006, .018, S["YLINE"], at=(0, .004, 3.99), skip="bottom front back left right"); [ch.box(.05, .006, 8.2, S["YLINE"], at=(sd * 5.9, .004, 10.65), skip="bottom front back left right") for sd in (-1, 1)]
+static(ch)
 
-def add_lathe_prop(cx, base_y, cz, profile, uv_r, segs=10, obj_id=210, dynamic=True, mass=0.6, rest=0.32, extra_mask=0, collider=True):
-    """
-    Build a 3D surface-of-revolution mesh (glass bottle, propane tank, oil drum, soda can, clay pot, cone!).
-    profile: list of (y_local_from_bottom, radius, v_frac_from_top_0_to_1) ordered bottom -> top.
-    """
-    u0, v0, u1, v1 = uv_r
-    v_start = n_vm_verts + len(w_pos)
-    h_tot = profile[-1][0] - profile[0][0]
-    r_max = max(r for _, r, _ in profile)
-    cy = base_y + h_tot * 0.5
-    # Generate rings
-    rings_v = []
-    for yl, rad, vf in profile:
-        ring = []
-        vv = v0 + vf * (v1 - v0)
-        for s in range(segs + 1):
-            ang = (s / segs) * 2.0 * math.pi
-            px = cx + math.cos(ang) * rad
-            pz = cz + math.sin(ang) * rad
-            uu = u0 + (s / segs) * (u1 - u0)
-            ring.append(n_vm_verts + len(w_pos))
-            w_pos.append((px, base_y + yl, pz))
-            w_uv.append((uu, vv))
-        rings_v.append(ring)
-    # Side quads (CCW outward in left-handed engine: +X right, +Y up, +Z forward)
-    for ri in range(len(rings_v) - 1):
-        r0, r1 = rings_v[ri], rings_v[ri + 1]
-        for s in range(segs):
-            # outward normal points radially outward
-            w_faces.append((obj_id, r0[s], r1[s], r1[s+1]))
-            w_faces.append((obj_id, r0[s], r1[s+1], r0[s+1]))
-    # Top cap
-    top_y, top_r, top_vf = profile[-1]
-    if top_r > 1e-4:
-        tc = n_vm_verts + len(w_pos)
-        w_pos.append((cx, base_y + top_y, cz)); w_uv.append(((u0+u1)*0.5, v0 + top_vf*(v1-v0)))
-        rt = rings_v[-1]
-        for s in range(segs):
-            w_faces.append((obj_id, tc, rt[s+1], rt[s]))
-    # Bottom cap
-    bot_y, bot_r, bot_vf = profile[0]
-    if bot_r > 1e-4:
-        bc = n_vm_verts + len(w_pos)
-        w_pos.append((cx, base_y + bot_y, cz)); w_uv.append(((u0+u1)*0.5, v0 + bot_vf*(v1-v0)))
-        rb = rings_v[0]
-        for s in range(segs):
-            w_faces.append((obj_id, bc, rb[s], rb[s+1]))
-    if collider:
-        # Slight horizontal OBB padding on slender bottles/cans makes shooting them super crisp & satisfying!
-        hx = max(r_max, 0.058)
-        register_ecs(v_start, cx, cy, cz, hx, h_tot*0.5, hx, dynamic=dynamic, mass=mass, rest=rest, extra_mask=extra_mask)
+# ---------------------------------------------------------------- B) stall dividers, tables
+for sd in (-1, 1):
+    st = Mesh(); u0, v0, u1, v1 = PLANK
+    for p in range(8):                # eight real boards with a shadow gap; bolts sit at both ends
+        r_ = (u0, v0 + (v1-v0) * p / 8, u1, v0 + (v1-v0) * (p + 1) / 8); d = .072 + .010 * float(hsh.random())
+        st.box(d, .301, 2.40, r_, at=(sd * .04, 2.344 - p * .3125, 0), front=sub(TEDGE, .1, 0, .3, 1), back=sub(TEDGE, .1, 0, .3, 1), top=sub(r_, 0, .1, 1, .3), bottom=sub(r_, 0, .7, 1, .9))
+    for z in (-.98, .98): st.box(.09, 2.5, .10, M_STEEL, at=(sd * .125, 1.25, z), skip="bottom")
+    static(st, sd * 3.02, 0, 2.70); solid(sd * 3.06, 1.25, 2.70, .080, 2.5, 2.40, mat=WOODEN); [solid(sd * 3.145, 1.25, 2.70 + z, .09, 2.5, .10, mat=STEEL) for z in (-.98, .98)]
+def hexbolt(m, at, n, r=.012):
+    """Hex head on a washer, modelled: these sit on silhouettes where a depth map cannot help."""
+    m.rod(at, np.array(at) + np.array(n) * .003, r * 1.5, RAWS, 10, r * 1.45); m.rod(np.array(at) + np.array(n) * .003, np.array(at) + np.array(n) * (.003 + r * .75), r, RAWS, 6, r * .92)
+def table(x0, x1, z0, z1, h, shelf=True, wood=M_WOOD, SH=.305):
+    m = Mesh(); w, d = x1 - x0, z1 - z0; m.box(w, .075, d, wood, at=(0, h - .0375, 0), front=TEDGE, back=TEDGE, left=sub(TEDGE, 0, 0, .3, 1), right=sub(TEDGE, .6, 0, .9, 1))
+    lx, lz = w / 2 - .14, d / 2 - .07
+    for sx_ in (-lx, lx):
+        for sz_ in (-lz, lz): m.box(.11, h - .075, .09, M_STEEL, at=(sx_, (h - .075) / 2, sz_), skip="top bottom"); m.box(.15, .022, .13, M_STEEL, at=(sx_, .011, sz_), skip="bottom"); [hexbolt(m, (sx_ + .028 * q_, hh_, sz_ - .045), (0, 0, -1), .011) for q_ in (-1, 1) for hh_ in (.08, h - .13)]; [hexbolt(m, (sx_ + .058 * q_, .022, sz_ + .050 * e_), (0, 1, 0), .009) for q_ in (-1, 1) for e_ in (-1, 1)]
+        m.box(.05, .07, 2 * lz, M_STEEL, at=(sx_, h - .11, 0), skip="front back")
+    for sz_ in (-lz, lz): m.box(2 * lx, .07, .04, M_STEEL, at=(0, h - .11, sz_), skip="left right")
+    if shelf: m.box(w - .16, .055, d - .12, wood, at=(0, SH, 0), front=TEDGE, back=TEDGE); [m.box(.05, .05, 2 * lz, M_STEEL, at=(sx_, SH - .05, 0), skip="front back") for sx_ in (-lx, lx)]
+    cx, cz = (x0 + x1) / 2, (z0 + z1) / 2; static(m, cx, 0, cz); solid(cx, h - .0375, cz, w, .075, d, mat=WOODEN)
+    if shelf: solid(cx, SH, cz, w - .16, .055, d - .12, mat=WOODEN)
+    for sx_ in (-lx, lx): solid(cx + sx_, (h - .07) / 2, cz, .09, h - .07, d - .08, mat=STEEL)
+TH = .90
+table(-3.00, -1.00, 4.50, 5.20, TH); table(.80, 2.97, 4.50, 5.20, TH)
+table(-1.75, .55, 12.0, 12.7, .78, False); table(1.75, 5.2, 12.0, 12.7, .78, False); table(-5.6, -2.5, 14.4, 15.1, .78, False)
 
-# --- 3D Silhouette Prop Spawners ---
-def add_glass_bottle(cx, base_y, cz, kind=0, scale=1.0):
-    uvs = (UV_BOT_AMBER, UV_BOT_GREEN, UV_BOT_CLEAR, UV_BOT_BLUE)[kind % 4]
-    if kind % 4 == 1: # Tall wine bottle!
-        prof = [(0.00, 0.056, 0.99), (0.20, 0.058, 0.44), (0.26, 0.044, 0.30),
-                (0.32, 0.021, 0.18), (0.40, 0.020, 0.05), (0.42, 0.024, 0.01)]
-    else: # Classic beer / soda / tonic glass bottle!
-        prof = [(0.00, 0.052, 0.99), (0.16, 0.054, 0.48), (0.22, 0.036, 0.32),
-                (0.29, 0.019, 0.16), (0.34, 0.019, 0.05), (0.36, 0.023, 0.01)]
-    prof = [(y*scale, r*scale, v) for y, r, v in prof]
-    add_lathe_prop(cx, base_y + 0.003, cz, prof, uvs, segs=10, obj_id=220, dynamic=True, mass=0.45, rest=0.35, extra_mask=COMP_GLASS)
+# ---------------------------------------------------------------- C) shootables
+G, J, T, E = COMP_GLASS, COMP_JUNK, COMP_TARGET, COMP_EXPLOSIVE
+B_PROF = [(-.178, .044, .995), (-.168, .055, .965), (-.150, .057, .92), (.012, .057, .465), (.030, .054, .42), (.060, .041, .34), (.088, .026, .26), (.150, .0195, .09), (.151, .0235, .075), (.176, .0235, .01)]
+def bottle(x, h, z, c, ty=1.0, tr=1.0): body(Mesh().lathe([(y * ty, r * tr, v) for y, r, v in B_PROF], BOT[c], 18), x, h + .178 * ty + .001, z, (.056 * tr, .178 * ty, .056 * tr), K["BOTTLE"] + c, G, cyl=True, q=yaw(float(hsh.uniform(-.25, .25))))
+C_PROF = [(-.094, .042, .995), (-.084, .053, .94), (.060, .053, .19), (.080, .044, .09), (.088, .045, .05), (.094, .045, .01)]
+def can(x, h, z, a=0.0): body(Mesh().lathe(C_PROF, CAN, 18, cap=S["GRATE"], capb=S["GRATE"]), x, h + .095, z, (.052, .094, .052), K["CAN"], J, cyl=True, q=yaw(a))
+def propane(x, h, z, s_=1.0):
+    p = [(-.27, .140, .995), (-.245, .168, .95), (-.225, .176, .90), (.145, .176, .24), (.150, .172, .23), (.175, .160, .20), (.200, .125, .155), (.212, .082, .122), (.214, .078, .112), (.268, .062, .01)]
+    body(Mesh().lathe([(y * s_, r * s_ * .86, v) for y, r, v in p], PROP, 22, cap=S["BRASS"]), x, h + .271 * s_, z, (.148 * s_, .268 * s_, .148 * s_), K["PROPANE"], E, cyl=True)
+def pot(x, h, z):
+    p = [(-.160, .105, .99), (-.150, .112, .95), (.080, .157, .24), (.081, .170, .20), (.150, .174, .03), (.160, .172, .01), (.160, .150, .02), (.06, .132, .5)]
+    p = [(y, r * .88, v) for y, r, v in p]; m = Mesh().lathe(p, TERRA, 24); m.lathe([(.075, .117, .5), (.078, .117, .5)], S["BLACK"], 16); body(m, x, h + .161, z, (.137, .160, .137), K["POT"], J, cyl=True)
+def vase(x, h, z):
+    p = [(-.153, .106, .995), (-.125, .135, .90), (-.092, .164, .80), (-.048, .186, .66), (.0, .193, .50), (.030, .188, .40), (.055, .176, .32), (.085, .141, .22), (.110, .118, .14), (.133, .135, .07), (.150, .134, .01), (.150, .116, .01), (.10, .108, .1)]
+    p = [(y, r * .87, v) for y, r, v in p]; m = Mesh().lathe(p, VASE, 26); m.lathe([(.104, .096, .5), (.107, .096, .5)], S["BLACK"], 16); body(m, x, h + .154, z, (.150, .152, .150), K["VASE"], J, cyl=True)
+def boxy(x, h, z, sx, sy, sz, tex_, kind, a=0.0, tags=None, **f): body(Mesh().box(sx, sy, sz, tex_, **f), x, h + sy / 2 + .001, z, (sx/2, sy/2, sz/2), kind, J if tags is None else tags, q=yaw(a))
+def lantern(x, h, z, w, hh, a=0.0):
+    m = Mesh().box(w * .97, hh * .97, w * .97, LANT, top=sub(LANT, .1, .1, .9, .46), bottom=S["WOODB"]); q_ = w / 2 - .008
+    for sx_ in (-q_, q_): [m.box(.022, hh, .022, S["WOODB"], at=(sx_, 0, sz_)) for sz_ in (-q_, q_)]
+    for sy_ in (-1, 1): [m.box(w, .020, .022, S["WOODB"], at=(0, sy_ * (hh / 2 - .010), sz_)) for sz_ in (-q_, q_)]; [m.box(.022, .020, w, S["WOODB"], at=(sx_, sy_ * (hh / 2 - .010), 0)) for sx_ in (-q_, q_)]
+    body(m, x, h + hh / 2 + .001, z, (w / 2, hh / 2, w / 2), K["LANTERN"], J, q=yaw(a))
+def case(x, h, z, sx, sy, sz, t, a=0.0):
+    ol = t is OLIVE; sd, tp = (OLIVE_S, OLIVE_T) if ol else (SILVER_S, SILVER_T); m = Mesh().box(sx, sy, sz, sd, front=t, back=t, top=tp, bottom=tp); e = S["DARK"] if ol else S["GRATE"]
+    for q_ in (-1, 1): m.box(.012, .012, sz + .006, e, at=(q_ * sx / 2, sy / 2, 0)); m.box(.014, sy, .014, e, at=(q_ * sx / 2, 0, -sz / 2)); m.box(.05, .075, .018, S["DARK"], at=(q_ * sx * .30, sy * .19, -sz / 2 - .006), front=sub(t, .5 + q_ * .30 - .045, .16, .5 + q_ * .30 + .045, .52))
+    m.box(sx, .012, .012, e, at=(0, sy / 2, -sz / 2)); m.box(sx + .008, .010, sz + .008, e, at=(0, sy * .22, 0), skip="top bottom")
+    if ol: m.rod((-.055, .012, -sz/2 - .022), (.055, .012, -sz/2 - .022), .008, S["DARK"], 6); [m.box(.012, .012, .03, S["DARK"], at=(q_ * .055, .012, -sz/2 - .012)) for q_ in (-1, 1)]
+    body(m, x, h + sy / 2 + .001, z, (sx/2, sy/2, sz/2), K["CASE"], J, q=yaw(a))
+def ammo(x, h, z, a=0.0):
+    m = Mesh().box(.565, .298, .40, CSIDE, front=GREENC, back=GREENC, top=CTOP, bottom=CTOP)
+    for q_ in (-1, 1): m.box(.580, .012, .415, sub(CTOP, .1, .03, .9, .09), at=(0, q_ * .149, 0), top=CTOP, bottom=CTOP)
+    body(m, x, h + .1525 + .001, z, (.29, .1525, .205), K["ACRATE"], J, q=yaw(a))
+def drum(x, z, a=0.0):
+    p = [(-.46, .285, .99), (-.455, .30, .97), (-.17, .293, .68), (-.155, .306, .655), (-.14, .293, .63), (.14, .293, .37), (.155, .306, .345), (.17, .293, .32), (.445, .293, .03), (.45, .305, .02), (.46, .305, .005), (.46, .285, .005), (.44, .283, .03)]
+    p = [(y * .84, r * .80, v) for y, r, v in p]; m = Mesh().lathe(p, DRUM, 26, cap=LID, capb=LID); body(m, x, .388, z, (.242, .387, .242), K["DRUM"], J, cyl=True, q=yaw(a))
+def card(x, h, z, sx, sy, sz, a=0.0): boxy(x, h, z, sx, sy, sz, CARTON, K["CARD"], a, top=CARTOP, bottom=CARTOP)
 
-def add_soda_can(cx, base_y, cz):
-    prof = [(0.00, 0.044, 0.96), (0.015, 0.050, 0.88), (0.165, 0.050, 0.14), (0.185, 0.043, 0.04)]
-    add_lathe_prop(cx, base_y + 0.003, cz, prof, UV_CAN, segs=10, obj_id=221, dynamic=True, mass=0.35, rest=0.40, extra_mask=COMP_JUNK)
+# left table: vase, stencilled crate, lantern behind, terracotta, can, blue, amber; cases on the shelf (positions from the render)
+SHF = .3325
+vase(-2.80, TH, 4.72); boxy(-2.43, TH, 4.74, .285, .200, .22, WCRATE_S, K["WCRATE"], .0, front=WCRATE, back=WCRATE, top=sub(WCRATE, .1, .5, .9, .95)); lantern(-2.42, TH, 5.03, .28, .39, .12); pot(-1.99, TH, 4.84)
+can(-1.665, TH, 4.70); bottle(-1.46, TH, 4.77, 2); bottle(-1.225, TH, 4.77, 1); case(-2.18, SHF, 4.86, .60, .295, .40, OLIVE, 0); case(-1.50, SHF, 4.83, .38, .215, .34, SILVER, 0)
+# right table: green, amber, blue, two cans, propane; silver case + lantern below
+bottle(1.42, TH, 4.77, 0); bottle(1.905, TH, 4.77, 1); bottle(2.045, TH, 4.77, 2); can(2.215, TH, 4.72, .15); can(2.465, TH, 4.68); propane(2.78, TH, 4.77)
+case(1.99, SHF, 4.83, .455, .245, .38, SILVER, 0); lantern(2.42, SHF, 4.82, .235, .295, -.30)
+# floor props
+def cone(x, z):
+    m = Mesh(); m.box(.52, .035, .52, RUBBER, at=(0, -.3725, 0)); m.box(.47, .02, .47, RUBBER, at=(0, -.35, 0)); m.lathe([(-.345, .200, .99), (-.33, .192, .955), (.375, .050, .02), (.39, .040, .0)], CONE, 20)
+    body(m, x, .391, z, (.17, .390, .17), K["CONE"], J, q=yaw(.3))
+cone(-1.45, 9.63)
+for i, a in enumerate((.02, -.03, .015, -.02)): ammo(.61 + (-.012, -.008, .010, .006)[i], .3065 * i, 7.32, a)
+drum(-4.04, 5.78, 0); drum(4.04, 5.78, math.pi); card(5.05, 0, 7.30, .62, .62, .55, .12); propane(5.02, .622, 7.30, .80)
+# lit paper target on its dark stand
+m = Mesh().box(.465, .785, .15, S["ORANGE"], front=LITP); body(m, -.19, .69, 9.12, (.232, .392, .075), K["PAPER"], T)
+static(Mesh().box(.45, .29, .30, STAND, at=(0, .145, 0), skip="bottom"), -.19, 0, 9.12); solid(-.19, .145, 9.12, .45, .29, .30, mat=STEEL)
+# downrange tables
+D = .78
+can(2.02, D, 12.30); can(2.42, D, 12.35, 1.0); card(3.06, D, 12.35, .36, .22, .30, .2); bottle(3.38, D, 12.30, 0); bottle(3.62, D, 12.30, 3); propane(4.2, D, 12.35, .75); can(4.62, D, 12.30, 2.0)
+propane(-.22, D, 12.35, .75); can(-1.35, D, 12.30); bottle(-1.02, D, 12.30, 1); card(-.72, D, 12.40, .30, .20, .26, -.2); bottle(.28, D, 12.30, 3)
+propane(-4.05, D, 14.75, .92); boxy(-3.62, D, 14.75, .34, .20, .28, WCRATE, K["WCRATE"], .1); propane(-5.0, D, 14.75, .82); boxy(-2.95, D, 14.70, .36, .24, .3, WCRATE, K["WCRATE"], -.12); pot(-5.38, D, 14.75)
+# T lamp on the right table (breakable)
+m = Mesh().box(.10, .50, .10, S["GLOW"], at=(0, -.03, 0)); m.box(.36, .07, .16, sub(TABLE, .05, .22, .30, .38), at=(0, .25, 0), front=sub(TEDGE, .1, 0, .4, 1), back=sub(TEDGE, .5, 0, .8, 1)); m.box(.20, .04, .20, sub(TABLE, .5, .42, .65, .58), at=(0, -.27, 0), front=sub(TEDGE, .1, 0, .3, 1), back=sub(TEDGE, .1, 0, .3, 1)); body(m, 2.68, D + .291, 12.45, (.12, .29, .09), K["TLAMP"], J)
+# silhouette knock-down targets: bodies are kinematic, hinged at the foot by Lua
+for x_, z_ in ((-1.15, 15.9), (.86, 16.8), (2.12, 15.3)):
+    m = Mesh().box(.70, .94, .035, S["CARD"], front=SILT, back=TBACK); [m.box(.03, .98, .05, S["WOODY"], at=(q_ * .355, 0, 0)) for q_ in (-1, 1)]; [m.box(.74, .03, .05, S["WOODY"], at=(0, q_ * .475, 0)) for q_ in (-1, 1)]; m.box(.05, .84, .03, S["WOODY"], at=(0, 0, .03)); body(m, x_, 1.09, z_, (.36, .48, .03), K["SILH"], T, flag=3)
+    s_ = Mesh().box(.60, .10, .34, M_STEEL, at=(0, .05, 0), skip="bottom"); s_.box(.07, .52, .05, M_STEEL, at=(0, .34, .05)); static(s_, x_, 0, z_); solid(x_, .05, z_, .60, .10, .34, mat=STEEL)
 
-def add_propane_tank(cx, base_y, cz):
-    prof = [(0.00, 0.165, 0.98), (0.04, 0.185, 0.90), (0.42, 0.185, 0.28),
-            (0.50, 0.140, 0.18), (0.54, 0.065, 0.12), (0.62, 0.055, 0.02)]
-    add_lathe_prop(cx, base_y + 0.003, cz, prof, UV_PROPANE, segs=12, obj_id=222, dynamic=True, mass=3.2, rest=0.25, extra_mask=COMP_EXPLOSIVE)
+# ---------------------------------------------------------------- D) mechanisms (driven by Lua)
+# front steel rail: main trolley target, chain-hung bullseye, two gongs
+rl = Mesh(); [rl.box(1.855, .105, .10, S["GRATE"], at=(-2.785 + k * 1.855, 3.14, 5.62), front=RAIL, back=RAIL, skip="left right") for k in range(4)]
+for x_ in (-3.74, 3.72): rl.box(.18, .20, .17, M_STEEL, at=(x_, 3.14, 5.62)); rl.box(.04, .50, .04, M_STEEL, at=(x_, 3.45, 5.72))
+for x_ in (0.05,): rl.box(.05, .36, .05, M_STEEL, at=(x_, 3.36, 5.62))
+rl.box(9.0, .05, .07, M_STEEL, at=(0, 3.52, 10.42)); static(rl)
+def trolley(x, h, z, s_=1.0):
+    m = Mesh().box(.44*s_, .33*s_, .20*s_, YCAP, at=(0, -.02*s_, 0), front=YELL, back=YELL, bottom=S["DARK"]); m.box(.47*s_, .095*s_, .24*s_, YCAP, at=(0, .105*s_, 0)); m.box(.15*s_, .06*s_, .16*s_, YCAP, at=(0, .18*s_, 0))
+    for q_ in (-1, 1): m.box(.085*s_, .085*s_, .225*s_, YCAP, at=(q_*.175*s_, -.075*s_, 0)); [m.rod((q_*.155*s_, yy*s_, -.128*s_), (q_*.155*s_, yy*s_, -.10*s_), .013*s_, S["DARK"], 8) for yy in (.105,)]
+    body(m, x, h, z, (.21*s_, .17*s_, .11*s_), K["TROLLEY"], 0, flag=3)
+def railtarget(x, h, z, w):
+    m = Mesh().box(w, w, .030, S["GLAZE"], front=SQT, back=TBACK); m.box(.10, .06, .03, S["DARK"], at=(0, w/2 + .02, .01)); body(m, x, h, z, (w/2, w/2, .028), K["RAILT"], T, flag=3)
+trolley(-1.14, 3.16, 5.62); railtarget(-1.14, 2.78, 5.62, .46); trolley(1.80, 3.50, 10.42, 1.05); railtarget(1.80, 3.06, 10.42, .51)
+def hung(x, top, z, L, r, tex_, kind, thick=.03, pulley=False):
+    """Chain (ghost) + disc: Lua swings both about (x, top, z)."""
+    # chain meshes hang along local -Y, disc faces the shooter (local +Y -> -Z)
+    c = Mesh().chain((0, (L - r) / 2, 0), (0, -(L - r) / 2, 0)); body(c, x, top - (L - r) / 2, z, (.02, (L - r) / 2, .02), K["CHAIN"], COL_GHOST, flag=3)
+    d = Mesh().lathe([(-thick, r, .9), (thick, r, .1)], S["DARK"] if thick < .02 else S["WOODY"], 24, cap=tex_, capb=tex_ if thick < .02 else TBACK); body(d, x, top - L, z, (r, thick, r), kind, T, flag=3, cyl=True, q=FACE)
+    if pulley: m = Mesh().box(.12, .13, .14, YELL); m.box(.06, .10, .04, S["DARK"], at=(0, -.09, 0)); static(m, x, top + .04, z)
+hung(2.14, 3.05, 5.62, 1.10, .29, RNDT, K["PENDULUM"], .035, True)
+hung(-2.93, 3.08, 5.62, .90, .135, GONGR, K["GONG"], .012); hung(-2.30, 3.08, 5.62, .81, .110, GONGW, K["GONG"], .012); hung(-3.90, 3.53, 10.65, 1.13, .165, GONGR, K["GONG"], .012)
+# target wheel: hub + arms (one body) and six discs
+WX, WH, WZ, WR = -3.72, 1.84, 19.5, 1.04
+st = Mesh(); st.box(.24, WH, .14, M_STEEL, at=(0, WH / 2, .20)); st.box(.10, WH, .02, M_RAW, at=(0, WH / 2, .12)); st.box(1.50, .30, .62, M_STEEL, at=(0, .15, .10), skip="bottom front"); striped(st, 1.50, .15, 0, (0, .20, -.212)); st.box(1.5, .13, .01, M_STEEL, at=(0, .06, -.21)); st.box(.44, .15, .04, S["DARK"], at=(0, .20, -.215)); st.box(.24, .07, .03, S["LEDG"], at=(0, .20, -.235))
+static(st, WX, 0, WZ); solid(WX, .12, WZ + .1, 1.35, .24, .62, mat=STEEL)
+m = Mesh().lathe([(-.05, .235, .9), (.046, .235, .1), (.05, .229, .05)], M_STEEL.r, 36, cap=HUBF); m.lathe([(.05, .062, .95), (.082, .060, .6), (.098, .050, .3), (.108, .030, .1), (.110, .004, .02)], S["BRASS"], 24)
+for k in range(6): a = k * math.pi / 3; m.box(.095, .035, WR - .22, Mat(SPOKE, .82, .095, True), at=((WR - .02) / 2 * math.sin(a), .0, (WR - .02) / 2 * math.cos(a)), rot=ry(a))
+body(m, WX, WH, WZ, (.15, .05, .15), K["HUB"], T, flag=3, cyl=True, q=FACE)
+for k in range(6):
+    a = k * math.pi / 3; c = DISCW if k % 2 else DISCR
+    body(Mesh().lathe([(-.018, .265, .9), (.018, .265, .1)], S["DARK"], 24, cap=c, capb=c), WX + WR * math.sin(a), WH + WR * math.cos(a), WZ - .06, (.265, .018, .265), K["DISC"], T, flag=3, cyl=True, q=FACE)
+# conveyor: belt top at 1.16 m, items travel +x, drop into the bin and are fed again on the left
+CX0, CX1, CZ, CH = -6.98, -3.72, 10.08, 1.27
+cv = Mesh(); L = CX1 - CX0; cx = (CX0 + CX1) / 2
+for q_ in (-1, 1): [cv.box(L / 2, .25, .05, M_STEEL, at=(e_ * L / 4, CH - .115, q_ * .31), front=CONV, back=CONV, skip="left" if e_ > 0 else "right") for e_ in (-1, 1)]; [hexbolt(cv, (-L / 2 + (e_ * 128 + bx_) / 256 * L / 2, CH - .115 + .125 - by_ / 64 * .25, q_ * .336), (0, 0, q_), .010) for e_ in range(4) for bx_ in (7, 121) for by_ in (21, 48)]; cv.box(L, .03, .03, M_RAW, at=(0, CH + .055, q_ * .31))
+cv.box(L - .1, .05, .56, M_BELT, at=(0, CH - .025, 0)); cv.box(L - .1, .03, .56, M_BELT, at=(0, CH - .19, 0), skip="top")
+for x_ in (-L/2 + .02, L/2 - .02): cv.rod((x_, CH - .10, -.29), (x_, CH - .10, .29), .095, M_BELT.r, 14)
+for x_ in (-1.25, 0, 1.25):
+    for q_ in (-1, 1): cv.box(.08, CH - .2, .08, M_STEEL, at=(x_, (CH - .2) / 2, q_ * .26), skip="top bottom")
+    cv.box(.06, .06, .5, M_STEEL, at=(x_, .30, 0))
+cv.box(.66, .56, .30, M_STEEL, at=(-L/2 + .78, CH - .04, -.47), front=MOTOR, left=S["DARK"], bottom=S["DARK"]); cv.lathe([(-.02, .155, .9), (.10, .150, .5), (.13, .125, .3), (.15, .118, .1)], M_STEEL.r, 24, (-L/2 + .66, CH - .10, -.62), rx(-math.pi / 2), cap=HUBF)
+cv.box(.56, .34, .60, M_STEEL, at=(-L/2 + .72, CH + .15, .02), skip="right bottom"); cv.box(.10, .30, .72, M_STEEL, at=(L/2 + .02, CH - .03, 0), skip="top"); [cv.box(.12, .06, .07, M_STEEL, at=(L/2 + .0, CH + .13, q_ * .32)) for q_ in (-1, 1)]
+static(cv, cx, 0, CZ)
+solid(cx, CH - .10, CZ, L, .20, .60, K["BELT"], mat=STEEL); solid(cx, CH - .03, CZ - .31, L, .18, .05, mat=STEEL); solid(cx, CH - .03, CZ + .31, L, .18, .05, mat=STEEL); [solid(cx + q_, .56, CZ, .07, 1.12, .60, mat=STEEL) for q_ in (-1.25, 0, 1.25)]
+bn = Mesh()       # catch bin below the discharge end
+for q_ in (-1, 1): bn.box(.04, .62, .80, M_STEEL, at=(q_ * .36, .31, 0)); bn.box(.72, .62, .04, M_STEEL, at=(0, .31, q_ * .38)); solid(CX1 + .42 + q_ * .36, .31, CZ, .04, .62, .80, mat=STEEL); solid(CX1 + .42, .31, CZ + q_ * .38, .72, .62, .04, mat=STEEL)
+bn.box(.70, .02, .74, M_STEEL, at=(0, .02, 0)); static(bn, CX1 + .42, 0, CZ)
+for k in range(8): body(Mesh().box(.035, .012, .54, S["DARK"]), CX0 + .2 + k * (L - .4) / 8, CH + .006, CZ, (.017, .006, .27), K["SLAT"], COL_GHOST, flag=3)
+for k, (knd, c) in enumerate((("b", 0), ("c", 0), ("b", 1), ("c", 0), ("b", 2), ("b", 1), ("c", 0), ("x", 0))):
+    x_ = CX0 + .30 + k * .385
+    if knd == "b": bottle(x_, CH, CZ - .06, c, 1.42, 1.12)
+    elif knd == "c": can(x_, CH, CZ - .06, k * 1.1)
+    else: card(x_, CH, CZ, .22, .16, .20, .3)
+# plate rack on the right: timber frame, warm bar light, five hinged steel plates
+RX0, RX1, RZ, RH0, RH1 = 4.70, 7.45, 10.95, .85, 2.70; rk = Mesh(); w = RX1 - RX0
+rk.box(w, RH1 - RH0, .06, M_DECK2, at=(0, (RH0 + RH1) / 2, .22)); [rk.box(w + .06, .19, .36, M_DARKW, at=(0, hh_, .06)) for hh_ in (RH1 + .07, RH1 - .125, RH0 + .10, RH0 - .095)]; rk.box(w + .2, .05, .44, M_DARKW, at=(0, RH0 - .22, .04))
+for x_ in (-w/2, w/2): rk.box(.15, RH1 - RH0, .34, M_DARKW, at=(x_, (RH0 + RH1) / 2, .06)); rk.box(.12, RH0 - .2, .12, M_STEEL, at=(x_, RH0 / 2 - .1, .10), skip="top bottom")
+rk.box(w - .1, .04, .05, S["DARK"], at=(0, RH1 - .33, .06)); rk.rod((-.42, RH1 + .02, -.19), (.34, RH1 + .02, -.19), .036, S["GLOW"], 10); [rk.box(.05, .10, .12, S["GRATE"], at=(xx, RH1 + .02, -.16)) for xx in (-.44, .36)]; static(rk, (RX0 + RX1) / 2, 0, RZ)
+solid((RX0 + RX1) / 2, (RH0 + RH1) / 2, RZ + .22, w, RH1 - RH0, .06, mat=STEEL); solid((RX0 + RX1) / 2, RH0, RZ + .06, w, .14, .36, mat=WOODEN); solid((RX0 + RX1) / 2, RH1, RZ + .06, w, .14, .36, mat=WOODEN)
+for k in range(5):
+    u0, v0, u1, v1 = PLATE; m = Mesh().box(.39, .76, .024, ((u0, v0, u1, v1), (u1, v1, u0, v0), (u1, v0, u0, v1), (u0, v1, u1, v0), (u0, v0, u1, v1))[k], left=S["GRATE"], right=S["GRATE"], top=S["GRATE"], bottom=S["GRATE"]); m.box(.065, .14, .045, S["DARK"], at=(0, .42, 0)); m.box(.045, .09, .02, S["GRATE"], at=(0, .41, -.03)); body(m, RX0 + .45 + k * .455, RH1 - .33 - .40, RZ - .03, (.195, .38, .016), K["PLATE"], T, flag=3)
+if len(ecs_entities) == 0: raise SystemExit
+# sand-coloured crates + tyres of clutter against the walls keep the far room from looking empty
+fx_ = Mesh(); fx_.box(1.1, .55, .7, M_WOOD, at=(6.3, .275, 17.10), skip="bottom"); fx_.box(.8, .5, .6, M_WOOD, at=(6.35, .80, 17.17), skip="bottom"); fx_.box(1.2, .9, .8, M_STEEL, at=(-6.4, .45, 24.30), skip="bottom"); fx_.box(1.3, .7, .8, M_WOOD, at=(6.2, .35, 22.80), skip="bottom"); static(fx_)
+solid(6.3, .275, 17.10, 1.1, .55, .7, mat=WOODEN); solid(6.35, .80, 17.17, .8, .5, .6, mat=WOODEN); solid(-6.4, .45, 24.30, 1.2, .9, .8, mat=STEEL); solid(6.2, .35, 22.80, 1.3, .7, .8, mat=WOODEN)
 
-def add_oil_drum(cx, base_y, cz, dynamic=True):
-    prof = [(0.00, 0.30, 0.99), (0.28, 0.30, 0.68), (0.31, 0.325, 0.64), (0.34, 0.30, 0.60),
-            (0.58, 0.30, 0.38), (0.61, 0.325, 0.34), (0.64, 0.30, 0.30), (0.92, 0.30, 0.02)]
-    add_lathe_prop(cx, base_y + 0.003, cz, prof, UV_DRUM, segs=12, obj_id=223, dynamic=dynamic, mass=8.5, rest=0.22, extra_mask=COMP_JUNK)
-
-def add_clay_pot(cx, base_y, cz):
-    prof = [(0.00, 0.095, 0.98), (0.22, 0.140, 0.24), (0.24, 0.156, 0.16), (0.29, 0.156, 0.03)]
-    add_lathe_prop(cx, base_y + 0.003, cz, prof, UV_CLAYPOT, segs=10, obj_id=224, dynamic=True, mass=1.2, rest=0.24, extra_mask=COMP_JUNK)
-
-def add_traffic_cone(cx, base_y, cz):
-    prof = [(0.00, 0.21, 0.98), (0.04, 0.20, 0.90), (0.06, 0.15, 0.84), (0.58, 0.045, 0.06), (0.62, 0.040, 0.01)]
-    add_lathe_prop(cx, base_y + 0.003, cz, prof, UV_CONE, segs=8, obj_id=225, dynamic=True, mass=1.4, rest=0.35, extra_mask=COMP_JUNK)
-
-def add_bench(cx, cz, sx, sz, h=0.88):
-    """Realistic wooden shooting bench with thick timber plank top + riveted steel legs!"""
-    top_t = 0.09
-    add_box(cx, GY + h - top_t*0.5, cz, sx, top_t, sz, UV_WOOD, dynamic=False, collider=True)
-    # 4 sturdy structural steel legs (non-collider visual detail; tabletop collider holds bottles cleanly!)
-    lx, lz = sx*0.5 - 0.10, sz*0.5 - 0.08
-    leg_h = h - top_t
-    for dx in (-lx, lx):
-        for dz in (-lz, lz):
-            add_box(cx + dx, GY + leg_h*0.5, cz + dz, 0.08, leg_h, 0.08, UV_STEEL, dynamic=False, collider=False)
-    # Lower cross-brace shelf
-    add_box(cx, GY + 0.22, cz, sx - 0.22, 0.05, sz - 0.18, UV_WOOD, dynamic=False, collider=False)
-    return GY + h
-
-def add_collider_only(cx, cy, cz, sx, sy, sz):
-    """Register an invisible static Jolt ECS wall collider (0 visual tris -> zero stretched wall UV/clipping!)."""
-    v_start = n_vm_verts + len(w_pos)
-    cmask = COMP_TRANSFORM | COMP_COLLIDER
-    ecs_entities.append((cmask, 0, v_start, 0, (cx, cy, cz), 0.0, 0.28, (sx*0.5, sy*0.5, sz*0.5)))
-
-# ==============================================================================
-# A) ENCLOSED REALISTIC SHOOTHOUSE ARCHITECTURE (Walls, Roof, Rafters, HDR Lights!)
-# ==============================================================================
-BAY_W = 15.2   # x = -7.6 .. +7.6
-BAY_H = 4.90   # y = GY .. GY + 4.90
-
-# 1) Ballistic Concrete & Acoustic Baffle Side + Rear Walls (crisp 3.0m x 4.9m panels, ZERO stretched UV!)
-for side_x in (-7.65, 7.65):
-    for cz in (-3.0, 0.0, 3.0, 6.0, 9.0, 12.0, 15.0, 18.0, 21.0, 24.0):
-        add_box(side_x, GY + BAY_H*0.5, cz, 0.45, BAY_H, 3.02, UV_WALL, dynamic=False, collider=False)
-# Crisp 3.0m segmented Rear Range Wall (z = -4.65 -> inner face at z = -4.425, seals 100% of back wall!)
-for rx in (-6.0, -3.0, 0.0, 3.0, 6.0):
-    add_box(rx, GY + BAY_H*0.5, -4.65, 3.04, BAY_H, 0.45, UV_WALL, dynamic=False, collider=False)
-# Invisible full-length Jolt physics boundary colliders (keeps player & blasted bottles inside without stretched geometry!)
-add_collider_only(-7.55, GY + 2.4, 10.5, 0.30, 4.8, 30.2)  # West wall collider
-add_collider_only( 7.55, GY + 2.4, 10.5, 0.30, 4.8, 30.2)  # East wall collider
-add_collider_only( 0.0,  GY + 2.4, -4.55, 15.4, 4.8, 0.40) # Rear range wall collider
-
-# Architectural concrete pilasters along side walls + rear corners
-for sx in (-7.20, 7.20):
-    for cz in (-4.1, 0.5, 5.5, 10.5, 15.5, 20.5, 24.8):
-        add_box(sx, GY + BAY_H*0.5, cz, 0.55, BAY_H, 0.55, UV_STEEL, dynamic=False, collider=False)
-
-# 2) Corrugated Galvanized Steel Ceiling Deck (crisp 2.6m x 2.6m panels, covers full z=-4.8..+25.8!) + Steel Rafters!
-for gz in range(-2, 10):
-    cz = gz * 2.55 + 0.35
-    for gx in range(-3, 3):
-        cx = gx * 2.60 + 1.30
-        add_box(cx, GY + BAY_H + 0.10, cz, 2.64, 0.16, 2.60, UV_CORRUG, dynamic=False, collider=False)
-for cz in (-2.0, 2.5, 7.0, 11.5, 16.0, 20.5, 24.5):
-    add_box(0.0, GY + BAY_H - 0.22, cz, 15.0, 0.36, 0.28, UV_STEEL, dynamic=False, collider=False)
-
-# Overhead Industrial HDR LED/Fluorescent Tube Bay Lights (bright emissive diffuser -> Kawase HDR Bloom!)
-for cz in (-1.5, 3.2, 8.0, 13.0, 18.0, 22.8):
-    for lx in (-3.2, 3.2):
-        # Dark steel suspension shroud + glowing warm-white HDR diffuser panel underneath!
-        add_box(lx, GY + BAY_H - 0.42, cz, 0.48, 0.10, 2.1, UV_STEEL, dynamic=False, collider=False)
-        add_box(lx, GY + BAY_H - 0.50, cz, 0.40, 0.05, 1.95, UV_LED_LIGHT, obj_id=240, dynamic=False, collider=False)
-
-# 3) Authentic Rubber-Tire & Burlap Sandbag Bullet-Trap Backstop Berm (z = 24.6 .. 25.8)
-for tx in (-5.6, -2.8, 0.0, 2.8, 5.6):
-    add_box(tx, GY + 1.45, 25.3, 2.84, 2.9, 1.1, UV_TIRES, dynamic=False, collider=False)
-    add_box(tx, GY + 3.65, 25.4, 2.84, 2.5, 0.9, UV_WALL,  dynamic=False, collider=False)
-add_collider_only(0.0, GY + 2.4, 25.2, 15.4, 4.8, 0.8) # Backstop collider (no stretched visual!)
-# Tiered Sandbag Bunkers flanking backstop & mid-range!
-for bx, bz, sx, sy in ((-5.4, 23.8, 3.6, 1.15), (5.4, 23.8, 3.6, 1.15), (-5.2, 13.8, 2.8, 0.96), (5.2, 14.5, 2.8, 0.96)):
-    add_box(bx, GY + sy*0.5, bz, sx, sy, 0.82, UV_SANDBAG, dynamic=False, collider=True)
-
-# 4) Tactical Shoothouse Firing Line Booth Dividers & CQB Plywood Partitions!
-# Left & Right shooting lane partitions near player (wide enough to catch warm overhead light cleanly!)
-add_box(-3.65, GY + 1.35, 1.55, 0.16, 2.70, 1.40, UV_WOOD, dynamic=False, collider=True)
-add_box( 3.65, GY + 1.35, 1.55, 0.16, 2.70, 1.40, UV_WOOD, dynamic=False, collider=True)
-# Single crisp tactical safety firing-line strip painted across the range floor at z = 2.05!
-add_box( 0.00, GY + 0.018, 2.05, 14.4, 0.012, 0.14, UV_CINDER, dynamic=False, collider=False)
-# Tactical "LIVE FIRE / RANGE" metal safety plaques mounted on side walls & CQB partition!
-add_box(-7.38, GY + 2.35, 5.20, 0.06, 0.85, 0.85, UV_SIGN, dynamic=False, collider=False)
-add_box( 7.38, GY + 2.35, 5.20, 0.06, 0.85, 0.85, UV_SIGN, dynamic=False, collider=False)
-add_box( 5.65, GY + 2.15, 7.24, 0.82, 0.82, 0.06, UV_SIGN, dynamic=False, collider=False)
-# CQB Shoothouse Plywood Wall with Shooting Window Ledge at z = 7.4 (right half)!
-add_box( 3.15, GY + 0.52, 7.40, 3.60, 1.04, 0.24, UV_WOOD, dynamic=False, collider=True)   # window sill wall (bottles sit on top!)
-add_box( 5.65, GY + 1.50, 7.40, 1.50, 3.00, 0.24, UV_WOOD, dynamic=False, collider=True)   # right jamb
-add_box( 3.15, GY + 2.65, 7.40, 3.60, 0.70, 0.24, UV_WOOD, dynamic=False, collider=False)  # header lintel
-# Left-side Cinderblock Low Tactical Cover Barrier at z = 6.2
-add_box(-3.10, GY + 0.56, 6.20, 2.60, 1.12, 0.44, UV_CINDER, dynamic=False, collider=True)
-# Mid-range Concrete Cinderblock Cover at z = 11.2
-add_box( 0.0,  GY + 0.48, 11.2, 2.50, 0.96, 0.42, UV_CINDER, dynamic=False, collider=True)
-
-# 5) Shooting Range Timber Benches & Bottle-Plank Tables!
-# Foreground Right Bench (right in front of player sightline!)
-bench_r_top = add_bench( 1.95, 3.25, 2.30, 0.82, h=0.90)
-# Foreground Left Bench (angled flank)
-bench_l_top = add_bench(-2.15, 3.70, 2.15, 0.78, h=0.88)
-# Center-Mid Bottle Shelf Table (z = 8.9, x = -0.35)
-bench_m_top = add_bench(-0.35, 8.90, 2.60, 0.72, h=0.94)
-# Downrange Long Target Bench (z = 15.2, x = 0.0)
-bench_f_top = add_bench( 0.00, 15.2, 3.80, 0.76, h=0.92)
-
-# ==============================================================================
-# B) GLASS BOTTLES & SHOOTABLE RANGE JUNK (Dynamic Jolt Rigid Bodies!)
-# ==============================================================================
-# 1) FOREGROUND RIGHT BENCH (z = 3.25): Lineup of glossy Glass Bottles + Soda Cans + Explosive Propane!
-add_glass_bottle(1.12, bench_r_top, 3.18, kind=0)        # Amber Beer
-add_glass_bottle(1.36, bench_r_top, 3.28, kind=1)        # Tall Emerald Wine
-add_glass_bottle(1.62, bench_r_top, 3.15, kind=2)        # Clear Soda
-add_glass_bottle(1.88, bench_r_top, 3.30, kind=3)        # Cobalt Glass
-add_glass_bottle(2.14, bench_r_top, 3.20, kind=0)        # Amber Beer
-add_soda_can    (1.24, bench_r_top, 3.04)                # Red Cola Can
-add_soda_can    (1.74, bench_r_top, 3.02)                # Red Cola Can
-add_soda_can    (2.34, bench_r_top, 3.32)                # Red Cola Can
-add_propane_tank(2.74, bench_r_top, 3.25)                # RED EXPLOSIVE PROPANE ON BENCH EDGE!
-
-# 2) FOREGROUND LEFT BENCH (z = 3.70): Glass Bottles + Clay Pots + Cardboard Ammo Box!
-add_glass_bottle(-1.35, bench_l_top, 3.62, kind=1)       # Emerald Wine
-add_glass_bottle(-1.58, bench_l_top, 3.76, kind=2)       # Clear Soda
-add_glass_bottle(-1.82, bench_l_top, 3.58, kind=0)       # Amber Beer
-add_soda_can    (-2.06, bench_l_top, 3.68)               # Cola Can
-add_clay_pot    (-2.45, bench_l_top, 3.72)               # Terracotta Clay Pot
-add_box         (-2.90, bench_l_top + 0.19, 3.70, 0.42, 0.36, 0.38, UV_CARDBOARD, dynamic=True, mass=1.1, rest=0.22, extra_mask=COMP_JUNK)
-
-# 3) CQB WINDOW SILL (z = 7.40, y_top = GY + 1.04): Glass Bottle Sniping Gallery!
-sill_top = GY + 1.04
-for i, bx in enumerate((1.75, 2.15, 2.55, 2.95, 3.35, 3.85, 4.30)):
-    if i % 3 == 2:
-        add_soda_can(bx, sill_top, 7.40)
-    else:
-        add_glass_bottle(bx, sill_top, 7.40, kind=i)
-
-# 4) CENTER-MID TABLE (z = 8.90): Propane Tank surrounded by 5 Glass Bottles -> Chain Reaction!
-add_glass_bottle(-1.32, bench_m_top, 8.88, kind=0)
-add_glass_bottle(-0.92, bench_m_top, 8.95, kind=3)
-add_propane_tank(-0.35, bench_m_top, 8.90)               # Center explosive propane!
-add_glass_bottle( 0.22, bench_m_top, 8.92, kind=1)
-add_glass_bottle( 0.62, bench_m_top, 8.86, kind=2)
-add_clay_pot    ( 0.86, bench_m_top, 8.95)
-
-# 5) LEFT CINDERBLOCK COVER TOP (z = 6.20, y_top = GY + 1.12): Clay Pots, Bottles & Can!
-cov_l_top = GY + 1.12
-add_clay_pot    (-3.95, cov_l_top, 6.20)
-add_glass_bottle(-3.40, cov_l_top, 6.18, kind=0)
-add_glass_bottle(-3.00, cov_l_top, 6.24, kind=1)
-add_soda_can    (-2.55, cov_l_top, 6.18)
-add_glass_bottle(-2.15, cov_l_top, 6.22, kind=2)
-
-# 6) MID-RANGE CINDERBLOCK TOP (z = 11.2, y_top = GY + 0.96): Bottles + Propane + Cone!
-cov_m_top = GY + 0.96
-add_glass_bottle(-0.85, cov_m_top, 11.2, kind=3)
-add_glass_bottle(-0.35, cov_m_top, 11.2, kind=0)
-add_soda_can    ( 0.10, cov_m_top, 11.2)
-add_glass_bottle( 0.55, cov_m_top, 11.2, kind=1)
-add_clay_pot    ( 0.95, cov_m_top, 11.2)
-
-# 7) RUSTY 55-GALLON OIL DRUMS + JUNK PERCHED ON DRUM LIDS + SCATTERED FLOOR JUNK!
-# Right-mid drum pair with propane & bottle on top!
-add_oil_drum    ( 4.65, GY, 4.90, dynamic=True)
-add_propane_tank( 4.65, GY + 0.925, 4.90)
-add_oil_drum    ( 5.45, GY, 5.45, dynamic=True)
-add_glass_bottle( 5.45, GY + 0.925, 5.45, kind=0)
-# Left-mid drums!
-add_oil_drum    (-5.10, GY, 4.60, dynamic=True)
-add_clay_pot    (-5.10, GY + 0.925, 4.60)
-add_oil_drum    (-5.30, GY, 9.60, dynamic=True)
-add_propane_tank(-5.30, GY + 0.925, 9.60)
-# Downrange flank drums
-add_oil_drum    ( 4.90, GY, 12.2, dynamic=True)
-add_oil_drum    (-4.60, GY, 16.5, dynamic=True)
-
-# 8) MILITARY OLIVE-DRAB AMMO CRATE STACKS + CARDBOARD BOXES + TRAFFIC CONES!
-# Right-flank ammo crate stack (z = 5.4, x = 0.65)
-add_box( 0.45, GY + 0.34, 5.15, 0.68, 0.68, 0.68, UV_CRATE, dynamic=True, mass=3.2, rest=0.26, extra_mask=COMP_JUNK)
-add_box( 0.45, GY + 1.03, 5.15, 0.62, 0.62, 0.62, UV_CRATE, dynamic=True, mass=2.5, rest=0.28, extra_mask=COMP_JUNK)
-add_glass_bottle(0.45, GY + 1.345, 5.15, kind=2)
-# Left-lane cardboard & ammo crate clutter (z = 8.4, x = -4.2)
-add_box(-4.20, GY + 0.36, 8.40, 0.72, 0.72, 0.72, UV_CRATE, dynamic=True, mass=3.4, rest=0.26, extra_mask=COMP_JUNK)
-add_box(-3.40, GY + 0.30, 8.55, 0.60, 0.60, 0.60, UV_CARDBOARD, dynamic=True, mass=1.3, rest=0.24, extra_mask=COMP_JUNK)
-add_box(-4.15, GY + 0.98, 8.40, 0.52, 0.50, 0.52, UV_CARDBOARD, dynamic=True, mass=1.0, rest=0.24, extra_mask=COMP_JUNK)
-# Scattered traffic cones & loose floor junk
-add_traffic_cone(-0.95, GY, 5.85)
-add_traffic_cone( 3.65, GY, 9.85)
-add_traffic_cone(-2.40, GY, 13.4)
-add_propane_tank( 2.85, GY, 12.6)
-add_soda_can    ( 0.85, GY, 3.85)
-add_glass_bottle(-0.55, GY, 4.10, kind=0)
-
-# 9) DOWNRANGE LONG BENCH (z = 15.2): Grand Finale Bottle & Propane Row!
-for i, bx in enumerate((-1.55, -1.10, -0.65, 0.65, 1.10, 1.55)):
-    add_glass_bottle(bx, bench_f_top, 15.2, kind=i)
-add_propane_tank(0.0, bench_f_top, 15.2)
-
-# 10) REACTIVE SHOOTING TARGETS: 5 Swaying Bullseye Paper Targets + 4 AR500 Steel Poppers!
-# Dynamic Knockdown Bullseye Targets on static steel pedestals
-for tx, tz in ((-1.9, 10.2), (2.2, 10.8), (-3.2, 17.6), (3.1, 18.2), (0.0, 21.0)):
-    add_box(tx, GY + 0.38, tz, 0.18, 0.76, 0.18, UV_STEEL, dynamic=False, collider=True)
-    add_box(tx, GY + 1.34, tz, 0.76, 1.14, 0.12, UV_TARGET, dynamic=True, mass=1.8, rest=0.34, extra_mask=COMP_TARGET)
-
-# Reactive AR500 Painted Steel Poppers (gleaming bullet-spattered steel!)
-for px, pz in ((-0.4, 6.6), (3.6, 14.2), (-3.8, 12.8), (1.6, 20.4)):
-    add_box(px, GY + 0.18, pz, 0.36, 0.36, 0.24, UV_STEEL, dynamic=False, collider=True)
-    add_box(px, GY + 0.84, pz, 0.48, 0.94, 0.10, UV_GONG,  dynamic=True, mass=2.6, rest=0.38, extra_mask=COMP_TARGET)
-
-# 11) Crisp 2m x 2m Tiled Concrete Shooting Range Floor (x=-8..+8, z=-6..+26 -> 256 texels/m!)
-for gx in range(-4, 4):
-    for gz in range(-3, 13):
-        x0, x1 = gx * 2.0, (gx + 1) * 2.0
-        z0, z1 = gz * 2.0, (gz + 1) * 2.0
-        bv = n_vm_verts + len(w_pos)
-        u0, v0, u1, v1 = UV_FLOOR
-        for px, pz, uu, vv in ((x0, z0, u0, v1), (x0, z1, u0, v0), (x1, z1, u1, v0), (x1, z0, u1, v1)):
-            w_pos.append((px, GY + 0.01, pz)); w_uv.append((uu, vv))
-        w_faces.append((200, bv, bv+1, bv+2))
-        w_faces.append((200, bv, bv+2, bv+3))
-
+# ---------------------------------------------------------------- E) debris pools (parked below the floor until something breaks)
+def shard(tex_, r, thick, n, rr):
+    """Irregular convex chip with a real edge; slight bow so it catches light as it tumbles."""
+    a = np.sort(rr.uniform(0, 2 * math.pi, n)) if n > 4 else np.array([k * 2 * math.pi / n + rr.uniform(-.35, .35) for k in range(n)]); rad = r * rr.uniform(.6, 1.15, n)
+    top = [(rad[k] * math.cos(a[k]), thick / 2, rad[k] * math.sin(a[k])) for k in range(n)]; m = Mesh(); u0, v0, u1, v1 = tex_; uv = lambda p: (u0 + (p[0] / r * .4 + .5) * (u1 - u0), v0 + (p[2] / r * .4 + .5) * (v1 - v0))
+    for k in range(1, n - 1): b = len(m.v); m.v += [top[0], top[k + 1], top[k]]; m.t += [uv(top[0]), uv(top[k + 1]), uv(top[k])]; m.f.append((b, b + 1, b + 2)); dn = [(p[0], -p[1], p[2]) for p in (top[0], top[k], top[k + 1])]; b = len(m.v); m.v += dn; m.t += [uv(p) for p in dn]; m.f.append((b, b + 1, b + 2))
+    for k in range(n): p, q_ = top[k], top[(k + 1) % n]; m.quad(((q_[0], -thick/2, q_[2]), q_, p, (p[0], -thick/2, p[2])), (uv(q_),) * 2 + (uv(p),) * 2)
+    return m
+rr = np.random.default_rng(5); park = lambda k: (-3.0 + (k % 16) * .4, -4.0 - (k // 16) * .5, 2.0); pk = 0
+def pool(mesh, half, kind, tags=COL_DEBRIS, cyl=False):
+    global pk
+    x_, h_, z_ = park(pk); pk += 1; body(mesh, x_, h_, z_, half, kind, tags, flag=3, cyl=cyl)
+for c, nm in enumerate(("SGREEN", "SAMBER", "SBLUE", "SCLEAR")):
+    for i in range(7 if c != 3 else 6): r_ = float(rr.uniform(.020, .042)); pool(shard(S[nm], r_, .006, int(rr.integers(3, 6)), rr), (r_ * .7, .008, r_ * .7), K["SH_GLASS"] + c)
+    # jagged base cup and neck: a broken bottle still reads as a bottle
+    for i in range(2 if c != 3 else 1):
+        m = Mesh().lathe([(-.05, .036, .985), (-.044, .043, .965), (.020, .044, .80)], BOT[c], 12)
+        for k in range(7): a = k * 2 * math.pi / 7; m.box(.030, float(rr.uniform(.02, .07)), .005, S[nm], at=(.042 * math.cos(a), .03, .042 * math.sin(a)), rot=ry(-a + math.pi / 2))
+        pool(m, (.040, .050, .040), K["BASE"] + c, cyl=True)
+        m = Mesh().lathe([(-.045, .034, .40), (-.02, .024, .33), (.0, .0165, .26), (.045, .0150, .065), (.046, .0185, .055), (.062, .0185, .006)], BOT[c], 12); pool(m, (.020, .052, .020), K["NECK"] + c, cyl=True)
+for i in range(9): r_ = float(rr.uniform(.030, .062)); pool(shard(sub(VASE, .2, .35, .8, .75), r_, .012, int(rr.integers(3, 6)), rr), (r_ * .7, .010, r_ * .7), K["SH_GLAZE"])
+for i in range(11): r_ = float(rr.uniform(.030, .070)); pool(shard(S["TERRA"], r_, .014, int(rr.integers(3, 6)), rr), (r_ * .7, .011, r_ * .7), K["SH_TERRA"])
+for i in range(11): L_ = float(rr.uniform(.10, .26)); pool(Mesh().box(float(rr.uniform(.02, .05)), .014, L_, sub(TABLE, .1, .22, .5, .38)), (.018, .010, L_ / 2), K["SH_WOOD"])
+print(f"Scene: {len(ecs_entities)} entities, {len(w_pos)} verts, {len(w_faces)} tris"); assert len(ecs_entities) <= 256 - 28   # the script spawns 28 more: 2 grenades, 3 blasts, 5 bullets, 12 casings, 6 slugs
+# two hand grenades, parked until thrown
+for i in range(2):
+    m = Mesh().lathe([(-.045, .012, .98), (-.040, .024, .92), (-.018, .033, .7), (.010, .033, .45), (.028, .024, .25), (.034, .013, .18), (.048, .012, .05)], sub(OLIVE, .32, .45, .66, .95), 14); m.box(.010, .052, .012, S["GRATE"], at=(.024, .022, 0), rot=rz(-.35)); m.box(.020, .008, .014, S["GRATE"], at=(.006, .052, 0)); pool(m, (.033, .045, .033), K["GRENADE"], 0, cyl=True)
+# blast fronts: a position plus state in range_game.lua's blast system, no mesh
+for i in range(3): ecs_entities.append((COMP_TRANSFORM | COL_GHOST | COL_DEBRIS | (K["BLAST"] << 10), 3, n_vm_verts + len(w_pos), 0, (0, -9, -9 - i), 0.0, 0.0, (.01, .01, .01), 0.0, (0, 0, 0, 1), (0.0, 0.0, 0.0, 0.0)))
+# ammunition as entities: bullets in flight (kinematic, swept by the projectile system in range_game.lua), spent brass and flattened slugs (rigid bodies)
+SC = 1.5                                                  # a touch over life size so that they still read at 720p
+for i in range(5): m = Mesh().lathe([(-.0078, .0045, .9), (.0010, .0045, .5), (.0050, .0034, .3), (.0078, .0010, .1)], S["BRASS"], 8); pool(m, (.0045, .0078, .0045), K["BULLET"], COL_DEBRIS | COL_GHOST, cyl=True)
+for i in range(12):
+    m = Mesh().lathe([(y * SC, r * SC, v) for y, r, v in ((-.0096, .0043, .95), (-.0095, .0050, .92), (-.0083, .0050, .88), (-.0081, .0042, .85), (-.0070, .0042, .82), (-.0066, .0049, .78), (.0096, .0048, .05), (.0096, .0041, .04))], S["BRASS"], 12, cap=S["DARK"], capb=S["BRASS"]); pool(m, (.0050 * SC, .0096 * SC, .0050 * SC), K["CASING"], cyl=True)
+for i in range(6): m = Mesh().lathe([(-.0022, .0062, .9), (-.0008, .0078, .6), (.0012, .0070, .3), (.0030, .0030, .1)], S["RUST"] if i % 2 else S["BRASS"], 9); pool(m, (.0072, .0026, .0072), K["SLUG"], cyl=True)
+# light probe for reflections and glass
+vt_pack.add_probe(OUT_VT, env_probe.bake(w_pos, w_uv, [(a - n_vm_verts, b_ - n_vm_verts, c - n_vm_verts) for _, a, b_, c in w_faces], ALB1, ORM1, os.path.join(ROOT, "scripts/range_game.lua")))
 # ==============================================================================
 # 5) Write OBJ, NSKL, and NECS Outputs!
 # ==============================================================================
@@ -1271,7 +1334,7 @@ all_pos = vm_pos + w_pos
 all_uv  = vm_uv  + w_uv
 all_faces = vm_faces + w_faces
 with open(OUT_OBJ, "w") as f:
-    f.write(f"# P320 Tactical Pistol ({n_vm_verts} verts) + Realistic Shoothouse Gun Range\n")
+    f.write(f"# P320 Tactical Pistol ({n_vm_verts} verts) + interactive shooting range\n")
     for x, y, z in all_pos:
         f.write(f"v {x:.5f} {y:.5f} {z:.5f}\n")
     for u, v in all_uv:
@@ -1298,16 +1361,16 @@ print(f"Wrote {OUT_SKL}: {os.path.getsize(OUT_SKL)} B ({n_joints} joints, {len(a
 
 n_dyn = sum(1 for e in ecs_entities if e[1] != 0)
 with open(OUT_ECS, "wb") as f:
-    f.write(struct.pack("<4I2f2I", 0x5343454E, len(ecs_entities), n_dyn, 0, -9.81, GY, 0, 0))
-    for cmask, bflags, v_start, v_count, (cx, cy, cz), inv_m, rest, (hx, hy, hz) in ecs_entities:
+    f.write(struct.pack("<4I2f2I", 0x5343454E, len(ecs_entities), n_dyn, 0, -9.81, GY, 1, 0))   # word 6 = 1: records carry a material
+    for cmask, bflags, v_start, v_count, (cx, cy, cz), inv_m, rest, (hx, hy, hz), shape, quat_, mat_ in ecs_entities:
         f.write(struct.pack(
             "<4I 4f 4f 4f 4f 4f 4f",
             cmask, bflags, v_start, v_count,
             cx, cy, cz, 1.0,
-            0.0, 0.0, 0.0, 1.0,
+            *quat_,
             0.0, 0.0, 0.0, inv_m,
             0.0, 0.0, 0.0, rest,
-            hx, hy, hz, 0.0,
-            100.0, 0.0, 0.0, 0.0,
+            hx, hy, hz, shape,
+            *mat_,
         ))
 print(f"Wrote {OUT_ECS}: {os.path.getsize(OUT_ECS)} B ({len(ecs_entities)} ECS entities: {n_dyn} dynamic, {len(ecs_entities)-n_dyn} static)")

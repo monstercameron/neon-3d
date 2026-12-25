@@ -237,7 +237,7 @@
 
 ## 6. N1X-Targeted Meta-Emitter Optimization (`--target n1x` → `src/aarch64/neon3d_n1x.hex`)
 
-Instead of maintaining a divergent fork, `scripts/emit_m1_hex.py` supports `--target oryon` (default, emitting `98,768 B` `src/aarch64/neon3d_m1_obj.hex` with zero unintended diff) and `--target n1x` (emitting `98,640 B` `src/aarch64/neon3d_n1x.hex`). Every optimization directly targets an empirically measured N1X microarchitectural property (plus shared cross-silicon wins merged from `ab28068` + `8dd4859`):
+Instead of maintaining a divergent fork, `scripts/emit_m1_hex.py` supports `--target oryon` (default, emitting `148,256 B` `src/aarch64/neon3d_m1_obj.hex` with zero unintended diff) and `--target n1x` (emitting `146,752 B` `src/aarch64/neon3d_n1x.hex`). Every optimization directly targets an empirically measured N1X microarchitectural property (plus shared cross-silicon wins merged from `ab28068` + `8dd4859`):
 
 ### 6.1 Before vs. After Production Results (Windows 11 ARM64 Native, `--fx-ultra`, `-j 20`)
 

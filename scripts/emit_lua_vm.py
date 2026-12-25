@@ -11,41 +11,64 @@ Architecture (Section 52 — Native AArch64 Lua JIT):
     s16..s27 (R[12..63] seamlessly backed by [x23 + r*4]) -> ZERO memory loads/stores in hot loops!
   - Emits 1-instruction FADD/FSUB/FMUL/FDIV/FMADD/FMSUB/FNEG/FABS/FRINTM/FMIN/FMAX/FMOV,
     2-instruction auto-fused Compare+Branch (EQ/NE/LT/LE + JZ/JNZ), 3-instruction OP_FORLOOP
-    (fadd + fcmp + b.le), zero-dispatch direct BLR to sys_0..sys_33, and native hardware BL/RET!
+    (fadd + fcmp + b.le), zero-dispatch direct BLR to sys_0..sys_58, and native hardware BL/RET!
   - Keeps full v1/v2 bytecode interpreter as an automatic fallback if mmap(RWX) is unavailable.
 
-Arena Layout (inside 1536 MiB virtual arena, 0x55380000..0x553E0000):
+Arena Layout (inside 1536 MiB virtual arena, 0x55380000..0x55400000):
   OFF_LUA_RAW    = 0x55380000  (256 KiB) Loaded .nlua binary ("NLUA" header + u32 code[] + f32 consts[])
-  OFF_LUA_VM     = 0x553C0000  (128 KiB) L1d-hot VM + JIT metadata:
-    +0x0000: LUA_GLOBALS    (256 x f32 = 1 KiB)
-    +0x0400: LUA_ARRAYS     (16 x 64 x f32 = 4 KiB) zero-GC flat Lua arrays!
-    +0x1400: LUA_REGS       (1024 x f32 = 4 KiB) sliding call-frame register window
-    +0x2400: LUA_CALLSTK    (64 x 16B = 1 KiB) interpreter call stack
-    +0x2800: LUA_LIGHT_OV   (6 x 48B = 288 B) Lua dynamic light overrides
-    +0x2A00: LUA_META       (128 B): code_ptr, const_ptr, n_code, pcs, prng, jit_buf, jit_ok, jit_bytes
-    +0x2B00: LUA_HELPER_TBL (40 x 8B = 320 B): runtime 64-bit addresses of sys_0..33, fast_sincos, rand, tramps
-    +0x4000: LUA_JIT_MAP    (4096 x 4B = 16 KiB): bytecode pc -> byte offset inside LM_JIT_BUF
-    +0x8000: LUA_JIT_FIXUPS (2048 x 16B = 32 KiB): pass-2 branch/call fixup table
+  OFF_LUA_VM     = 0x553C0000  (256 KiB) L1d-hot VM + JIT metadata:
+    +0x00000: LUA_GLOBALS    (256 x f32 = 1 KiB)
+    +0x00400: LUA_LIGHT_OV   (20 x 48B = 960 B) Lua dynamic light overrides
+    +0x00800: LUA_HELPER_TBL (104 x 8B = 832 B): runtime 64-bit addresses of sys_0..N, fast_sincos, rand, tramps
+    +0x01400: LUA_REGS       (1024 x f32 = 4 KiB) sliding call-frame register window
+    +0x02400: LUA_CALLSTK    (64 x 16B = 1 KiB) interpreter call stack
+    +0x02A00: LUA_META       (128 B): code_ptr, const_ptr, n_code, pcs, prng, jit_buf, jit_ok, jit_bytes
+    +0x02C00: LUA_BEAMS      (32 x 48B = 1.5 KiB) volumetric light emitters
+    +0x10000: LUA_ARRAYS     (32 x 256 x f32 = 32 KiB) zero-GC flat Lua arrays (one slot per ECS entity!)
+    +0x18000: LUA_JIT_MAP    (16384 x 4B = 64 KiB): bytecode pc -> byte offset inside LM_JIT_BUF
+    +0x28000: LUA_JIT_FIXUPS (6144 x 16B = 96 KiB): pass-2 branch/call fixup table
+  OFF_FX         = 0x55400000  (64 KiB) per-frame world-space FX queue written by fx.add / fx.decal:
+    +0x0000: u32 count | +0x0040: 1023 x 64B records (see FX_* offsets)
 """
 
 from emit_ecs_jolt import (
     OFF_ECS_HDR, OFF_ECS_COMP, OFF_ECS_RAW, EH_N_ENT, EH_GRAV_Y,
     ECS_MASK, ECS_POS, ECS_ROT, ECS_PREV_POS, ECS_PREV_ROT, ECS_VEL, ECS_ANGVEL,
-    ECS_HALFEXT, ECS_AABB_MIN, ECS_AABB_MAX, ECS_ROT_MAT, ECS_PREV_MAT
+    ECS_HALFEXT, ECS_AABB_MIN, ECS_AABB_MAX, ECS_ROT_MAT, ECS_PREV_MAT,
+    ECS_IMPACT, ECS_INERTIA, ECS_MATERIAL, ECS_SLEEP, ECS_MOVED
 )
 
 OFF_LUA_RAW    = 0x55380000
 OFF_LUA_VM     = 0x553C0000
 
 LUA_GLOBALS    = 0x0000
-LUA_ARRAYS     = 0x0400
+LUA_LIGHT_OV   = 0x0400  # 20 x 48B = 960 B
+LUA_HELPER_TBL = 0x0800  # 104 x 8B = 832 B (sys_0..N_SYS-1, then HLP_*)
 LUA_REGS       = 0x1400
 LUA_CALLSTK    = 0x2400
-LUA_LIGHT_OV   = 0x2800  # 6 x 48B = 288 B
 LUA_META       = 0x2A00
-LUA_HELPER_TBL = 0x2B00  # 40 x 8B = 320 B (sys_0..33, 34=fast_sincos, 35=jit_rand, 36=sys_tramp, 37=call_tramp)
-LUA_JIT_MAP    = 0x4000  # 4096 x 4B = 16 KiB
-LUA_JIT_FIXUPS = 0x8000  # 2048 x 16B = 32 KiB
+LUA_BEAMS      = 0x2C00  # 32 x 48B: x,y,z,reach, r,g,b,cone, half_len (volumetric emitters, light.beam)
+LUA_MAX_BEAMS  = 32
+LUA_JIT_FIXUPS = 0x28000 # 6144 x 16B = 96 KiB
+LUA_ARRAYS     = 0x10000 # 32 x 256 x f32 = 32 KiB
+LUA_JIT_MAP    = 0x18000 # 16384 x 4B = 64 KiB
+LUA_MAX_CODE   = 16378   # bytecode instructions (LUA_JIT_MAP capacity)
+LUA_MAX_LIGHTS = 20
+
+# Per-frame FX queue (Lua -> renderer). 64B records; positions are world space.
+OFF_FX         = 0x55400000
+FX_MAX         = 1023
+FX_KIND        = 0       # u32: 0 additive streak, 1 alpha streak/puff, 2 surface decal
+FX_KIND_DECAL  = 2
+FX_KIND_SHOCK  = 4       # refracting shell: P0 = centre, radius = front radius, r = thickness (m), alpha = strength 0..1
+FX_P0          = 4       # f32[3] segment start (decal: centre)
+FX_P1          = 16      # f32[3] segment end   (decal: surface normal)
+FX_RADIUS      = 28      # f32 world radius
+FX_RGB         = 32      # f32[3] display-space colour 0..1
+FX_ALPHA       = 44      # f32 peak opacity
+FX_SOFT        = 48      # f32 edge softness 0 (hard disc) .. 1 (gaussian-like)
+
+N_SYS          = 59
 
 LM_CODE_PTR    = LUA_META + 0x00  # u64
 LM_CONST_PTR   = LUA_META + 0x08  # u64
@@ -56,14 +79,15 @@ LM_PC_HIT      = LUA_META + 0x1C  # u32
 LM_PC_KEY      = LUA_META + 0x20  # u32
 LM_PRNG        = LUA_META + 0x24  # u32
 LM_PC_MBTN     = LUA_META + 0x28  # u32
-LM_JIT_BUF     = LUA_META + 0x30  # u64 (256 KiB mmap RWX executable buffer!)
+LM_JIT_BUF     = LUA_META + 0x30  # u64 (1 MiB mmap RWX executable buffer)
 LM_JIT_OK      = LUA_META + 0x38  # u32 (1 = native AArch64 JIT active!)
 LM_JIT_BYTES   = LUA_META + 0x3C  # u32
 
-HLP_SINCOS     = 34
-HLP_RAND       = 35
-HLP_SYS_TRAMP  = 36
-HLP_CALL_TRAMP = 37
+HLP_SINCOS     = N_SYS + 0
+HLP_RAND       = N_SYS + 1
+HLP_SYS_TRAMP  = N_SYS + 2
+HLP_CALL_TRAMP = N_SYS + 3
+assert LUA_HELPER_TBL + (N_SYS + 4) * 8 <= LUA_REGS
 
 
 def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
@@ -93,6 +117,13 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     ST_HIT_X       = ST["ST_HIT_X"]
     ST_HIT_Y       = ST["ST_HIT_Y"]
     ST_HIT_Z       = ST["ST_HIT_Z"]
+    ST_LUA_DT, ST_NUM_LIGHTS = ST["ST_LUA_DT"], ST["ST_NUM_LIGHTS"]
+    ST_HUD_TIME, ST_HUD_MAG, ST_HUD_RES = ST["ST_HUD_TIME"], ST["ST_HUD_MAG"], ST["ST_HUD_RES"]
+    ST_HUD_STATS_ON, ST_HUD_RELOAD = ST["ST_HUD_STATS_ON"], ST["ST_HUD_RELOAD"]
+    ST_VM_ON, ST_VM_DIRTY, ST_VM_M, ST_FPS_ZOOM = ST["ST_VM_ON"], ST["ST_VM_DIRTY"], ST["ST_VM_M"], ST["ST_FPS_ZOOM"]
+    ST_XH_ALPHA, ST_XH_GAP = ST["ST_XH_ALPHA"], ST["ST_XH_GAP"]
+    ST_DOF_LUA, ST_DOF_ON, ST_DOF_FOCUS = ST["ST_DOF_LUA"], ST["ST_DOF_ON"], ST["ST_DOF_FOCUS"]
+    ST_HUD_HIT_A, ST_HUD_HIT_K = ST["ST_HUD_HIT_A"], ST["ST_HUD_HIT_K"]
 
     def add_comp_ptr(xd, comp_off, x_eid, sh=4):
         b.mov_imm64(16, OFF_ECS_COMP + comp_off)
@@ -139,10 +170,14 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.mov(2, 20); b.movz(3, 352, w=True)
     b.label("llua_clr")
     b.stp_q_post(0, 1, 2, 32); b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "llua_clr")
+    # Zero all 32 KiB of flat Lua arrays (scripts rely on zeroed tables after boot AND F5 hot-reload!)
+    b.add_imm(2, 20, LUA_ARRAYS >> 12, shift12=1); b.movz(3, 1024, w=True)
+    b.label("llua_clr_arr")
+    b.stp_q_post(0, 1, 2, 32); b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "llua_clr_arr")
 
-    # Allocate 256 KiB RWX JIT buffer via mmap(0, 262144, PROT_READ|WRITE|EXEC=7, MAP_PRIVATE|ANON=0x22, -1, 0) ONCE!
+    # Allocate a 1 MiB RWX JIT buffer via mmap(0, 1048576, PROT_READ|WRITE|EXEC=7, MAP_PRIVATE|ANON=0x22, -1, 0) ONCE!
     b.cbnz(21, "llua_jbuf_ok")
-    b.movz(0, 0); b.mov_imm64(1, 256 * 1024); b.movz(2, 7); b.movz(3, 0x22); b.movn(4, 0); b.movz(5, 0)
+    b.movz(0, 0); b.mov_imm64(1, 1024 * 1024); b.movz(2, 7); b.movz(3, 0x22); b.movn(4, 0); b.movz(5, 0)
     b.movz(8, 222); b.svc(0)
     b.cmp_imm(0, 0); b.bcc("lt", "llua_jbuf_ok")
     b.mov(21, 0)
@@ -163,9 +198,9 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_u(0, 11, 36, w=True); b.str_u(0, 20, LM_PC_MBTN, w=True)
     b.mov_imm32(0, 0x1337BEEF); b.str_u(0, 20, LM_PRNG, w=True)
 
-    # Populate LUA_HELPER_TBL[0..37] with exact runtime 64-bit addresses for zero-dispatch JIT BLR!
+    # Populate LUA_HELPER_TBL with exact runtime 64-bit addresses for zero-dispatch JIT BLR!
     b.movz(1, LUA_HELPER_TBL); b.add_reg(1, 20, 1)
-    for sid in range(34):
+    for sid in range(N_SYS):
         b.adr(0, f"sys_{sid}"); b.str_u(0, 1, sid * 8)
     b.adr(0, "fast_sincos");        b.str_u(0, 1, HLP_SINCOS * 8)
     b.adr(0, "lua_jit_rand");       b.str_u(0, 1, HLP_RAND * 8)
@@ -194,11 +229,13 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.label("lua_call_update")
     b.stp_pre(29, 30, 31, -16)
     st_ldr(2, ST_LUA_ON, w=True); b.cbz(2, "lcu_ret")
+    b.mov_imm64(10, OFF_FX); b.add_reg(10, 19, 10); b.str_u(31, 10, 0, w=True) # new frame -> empty FX queue
     b.mov_imm64(10, OFF_LUA_VM); b.add_reg(10, 19, 10)
     b.ldr_u(0, 10, LM_PC_UPDATE, w=True)
     b.movn(1, 0, w=True); b.cmp_reg(0, 1, w=True); b.bcc("eq", "lcu_ret")
     b.movz(11, LUA_REGS); b.add_reg(11, 10, 11)
     b.str_s(0, 11, 0); b.str_s(1, 11, 4)
+    st_str_s(0, ST_LUA_DT)
     b.bl("lua_run_pc")
     b.label("lcu_ret")
     b.ldp_post(29, 30, 31, 16); b.ret()
@@ -247,7 +284,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     # =========================================================================
     # 2b) lua_run_pc(w0 = start_pc): Executes JIT-compiled native AArch64 directly (or VM fallback!)
     #     Hardware FP Register Window: R[0..23] live directly in s8..s31 (24 live FP registers!),
-    #     x24 permanently pinned to LUA_ARRAYS (x20 + 0x400) for 0-overhead array indexing!
+    #     x24 permanently pinned to LUA_ARRAYS (x20 + 0x10000) for 0-overhead array indexing!
     # =========================================================================
     b.label("lua_run_pc")
     b.mov_imm64(10, OFF_LUA_VM); b.add_reg(10, 19, 10)
@@ -265,12 +302,12 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.mov(20, 10)                                # x20 = OFF_LUA_VM
     b.ldr_u(21, 20, LM_CONST_PTR)                # x21 = K[0..]
     b.movz(23, LUA_REGS); b.add_reg(23, 20, 23)  # x23 = R[0..] frame base
-    b.add_imm(24, 20, 0x400)                     # x24 = LUA_ARRAYS base (pinned!)
+    b.add_imm(24, 20, LUA_ARRAYS >> 12, shift12=1) # x24 = LUA_ARRAYS base (pinned!)
     # Load callback args R[0..5] directly into hardware FP registers s8..s13!
     for k in range(3):
         b.ldp_s(8 + 2 * k, 9 + 2 * k, 23, k * 8)
     # Compute target native address = LM_JIT_BUF + LUA_JIT_MAP[start_pc]!
-    b.movz(1, LUA_JIT_MAP); b.add_reg(1, 20, 1)
+    b.mov_imm32(1, LUA_JIT_MAP); b.add_reg(1, 20, 1)
     b.ldr_w_lsl2(2, 1, 0)                        # w2 = byte offset in JIT buffer
     b.ldr_u(16, 20, LM_JIT_BUF)
     b.add_reg(16, 16, 2)
@@ -301,7 +338,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
 
     # lua_jit_sys_tramp(w12 = A*4, x16 = &sys_<id>):
     #   Saves s8..s31 on stack, syncs R[0..23] -> [x23], invokes sys_<id> directly (ZERO dispatch!),
-    #   restores s8..s31 & x24 = x20 + 0x400!
+    #   restores s8..s31 & x24 = LUA_ARRAYS!
     b.label("lua_jit_sys_tramp")
     b.stp_pre(29, 30, 31, -16)
     b.sub_imm(31, 31, 96)
@@ -312,7 +349,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.add_reg(12, 23, 12) # x12 = &R[A]
     b.mov(24, 20)         # x24 = OFF_LUA_VM (expected by sys_24/25)
     b.bl("lua_sys_invoke")
-    b.add_imm(24, 20, 0x400) # restore pinned LUA_ARRAYS base!
+    b.add_imm(24, 20, LUA_ARRAYS >> 12, shift12=1) # restore pinned LUA_ARRAYS base!
     for k in range(12):
         b.ldp_s(8 + 2 * k, 9 + 2 * k, 31, k * 8)
     b.add_imm(31, 31, 96)
@@ -366,11 +403,11 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.cbz(21, "ljc_fail")
     b.ldr_u(23, 20, LM_CODE_PTR)
     b.ldr_u(24, 20, LM_N_CODE, w=True)
-    b.cmp_imm(24, 4090, w=True); b.bcc("hi", "ljc_fail")
+    b.movz(0, LUA_MAX_CODE, w=True); b.cmp_reg(24, 0, w=True); b.bcc("hi", "ljc_fail")
     b.movz(22, 0) # jit_off = 0
     b.movz(25, 0) # pc = 0
     b.movz(26, 0) # fixup_cnt = 0
-    b.movz(28, LUA_JIT_MAP); b.add_reg(28, 20, 28)
+    b.mov_imm32(28, LUA_JIT_MAP); b.add_reg(28, 20, 28)
 
     # Local compiler helper generators (emit AArch64 instructions that emit AArch64 instructions!)
     def j_emit(w_reg):
@@ -381,7 +418,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
 
     def j_add_fixup(w_tgt_pc, kind, cond_reg=None, cond_imm=0):
         """Record fixup at current x22: {jit_off, target_pc, kind(0=B,1=B.cc,2=ADR_x16), cond}. Clobbers x0,x1."""
-        b.movz(0, LUA_JIT_FIXUPS); b.add_reg(0, 20, 0); b.add_reg(0, 0, 26, lsl=4)
+        b.mov_imm32(0, LUA_JIT_FIXUPS); b.add_reg(0, 20, 0); b.add_reg(0, 0, 26, lsl=4)
         b.str_u(22, 0, 0, w=True)
         b.str_u(w_tgt_pc, 0, 4, w=True)
         b.movz(1, kind, w=True); b.str_u(1, 0, 8, w=True)
@@ -455,6 +492,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.cmp_reg(25, 24); b.bcc("hs", "ljc_pass2")
     # Safety check: keep jit_off < 248 KiB
     b.mov_imm32(0, 248 * 1024); b.cmp_reg(22, 0); b.bcc("hs", "ljc_fail")
+    b.cmp_imm(26, 3064); b.bcc("hs", "ljc_fail") # fixup table capacity
     # Record LUA_JIT_MAP[pc] = jit_off
     b.str_w_lsl2(22, 28, 25)
     # Fetch bytecode word w10 = code[pc++]
@@ -507,13 +545,16 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.mov_imm32(2, 0xBD000280); b.orr_reg(2, 2, 15, lsl=10, w=True); b.orr_reg(2, 2, 4, w=True)
     j_emit(2); b.b("ljc_pass1")
 
-    # 0x05 GETARR A, B, C: fcvtzs w0, sB; and w0,w0,#63; [add w0,w0,#C*64]; ldr sA,[x24,x0,lsl#2] (3-4 insns!)
+    # 0x05 GETARR A, B, C: fcvtzs w0, sB; and w0,w0,#255; [add w0,w0,#C*256]; ldr sA,[x24,x0,lsl#2] (3-4 insns!)
     b.label("jc_getarr")
     b.mov(0, 13, w=True); b.movz(1, 0, w=True); b.bl("lj_src"); b.mov(4, 0, w=True)
     b.mov_imm32(2, 0x1E380000); b.orr_reg(2, 2, 4, lsl=5, w=True); j_emit(2) # fcvtzs w0, sB
-    j_emit_imm(0x12001400, 2) # and w0, w0, #0x3f
-    b.cbz(14, "jga_noc")
-    b.lsl_imm(3, 14, 6, w=True); b.mov_imm32(2, 0x11000000); b.orr_reg(2, 2, 3, lsl=10, w=True); j_emit(2) # add w0,w0,#C*64
+    j_emit_imm(0x12001C00, 2) # and w0, w0, #0xff
+    b.movz(3, 15, w=True); b.and_reg(3, 14, 3, w=True); b.cbz(3, "jga_lo") # add w0, w0, #(C & 15) * 256
+    b.lsl_imm(3, 3, 8, w=True); b.mov_imm32(2, 0x11000000); b.orr_reg(2, 2, 3, lsl=10, w=True); j_emit(2)
+    b.label("jga_lo")
+    b.cmp_imm(14, 16, w=True); b.bcc("lo", "jga_noc")
+    j_emit_imm(0x11400400, 2) # add w0, w0, #1, lsl #12 (arrays 16..31)
     b.label("jga_noc")
     b.mov(0, 12, w=True); b.movz(1, 0, w=True); b.bl("lj_dst"); b.mov(4, 0, w=True)
     b.mov_imm32(2, 0xBC607B00); b.orr_reg(2, 2, 4, w=True); j_emit(2) # ldr sA, [x24, x0, lsl #2]
@@ -524,9 +565,12 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.mov(0, 12, w=True); b.movz(1, 0, w=True); b.bl("lj_src"); b.mov(4, 0, w=True) # s_idx
     b.mov(0, 13, w=True); b.movz(1, 1, w=True); b.bl("lj_src"); b.mov(5, 0, w=True) # s_val
     b.mov_imm32(2, 0x1E380000); b.orr_reg(2, 2, 4, lsl=5, w=True); j_emit(2)
-    j_emit_imm(0x12001400, 2)
-    b.cbz(14, "jsa_noc")
-    b.lsl_imm(3, 14, 6, w=True); b.mov_imm32(2, 0x11000000); b.orr_reg(2, 2, 3, lsl=10, w=True); j_emit(2)
+    j_emit_imm(0x12001C00, 2)
+    b.movz(3, 15, w=True); b.and_reg(3, 14, 3, w=True); b.cbz(3, "jsa_lo") # add w0, w0, #(C & 15) * 256
+    b.lsl_imm(3, 3, 8, w=True); b.mov_imm32(2, 0x11000000); b.orr_reg(2, 2, 3, lsl=10, w=True); j_emit(2)
+    b.label("jsa_lo")
+    b.cmp_imm(14, 16, w=True); b.bcc("lo", "jsa_noc")
+    j_emit_imm(0x11400400, 2) # add w0, w0, #1, lsl #12 (arrays 16..31)
     b.label("jsa_noc")
     b.mov_imm32(2, 0xBC207B00); b.orr_reg(2, 2, 5, w=True); j_emit(2) # str sB, [x24, x0, lsl #2]
     b.b("ljc_pass1")
@@ -741,7 +785,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
 
     # 0x18 SYS A, sys_id(B), nrets(C): ZERO-DISPATCH DIRECT CALL TO sys_<id> via lua_jit_sys_tramp!
     b.label("jc_sys")
-    b.cmp_imm(13, 33, w=True); b.bcc("hi", "ljc_pass1")
+    b.cmp_imm(13, N_SYS - 1, w=True); b.bcc("hi", "ljc_pass1")
     j_emit_imm(0xA9BF7BFD, 2) # stp x29, x30, [sp, #-16]!
     b.lsl_imm(3, 12, 2, w=True); b.mov_imm32(2, 0x5280000C); b.orr_reg(2, 2, 3, lsl=5, w=True); j_emit(2) # movz w12, #(A*4)
     # ldr x16, [x20, #(LUA_HELPER_TBL + sys_id*8)]
@@ -767,7 +811,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.label("ljc_pass2")
     b.str_w_lsl2(22, 28, 24) # LUA_JIT_MAP[n_code] = end_off
     j_emit_imm(0xD65F03C0, 2) # trailing safety RET
-    b.movz(0, LUA_JIT_FIXUPS); b.add_reg(10, 20, 0) # x10 = fixup ptr
+    b.mov_imm32(0, LUA_JIT_FIXUPS); b.add_reg(10, 20, 0) # x10 = fixup ptr
     b.movz(11, 0) # i = 0..fixup_cnt-1
     b.label("ljc_fx_lp")
     b.cmp_reg(11, 26); b.bcc("hs", "ljc_flush")
@@ -903,16 +947,16 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     ldr_vreg(0, 12); b.add_reg(1, 24, 15, lsl=2); b.str_s(0, 1, 0); b.b("lvm_loop")
     b.label("op_getarr")
     ldr_vreg(0, 13); b.fcvtzs_w_s(0, 0)
-    b.movz(1, 63, w=True); b.and_reg(0, 0, 1, w=True)
-    b.lsl_imm(1, 14, 6, w=True); b.add_reg(0, 0, 1, w=True)
-    b.add_imm(1, 24, LUA_ARRAYS); b.add_reg(1, 1, 0, lsl=2)
+    b.movz(1, 255, w=True); b.and_reg(0, 0, 1, w=True)
+    b.lsl_imm(1, 14, 8, w=True); b.add_reg(0, 0, 1, w=True)
+    b.add_imm(1, 24, LUA_ARRAYS >> 12, shift12=1); b.add_reg(1, 1, 0, lsl=2)
     b.ldr_s(0, 1, 0); str_vreg(0, 12); b.b("lvm_loop")
     b.label("op_setarr")
     ldr_vreg(0, 12); b.fcvtzs_w_s(0, 0)
-    b.movz(1, 63, w=True); b.and_reg(0, 0, 1, w=True)
-    b.lsl_imm(1, 14, 6, w=True); b.add_reg(0, 0, 1, w=True)
+    b.movz(1, 255, w=True); b.and_reg(0, 0, 1, w=True)
+    b.lsl_imm(1, 14, 8, w=True); b.add_reg(0, 0, 1, w=True)
     ldr_vreg(0, 13)
-    b.add_imm(1, 24, LUA_ARRAYS); b.add_reg(1, 1, 0, lsl=2)
+    b.add_imm(1, 24, LUA_ARRAYS >> 12, shift12=1); b.add_reg(1, 1, 0, lsl=2)
     b.str_s(0, 1, 0); b.b("lvm_loop")
     b.label("op_add"); ldr_vreg(0, 13); ldr_vreg(1, 14); b.fadd(0, 0, 1); str_vreg(0, 12); b.b("lvm_loop")
     b.label("op_sub"); ldr_vreg(0, 13); ldr_vreg(1, 14); b.fsub(0, 0, 1); str_vreg(0, 12); b.b("lvm_loop")
@@ -983,9 +1027,9 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.load_f32(1, 1.0 / 16777216.0, tmp_w=1); b.fmul(0, 0, 1)
     str_vreg(0, 12); b.b("lvm_loop")
 
-    # Interpreter OP_SYS calls the exact same shared sys_0..sys_33 handlers via LUA_HELPER_TBL!
+    # Interpreter OP_SYS calls the exact same shared sys_0..sys_58 handlers via LUA_HELPER_TBL!
     b.label("op_sys")
-    b.cmp_imm(13, 33, w=True); b.bcc("hi", "lvm_loop")
+    b.cmp_imm(13, N_SYS - 1, w=True); b.bcc("hi", "lvm_loop")
     b.add_reg(12, 23, 12, lsl=2)
     b.movz(0, LUA_HELPER_TBL); b.add_reg(0, 24, 0); b.add_reg(0, 0, 13, lsl=3)
     b.ldr_u(16, 0, 0)
@@ -1000,7 +1044,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldp_post(29, 30, 31, 16); b.ret()
 
     # =========================================================================
-    # 5) 34 Shared Native Engine / ECS / Jolt Physics / FPS / Light / HUD APIs (sys_0..sys_33)
+    # 5) 59 Shared Native Engine / ECS / Jolt Physics / FPS / Light / HUD APIs (sys_0..sys_58)
     #    Shared 100% by BOTH the Native AArch64 Lua JIT and the Fallback VM!
     #    ABI: x12 = &R[A], x19 = arena, x24 = OFF_LUA_VM, x27 = ST; exits via sys_ret!
     # =========================================================================
@@ -1094,6 +1138,8 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     load_valid_eid(2)
     b.mov_imm64(3, OFF_ECS_RAW + 32); b.add_reg(3, 19, 3)
     b.movz(4, 112, w=True); b.mul(4, 2, 4); b.add_reg(3, 3, 4)
+    b.ldr_u(5, 3, 0); add_comp_ptr(4, ECS_MASK, 2, sh=3);      b.str_u(5, 4, 0) # comp_mask + body_flags
+    b.movz(5, 2, w=True); add_comp_ptr(4, ECS_MOVED, 2, sh=2); b.str_u(5, 4, 0, w=True)
     b.ldr_q(0, 3, 16); add_comp_ptr(4, ECS_POS, 2, sh=4);      b.str_q(0, 4, 0)
     add_comp_ptr(4, ECS_PREV_POS, 2, sh=4);                    b.str_q(0, 4, 0)
     b.ldr_q(0, 3, 32); add_comp_ptr(4, ECS_ROT, 2, sh=4);      b.str_q(0, 4, 0)
@@ -1101,7 +1147,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_q(0, 3, 48); add_comp_ptr(4, ECS_VEL, 2, sh=4);      b.str_q(0, 4, 0)
     b.ldr_q(0, 3, 64); add_comp_ptr(4, ECS_ANGVEL, 2, sh=4);   b.str_q(0, 4, 0)
     b.mov(0, 2, w=True); b.bl("ecs_wake_entity")
-    b.movz(0, 0, w=True); b.bl("ecs_rebuild_mats_aabbs")
+    b.mov(13, 2); b.movz(10, 1, w=True); b.bl("ecs_rebuild_one")
     b.b("sys_ret")
 
     # 11: ecs.reset_all()
@@ -1116,11 +1162,18 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.bl("ecs_apply_impulse_wake")
     b.b("sys_ret")
 
-    # 13: phys.explode(cx, cy, cz, radius, strength)
+    # 13: phys.explode(cx, cy, cz, radius, strength): strength = blast impulse per area at the centre (Pa s); a body receives it on its mean
+    #     projected area 2 (hx hy + hy hz + hx hz), so light, bulky things fly and dense ones shrug it off
     b.label("sys_13")
     b.ldr_s(16, 12, 0); b.ldr_s(17, 12, 4); b.ldr_s(18, 12, 8)
     b.ldr_s(19, 12, 12); b.ldr_s(20, 12, 16)
-    b.fmul(21, 19, 19)
+    b.fmul(21, 19, 19); b.load_f32(24, -1.0, tmp_w=0); b.b("s13_go")
+    # 58: phys.shock(cx,cy,cz, reach, strength, r0, r1): the same blast, delivered only to bodies between r0 and r1 (one frame of an advancing front)
+    b.label("sys_58")
+    b.ldr_s(16, 12, 0); b.ldr_s(17, 12, 4); b.ldr_s(18, 12, 8)
+    b.ldr_s(19, 12, 12); b.ldr_s(20, 12, 16)
+    b.ldr_s(24, 12, 20); b.fmul(24, 24, 24); b.ldr_s(21, 12, 24); b.fmin(21, 21, 19); b.fmul(21, 21, 21)
+    b.label("s13_go")
     b.mov_imm64(10, OFF_ECS_HDR); b.add_reg(10, 19, 10)
     b.ldr_u(11, 10, EH_N_ENT, w=True)
     b.movz(13, 0)
@@ -1132,17 +1185,22 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_s(1, 1, 4); b.fsub(1, 1, 17)
     b.ldr_s(2, 1, 8); b.fsub(2, 2, 18)
     b.fmul(3, 0, 0); b.fmadd(3, 1, 1, 3); b.fmadd(3, 2, 2, 3)
-    b.fcmp(3, 21); b.bcc("ge", "s13_n")
+    b.fcmp(3, 21); b.bcc("ge", "s13_n"); b.fcmp(3, 24); b.bcc("lt", "s13_n")
     b.load_f32(4, 0.04, tmp_w=1); b.fadd(3, 3, 4)
     b.fast_rsqrt(4, 3, 5)
     b.fmul(5, 3, 4)
     b.fdiv(5, 5, 19); b.load_f32(6, 1.0, tmp_w=1); b.fsub(5, 6, 5)
     b.fmul(5, 5, 20)
+    add_comp_ptr(1, ECS_HALFEXT, 13, sh=4); b.ldr_s(6, 1, 0); b.ldr_s(7, 1, 4); b.ldr_s(22, 1, 8)
+    b.fmul(23, 6, 7); b.fmadd(23, 7, 22, 23); b.fmadd(23, 6, 22, 23); b.fadd(23, 23, 23); b.fmul(5, 5, 23)
     b.fmul(4, 4, 5)
     b.fmul(0, 0, 4)
-    b.fmul(1, 1, 4); b.load_f32(6, 3.8, tmp_w=1); b.fadd(1, 1, 6)
+    b.load_f32(6, 0.40, tmp_w=1); b.fmul(6, 5, 6); b.fmul(1, 1, 4); b.fadd(1, 1, 6)      # the floor reflects part of the wave upwards
     b.fmul(2, 2, 4)
-    b.load_f32(3, 0.16, tmp_w=1); b.load_f32(4, -0.22, tmp_w=1); b.load_f32(5, 0.14, tmp_w=1)
+    add_comp_ptr(1, ECS_VEL, 13, sh=4); b.ldr_s(5, 1, 12); b.fmul(3, 0, 0); b.fmadd(3, 1, 1, 3); b.fmadd(3, 2, 2, 3); b.fsqrt(3, 3); b.fmul(3, 3, 5)
+    b.load_f32(4, 13.0, tmp_w=1); b.fmax(3, 3, 4); b.fdiv(4, 4, 3); b.fmul(0, 0, 4); b.fmul(1, 1, 4); b.fmul(2, 2, 4)  # never faster than 13 m/s
+    add_comp_ptr(1, ECS_HALFEXT, 13, sh=4); b.ldr_s(3, 1, 0); b.ldr_s(4, 1, 4); b.ldr_s(5, 1, 8)
+    for q, k in ((3, 1.6), (4, -2.2), (5, 1.4)): b.fmul(q, q, q); b.load_f32(7, k, tmp_w=1); b.fmul(q, q, 7)   # arm ~ size^2 like the inertia: chips and crates pick up a similar spin
     b.mov(0, 13); b.bl("ecs_apply_impulse_wake")
     b.label("s13_n")
     b.add_imm(13, 13, 1); b.b("s13_lp")
@@ -1186,7 +1244,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.label("sys_20")
     b.ldr_s(1, 12, 0); st_ldr_s(0, ST_CAM_PITCH); b.fsub(0, 0, 1); st_str_s(0, ST_CAM_PITCH); b.b("sys_ret")
     b.label("sys_21")
-    b.ldr_s(0, 12, 0); st_str_s(0, ST_MUZZLE_T); st_str_s(0, ST_MUZZLE_MAX)
+    b.ldr_s(0, 12, 0); st_str_s(0, ST_MUZZLE_T); b.load_f32(1, 0.68, tmp_w=0); b.fmul(0, 0, 1); st_str_s(0, ST_MUZZLE_MAX)
     b.bl("bump_muzzle_seed")
     b.movz(0, 3, w=True); st_str(0, ST_ACTION_CLIP, w=True)
     b.load_f32(0, 0.0, tmp_w=0); st_str_s(0, ST_ACTION_T); b.b("sys_ret")
@@ -1202,14 +1260,14 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     # 24..28: Lights & HUD APIs
     b.label("sys_24")
     b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0)
-    b.cmp_imm(0, 5, w=True); b.bcc("hi", "sys_ret")
+    b.cmp_imm(0, LUA_MAX_LIGHTS - 1, w=True); b.bcc("hi", "sys_ret")
     b.movz(1, 48, w=True); b.mul(0, 0, 1); b.movz(1, LUA_LIGHT_OV); b.add_reg(1, 24, 1); b.add_reg(1, 1, 0)
     b.movz(2, 1, w=True); b.str_u(2, 1, 0, w=True)
     b.ldr_s(0, 12, 4); b.str_s(0, 1, 4); b.ldr_s(0, 12, 8); b.str_s(0, 1, 8)
     b.ldr_s(0, 12, 12); b.str_s(0, 1, 12); b.ldr_s(0, 12, 16); b.str_s(0, 1, 16); b.b("sys_ret")
     b.label("sys_25")
     b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0)
-    b.cmp_imm(0, 5, w=True); b.bcc("hi", "sys_ret")
+    b.cmp_imm(0, LUA_MAX_LIGHTS - 1, w=True); b.bcc("hi", "sys_ret")
     b.movz(1, 48, w=True); b.mul(0, 0, 1); b.movz(1, LUA_LIGHT_OV); b.add_reg(1, 24, 1); b.add_reg(1, 1, 0)
     b.movz(2, 1, w=True); b.str_u(2, 1, 20, w=True)
     b.ldr_s(0, 12, 4); b.str_s(0, 1, 24); b.ldr_s(0, 12, 8); b.str_s(0, 1, 28); b.ldr_s(0, 12, 12); b.str_s(0, 1, 32); b.b("sys_ret")
@@ -1238,10 +1296,222 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     st_ldr_s(3, ST_PLR_X); b.fadd(3, 3, 1)
     b.load_f32(4, -13.5, tmp_w=0); b.fmax(3, 3, 4); b.load_f32(4, 13.5, tmp_w=0); b.fmin(3, 3, 4); st_str_s(3, ST_PLR_X)
     st_ldr_s(3, ST_PLR_Z); b.fadd(3, 3, 2)
-    b.load_f32(4, -9.5, tmp_w=0); b.fmax(3, 3, 4); b.load_f32(4, 23.0, tmp_w=0); b.fmin(3, 3, 4); st_str_s(3, ST_PLR_Z)
+    b.load_f32(4, -9.5, tmp_w=0); b.fmax(3, 3, 4); b.load_f32(4, 64.0, tmp_w=0); b.fmin(3, 3, 4); st_str_s(3, ST_PLR_Z)
     b.ldr_s(3, 12, 8); b.fcvtzs_w_s(0, 3)
     b.movz(5, 0, w=True); b.movz(1, 2048, w=True); b.cmp_imm(0, 0, w=True); b.csel(5, 1, 5, 1, w=True)
     b.ldr_s(0, 12, 12)
     b.stp_pre(12, 28, 31, -16); b.bl("ecs_player_collide"); b.ldp_post(12, 28, 31, 16); b.b("sys_ret")
     b.label("sys_33")
     st_ldr(0, ST_ACTION_CLIP, w=True); b.scvtf_s_w(0, 0); b.str_s(0, 12, 0); b.b("sys_ret")
+
+    # =========================================================================
+    # 34..54: Showcase range APIs - kinematic poses, impacts, exact rays, FX queue, HUD
+    # =========================================================================
+    # x2 = eid on entry. First pose of the frame copies CUR -> PREV (exact motion vectors), then MOVED = 2.
+    # Clobbers x0, x1, x3, x4, x16, v0.
+    b.label("s34_begin")
+    add_comp_ptr(3, ECS_MOVED, 2, sh=2); b.ldr_u(4, 3, 0, w=True)
+    b.cmp_imm(4, 2, w=True); b.bcc("eq", "s34_b_ret")
+    b.movz(4, 2, w=True); b.str_u(4, 3, 0, w=True)
+    add_comp_ptr(0, ECS_POS, 2, sh=4); add_comp_ptr(1, ECS_PREV_POS, 2, sh=4); b.ldr_q(0, 0, 0); b.str_q(0, 1, 0)
+    add_comp_ptr(0, ECS_ROT_MAT, 2, sh=6); add_comp_ptr(1, ECS_PREV_MAT, 2, sh=6)
+    for o in (0, 16, 32): b.ldr_q(0, 0, o); b.str_q(0, 1, o)
+    b.label("s34_b_ret"); b.ret()
+
+    # 34: ecs.set_pose(eid, x,y,z, qx,qy,qz,qw): velocity / spin are derived so contacts get carried along
+    b.label("sys_34")
+    load_valid_eid(2); b.bl("s34_begin")
+    add_comp_ptr(1, ECS_MASK, 2, sh=3); b.ldr_u(5, 1, 4, w=True)
+    add_comp_ptr(3, ECS_POS, 2, sh=4); add_comp_ptr(4, ECS_ROT, 2, sh=4)
+    b.ldr_s(0, 3, 0); b.ldr_s(1, 3, 4); b.ldr_s(2, 3, 8)
+    b.ldr_s(3, 12, 4); b.ldr_s(4, 12, 8); b.ldr_s(5, 12, 12)
+    b.str_s(3, 3, 0); b.str_s(4, 3, 4); b.str_s(5, 3, 8)
+    b.fsub(16, 3, 0); b.fsub(17, 4, 1); b.fsub(18, 5, 2)
+    b.ldr_s(0, 4, 0); b.ldr_s(1, 4, 4); b.ldr_s(2, 4, 8); b.ldr_s(3, 4, 12)       # old quat
+    b.ldr_s(4, 12, 16); b.ldr_s(5, 12, 20); b.ldr_s(6, 12, 24); b.ldr_s(7, 12, 28) # new quat
+    b.str_s(4, 4, 0); b.str_s(5, 4, 4); b.str_s(6, 4, 8); b.str_s(7, 4, 12)
+    b.cmp_imm(5, 3, w=True); b.bcc("ne", "s34_built")
+    # dq = q_new * conj(q_old); w = 2 * dq.xyz * sign(dq.w) / dt
+    b.fmul(19, 4, 3); b.fmsub(19, 7, 0, 19); b.fmsub(19, 5, 2, 19); b.fmadd(19, 6, 1, 19)
+    b.fmul(20, 5, 3); b.fmsub(20, 7, 1, 20); b.fmsub(20, 6, 0, 20); b.fmadd(20, 4, 2, 20)
+    b.fmul(21, 6, 3); b.fmsub(21, 7, 2, 21); b.fmsub(21, 4, 1, 21); b.fmadd(21, 5, 0, 21)
+    b.fmul(22, 7, 3); b.fmadd(22, 4, 0, 22); b.fmadd(22, 5, 1, 22); b.fmadd(22, 6, 2, 22)
+    st_ldr_s(23, ST_LUA_DT); b.load_f32(24, 0.0005, tmp_w=0); b.fmax(23, 23, 24)
+    b.load_f32(24, 1.0, tmp_w=0); b.fdiv(23, 24, 23)
+    b.fadd(24, 23, 23); b.fneg(25, 24); b.fcmp_zero(22); b.fcsel(24, 24, 25, 10)
+    add_comp_ptr(1, ECS_VEL, 2, sh=4); add_comp_ptr(3, ECS_ANGVEL, 2, sh=4)
+    for i in range(3):
+        b.fmul(0, 16 + i, 23); b.str_s(0, 1, i * 4); b.fmul(0, 19 + i, 24); b.str_s(0, 3, i * 4)
+    b.label("s34_built")
+    b.mov(13, 2); b.movz(10, 0, w=True); b.bl("ecs_rebuild_one"); b.b("sys_ret")
+
+    # 35: ecs.warp(eid, x,y,z): teleport, previous pose = new pose (no TAA / motion-blur streak)
+    b.label("sys_35")
+    load_valid_eid(2)
+    b.ldr_s(0, 12, 4); b.ldr_s(1, 12, 8); b.ldr_s(2, 12, 12)
+    for c in (ECS_POS, ECS_PREV_POS):
+        add_comp_ptr(3, c, 2, sh=4); b.str_s(0, 3, 0); b.str_s(1, 3, 4); b.str_s(2, 3, 8)
+    b.mov(0, 2); b.bl("ecs_wake_entity")
+    add_comp_ptr(3, ECS_MOVED, 2, sh=2); b.movz(4, 2, w=True); b.str_u(4, 3, 0, w=True)
+    b.mov(13, 2); b.movz(10, 1, w=True); b.bl("ecs_rebuild_one"); b.b("sys_ret")
+
+    # 36: ecs.set_body(eid, flag, inv_mass): inv_mass <= 0 keeps the authored mass
+    b.label("sys_36")
+    load_valid_eid(2)
+    b.ldr_s(0, 12, 4); b.fcvtzs_w_s(3, 0); add_comp_ptr(1, ECS_MASK, 2, sh=3); b.str_u(3, 1, 4, w=True)
+    add_comp_ptr(1, ECS_SLEEP, 2, sh=2); b.str_u(31, 1, 0, w=True)
+    add_comp_ptr(1, ECS_MOVED, 2, sh=2); b.movz(3, 2, w=True); b.str_u(3, 1, 0, w=True)
+    b.ldr_s(0, 12, 8); b.fcmp_zero(0); b.bcc("le", "sys_ret")
+    add_comp_ptr(1, ECS_VEL, 2, sh=4); b.ldr_s(1, 1, 12); b.str_s(0, 1, 12)
+    b.fcmp_zero(1); b.bcc("le", "sys_ret")
+    b.fdiv(1, 0, 1); add_comp_ptr(1, ECS_INERTIA, 2, sh=4)
+    for o in (0, 4, 8): b.ldr_s(2, 1, o); b.fmul(2, 2, 1); b.str_s(2, 1, o)
+    b.mov(13, 2); b.movz(10, 0, w=True); b.bl("ecs_rebuild_one"); b.b("sys_ret")
+
+    # 37: ecs.get_quat(eid) -> qx,qy,qz,qw
+    b.label("sys_37")
+    load_valid_eid(2); add_comp_ptr(1, ECS_ROT, 2, sh=4)
+    for o in range(0, 16, 4): b.ldr_s(0, 1, o); b.str_s(0, 12, o)
+    b.b("sys_ret")
+
+    # 38: ecs.set_mask(eid, mask)
+    b.label("sys_38")
+    load_valid_eid(2); b.ldr_s(0, 12, 4); b.fcvtzs_w_s(0, 0)
+    add_comp_ptr(1, ECS_MASK, 2, sh=3); b.str_u(0, 1, 0, w=True); b.b("sys_ret")
+
+    # 39: phys.impact(eid) -> closing speed (m/s, 0 = none), other eid (-1 = floor)
+    b.label("sys_39")
+    load_valid_eid(2); add_comp_ptr(1, ECS_IMPACT, 2, sh=3)
+    b.ldr_s(0, 1, 0); b.ldr_u(0, 1, 4, w=True); b.scvtf_s_w(1, 0); b.str_s(0, 12, 0); b.str_s(1, 12, 4); b.b("sys_ret")
+
+    # 40: phys.ray(ox,oy,oz, dx,dy,dz) -> eid, x,y,z, nx,ny,nz (no impulse; Lua decides what a hit means)
+    b.label("sys_40")
+    for i in range(6): b.ldr_s(16 + i, 12, i * 4)
+    b.stp_pre(12, 28, 31, -16); b.stp_pre(20, 21, 31, -16)
+    b.bl("ecs_ray_core"); b.scvtf_s_w(0, 21)
+    b.ldp_post(20, 21, 31, 16); b.ldp_post(12, 28, 31, 16)
+    b.str_s(0, 12, 0); b.str_s(26, 12, 4); b.str_s(27, 12, 8); b.str_s(28, 12, 12)
+    b.str_s(12, 12, 16); b.str_s(13, 12, 20); b.str_s(14, 12, 24); b.b("sys_ret")
+
+    # 41 / 42: FX queue (cleared before every on_update, drawn after shading): x1 = next 64B record
+    def fx_slot():
+        b.mov_imm64(2, OFF_FX); b.add_reg(2, 19, 2); b.ldr_u(3, 2, 0, w=True)
+        b.cmp_imm(3, 1023, w=True); b.bcc("hs", "sys_ret")
+        b.add_imm(4, 3, 1, w=True); b.str_u(4, 2, 0, w=True); b.add_reg(1, 2, 4, lsl=6)
+    b.label("sys_41")
+    fx_slot()
+    b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0); b.str_u(0, 1, FX_KIND, w=True)
+    for i in range(6): b.ldr_s(0, 12, 4 + i * 4); b.str_s(0, 1, FX_P0 + i * 4)
+    b.ldr_s(0, 12, 28); b.str_s(0, 1, FX_RADIUS)
+    for i in range(3): b.ldr_s(0, 12, 32 + i * 4); b.str_s(0, 1, FX_RGB + i * 4)
+    b.ldr_s(0, 12, 44); b.str_s(0, 1, FX_ALPHA); b.b("sys_ret")
+    b.label("sys_42")
+    fx_slot()
+    b.movz(0, FX_KIND_DECAL, w=True); b.str_u(0, 1, FX_KIND, w=True)
+    for i in range(6): b.ldr_s(0, 12, i * 4); b.str_s(0, 1, FX_P0 + i * 4)
+    b.ldr_s(0, 12, 24); b.str_s(0, 1, FX_RADIUS)
+    for i in range(3): b.ldr_s(0, 12, 28 + i * 4); b.str_s(0, 1, FX_RGB + i * 4)
+    b.ldr_s(0, 12, 40); b.str_s(0, 1, FX_ALPHA); b.b("sys_ret")
+
+    # 43: hud.set_stats(seconds, magazine, reserve)
+    b.label("sys_43")
+    b.ldr_s(0, 12, 0); st_str_s(0, ST_HUD_TIME)
+    b.ldr_s(0, 12, 4); b.fcvtzs_w_s(0, 0); st_str(0, ST_HUD_MAG, w=True)
+    b.ldr_s(0, 12, 8); b.fcvtzs_w_s(0, 0); st_str(0, ST_HUD_RES, w=True)
+    b.movz(0, 1, w=True); st_str(0, ST_HUD_STATS_ON, w=True); b.b("sys_ret")
+
+    # 44: light.count(n)
+    b.label("sys_44")
+    b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0); b.cmp_imm(0, LUA_MAX_LIGHTS, w=True); b.bcc("hi", "sys_ret")
+    st_str(0, ST_NUM_LIGHTS, w=True); b.b("sys_ret")
+
+    # 55: light.beam(slot, x,y,z, reach, r,g,b, cone, half_length)
+    b.label("sys_55")
+    b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0); b.cmp_imm(0, LUA_MAX_BEAMS, w=True); b.bcc("hs", "sys_ret")
+    b.movz(1, 48, w=True); b.mul(0, 0, 1); b.movz(1, LUA_BEAMS); b.add_reg(1, 24, 1); b.add_reg(1, 1, 0)
+    for i in range(9): b.ldr_s(0, 12, 4 + i * 4); b.str_s(0, 1, i * 4)
+    b.b("sys_ret")
+
+    # 56: fps.set_dof(focus distance, amount 0..1)
+    b.label("sys_56")
+    b.ldr_s(0, 12, 0); b.ldr_s(1, 12, 4); b.load_f32(2, 0.02, tmp_w=0); b.fcmp(1, 2); b.bcc("le", "sys_56_off")
+    st_str_s(0, ST_DOF_FOCUS); st_str_s(1, ST_DOF_LUA); b.movz(0, 1, w=True); st_str(0, ST_DOF_ON, w=True); b.b("sys_ret")
+    b.label("sys_56_off")                                  # leaves a lens set by --dof or the DoF keys alone
+    st_ldr(0, ST_DOF_LUA, w=True); b.cbz(0, "sys_ret"); st_str(31, ST_DOF_LUA, w=True); st_str(31, ST_DOF_ON, w=True); b.b("sys_ret")
+
+    # 57: ecs.get_material(eid) -> mass kg, friction, bullet absorption, hardness
+    b.label("sys_57")
+    load_valid_eid(2); add_comp_ptr(1, ECS_MATERIAL, 2, sh=4)
+    for o in range(0, 16, 4): b.ldr_s(0, 1, o); b.str_s(0, 12, o)
+    b.b("sys_ret")
+
+    # 45: ecs.get_half(eid) -> hx,hy,hz
+    b.label("sys_45")
+    load_valid_eid(2); add_comp_ptr(1, ECS_HALFEXT, 2, sh=4)
+    for o in (0, 4, 8): b.ldr_s(0, 1, o); b.str_s(0, 12, o)
+    b.b("sys_ret")
+
+    # 46: hud.hit(alpha, kind)
+    b.label("sys_46")
+    b.ldr_s(0, 12, 0); st_str_s(0, ST_HUD_HIT_A)
+    b.ldr_s(0, 12, 4); b.fcvtzs_w_s(0, 0); st_str(0, ST_HUD_HIT_K, w=True); b.b("sys_ret")
+
+    # 47: ecs.set_quat(eid, qx,qy,qz,qw)
+    b.label("sys_47")
+    load_valid_eid(2); add_comp_ptr(1, ECS_ROT, 2, sh=4)
+    for o in range(0, 16, 4): b.ldr_s(0, 12, 4 + o); b.str_s(0, 1, o)
+    b.mov(0, 2); b.bl("ecs_wake_entity")
+    b.mov(13, 2); b.movz(10, 1, w=True); b.bl("ecs_rebuild_one"); b.b("sys_ret")
+
+    # 48: fps.get_forward() -> unit view direction
+    b.label("sys_48")
+    b.stp_pre(12, 28, 31, -16)
+    st_ldr_s(0, ST_CAM_YAW); b.bl("fast_sincos"); b.fmov_s_s(14, 0); b.fmov_s_s(15, 1)
+    st_ldr_s(0, ST_CAM_PITCH); b.bl("fast_sincos")
+    b.ldp_post(12, 28, 31, 16)
+    b.fmul(2, 14, 1); b.str_s(2, 12, 0); b.fneg(2, 0); b.str_s(2, 12, 4); b.fmul(2, 15, 1); b.str_s(2, 12, 8)
+    b.b("sys_ret")
+
+    # 49: phys.set_surface(eid, vx,vy,vz): conveyor-belt velocity of a static body
+    b.label("sys_49")
+    load_valid_eid(2); add_comp_ptr(1, ECS_VEL, 2, sh=4)
+    for o in (0, 4, 8): b.ldr_s(0, 12, 4 + o); b.str_s(0, 1, o)
+    b.b("sys_ret")
+
+    # 50: hud.set_reload(progress)
+    b.label("sys_50")
+    b.ldr_s(0, 12, 0); st_str_s(0, ST_HUD_RELOAD); b.b("sys_ret")
+
+    # 51: ecs.zero(eid): clear linear + angular velocity, keep inverse mass
+    b.label("sys_51")
+    load_valid_eid(2); add_comp_ptr(1, ECS_VEL, 2, sh=4); add_comp_ptr(3, ECS_ANGVEL, 2, sh=4)
+    b.str_u(31, 1, 0); b.str_u(31, 1, 8, w=True); b.str_u(31, 3, 0); b.str_u(31, 3, 8, w=True)
+    b.b("sys_ret")
+
+    # 52: fps.set_viewmodel(x, y, z, pitch, yaw, roll): rigid overlay on every viewmodel bone, M = T * Ry * Rx * Rz
+    b.label("sys_52")
+    b.movz(0, 1, w=True); st_str(0, ST_VM_ON, w=True); st_str(0, ST_VM_DIRTY, w=True)
+    for k, (sn, cs) in enumerate(((16, 17), (18, 19), (20, 21))): # (sx,cx) (sy,cy) (sz,cz)
+        b.ldr_s(0, 12, 12 + k * 4); b.stp_pre(12, 28, 31, -16); b.bl("fast_sincos"); b.ldp_post(12, 28, 31, 16)
+        b.fmov_s_s(sn, 0); b.fmov_s_s(cs, 1)
+    b.add_imm(1, 27, ST_VM_M)
+    b.fmul(22, 16, 20); b.fmul(23, 16, 21) # sx*sz, sx*cz
+    b.fmul(0, 19, 21); b.fmadd(0, 18, 22, 0); b.str_s(0, 1, 0)                 # m00
+    b.fmul(0, 17, 20); b.str_s(0, 1, 4)                                        # m10
+    b.fmul(0, 18, 21); b.fnmsub(0, 19, 22, 0); b.str_s(0, 1, 8)                # m20
+    b.fmul(0, 19, 20); b.fnmsub(0, 18, 23, 0); b.str_s(0, 1, 16)               # m01
+    b.fmul(0, 17, 21); b.str_s(0, 1, 20)                                       # m11
+    b.fmul(0, 18, 20); b.fmadd(0, 19, 23, 0); b.str_s(0, 1, 24)                # m21
+    b.fmul(0, 18, 17); b.str_s(0, 1, 32); b.fneg(0, 16); b.str_s(0, 1, 36); b.fmul(0, 19, 17); b.str_s(0, 1, 40)
+    for o in (0, 4, 8): b.ldr_s(0, 12, o); b.str_s(0, 1, 48 + o)
+    for o in (12, 28, 44, 60): b.str_u(31, 1, o, w=True)
+    b.b("sys_ret")
+
+    # 53: fps.set_zoom(z): focal multiplier for world + viewmodel
+    b.label("sys_53")
+    b.ldr_s(0, 12, 0); b.load_f32(1, 0.5, tmp_w=0); b.fmax(0, 0, 1); b.load_f32(1, 4.0, tmp_w=0); b.fmin(0, 0, 1)
+    st_str_s(0, ST_FPS_ZOOM); b.b("sys_ret")
+
+    # 54: hud.crosshair(alpha, gap)
+    b.label("sys_54")
+    b.ldr_s(0, 12, 0); st_str_s(0, ST_XH_ALPHA); b.ldr_s(0, 12, 4); st_str_s(0, ST_XH_GAP); b.b("sys_ret")

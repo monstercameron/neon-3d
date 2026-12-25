@@ -16,3 +16,6 @@ __pycache__/
 site/dist/
 site/dist-pages/
 site/.fw/
+
+# CC0 photoscans (1.1 GB, scripts/fetch_scans.py downloads them again)
+assets/raw/scans/

@@ -1404,3 +1404,19 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
     - Thread parity (`-j 1`, `-j 12`, `-j 17` on Oryon 720p): identical **`CRC32C=0xe2f08550`**.
     - Jolt Physics + 24-Reg Lua JIT (`--phys-sim 2.0`): exact **`225 PTS x2`** score on both Linux/Oryon and Windows 11/N1X.
 - **Docs & Toolchain Attribution Sync:** Synced all `8dd4859` cross-silicon figures, binary sizes, and `--bench` CLI flags across `README.md` and the 5-page GitHub Pages site (`site/ui/` → `docs/`), and added direct hyperlinks to [`vercel-labs/zerolang`](https://github.com/vercel-labs/zerolang), [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md), [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks), and [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets).
+
+---
+
+## 58. The Shooting Range Rebuilt as an Interactive Demo
+
+- **Room:** new layout after an approved concept render: two stalls, benches, trolley rails, hanging gongs, a bullseye, a rotating wheel, a plate rack, silhouettes and a conveyor that feeds its bodies back. The lens went from 108 to 85 degrees horizontal and the hall became 1.5 times deeper, so the picture keeps its composition with the right perspective. The player bound at `z = 23` (a leftover of the old hall) is gone.
+- **Gameplay (Lua):** 15-round magazine, empty and tactical reloads, aiming with depth of field, grenades, combos, moon gravity, restocking at the firing line. Bullets, cases, slugs, grenades and blasts are ECS entities; props carry real masses, and breakables shatter into their own debris pools.
+- **Textures:** `assets/pistol_range.n3vt`, an 8192² virtual texture (albedo, AO / roughness / metalness, normal, height) in 256² tiles, streamed from disk by residency, with anisotropic filtering and parallax. It replaces the three `pistol_*.ppm` atlases. Painted over CC0 photoscans from ambientCG (`scripts/fetch_scans.py`).
+- **Light:** volumetric beams under every strip, self-shadowing, screen-space reflections backed by an HDR probe of the room itself (`scripts/env_probe.py`), a glass material that refracts the probe, a refracting shock front on explosions.
+- **Muzzle flash:** full energy on its first visible frame, a core far above white, bloom and a burst of light on the room. Slot 0 of the light list is now reserved for it; before, every shot switched off the bay light over the firing line for three frames. `MAX_LIGHTS` 16 → 20.
+- **Aiming:** the idle clip swung the iron sights by ±6 px and the aim pose was measured at one end of that swing. The pose is now measured on the neutral frame and breathing fades out with the hip pose; the sights hold within 3 px.
+- **Tests:** `tests/range/` plays the range by script against the real binary over a private Wayland socket (movement, sights, magazine, every material, propane chains, ballistics, shock front, containment, conveyor, soak).
+- **Review status:** two rounds of independent adversarial review were run and all their findings addressed. A third round, meant to confirm that, was started but **not completed**.
+- **Sizes:** Oryon `148,256 B`, N1X `146,752 B`, both `zero lint-offsets` clean.
+- **Cost:** the range now runs at `145 FPS` 720p, `69 FPS` 1080p and `17 FPS` 4K on Oryon (previous scene: `506` / `249` / `68`). Optimising it is the next job. Ferrari, Soldier and torus knot render with identical `CRC32C` at 720p and 4K, within 3 % of the old frame time.
+- **Not verified:** nothing was run on N1X / Windows. The shim gained `lseek` and `MADV_DONTNEED` for the texture streamer but has not been compiled. `--phys-sim 2.0 --ppm` gives a different `CRC32C` from run to run, also on the previous binary, and no longer scores `225 PTS` because the range it shot at is gone.

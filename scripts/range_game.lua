@@ -1,304 +1,1908 @@
--- range_game_v2.lua — 100% Lua-Driven Realistic Shoothouse Gameplay for neon-3d!
--- Handles:
---   * WASD / Shift Sprint / Ctrl Crouch / Space Jump / Arrow Aiming + P320 Idle/Walk/Run/Fire/Reload
---   * Semantic ECS Shootable Prop Behaviors via ecs.get_mask(eid):
---       bit 4 (16)  = COMP_TARGET:    Knockdown bullseye / AR500 steel popper (+100 * combo, 3.5s respawn!)
---       bit 5 (32)  = COMP_GLASS:     Glass bottles (+50 * combo, high-spin shatter-blast launch + bright glint!)
---       bit 6 (64)  = COMP_EXPLOSIVE: Pressurized red propane canister (+75 * combo, MASSIVE chain explosion!)
---       bit 7 (128) = COMP_JUNK:      Cans, oil drums, clay pots, crates, cones (+25 kinetic knockback!)
---   * Warm realistic overhead HDR range bay lighting + reactive hit/explosion light pulses!
---   * Key V: Moon Gravity | Key G: Concussion Grenade | Key T: Kinetic Push | Key X: Full Range Reset
+-- range_game.lua - all gameplay of the interactive shooting range (weapon, damage, mechanisms, particles, lights).
+-- The engine supplies physics, rays, drawing primitives and input; every rule and reaction below is Lua.
+--
+-- Controls: WASD move, Shift sprint, Ctrl crouch, Space jump, Left mouse fire, Right mouse aim, R reload,
+--           G grenade, T push, V moon gravity, X / F5 reset the range.
+-- Entity kinds are authored by scripts/build_shoothouse_v2.py in mask bits 10..15:
+--   1-4 bottle (green amber blue clear)  5 vase  6 terracotta  7 can  8 propane  9 drum  10 wood crate  11 ammo crate
+--   12 cardboard  13 cone  14 rack plate  15 gong  16 swinging bullseye  17 chain  18 rail target  19 trolley
+--   20 wheel disc  21 wheel hub  22 silhouette  23 lit paper  24 belt  25 belt slat  26 lantern  27 case  28 lamp
+--   32-35 glass shards  36 glazed sherds  37 terracotta sherds  38 splinters  40-43 bottle necks  44-47 bottle bases
 
-local target_ids    = {}  -- cached list of COMP_TARGET entity IDs (5 targets vs scanning 103 entities!)
-local target_down   = {}  -- per-target knockdown respawn timer (s)
-local target_base_x = {}  -- initial X coordinate for lateral sway
-local target_phase  = {}  -- per-target sway phase
-n_targets = 0
+-- Per-entity state (index = entity id)
+local kd = {}      -- kind
+local st = {}      -- 0 intact, 1 gone (respawning), 2 fuse lit, 3 queued for the conveyor, 4 knocked down
+local tm = {}      -- state timer
+local bx = {}      -- authored position
+local by = {}
+local bz = {}
+local hp = {}      -- hits left / leak timer for cans
+local aa = {}      -- mechanism angle (or leak direction)
+local av = {}      -- mechanism angular velocity
+local ab = {}      -- second angle
+local aw = {}      -- second angular velocity
+local li = {}      -- ids of loose shootables
+local mi = {}      -- ids of mechanism parts
+-- Debris pools: 16 kinds (32..47) x up to 14 pieces
+local pl = {}
+local pc = {}
+local pn = {}
+-- Particles (ring of 256)
+local px = {}
+local py = {}
+local pz = {}
+local vx = {}
+local vy = {}
+local vz = {}
+local lf = {}      -- life left
+local lm = {}      -- life span
+local ps = {}      -- size
+local pk = {}      -- 1 spark 2 smoke 3 droplet 4 chip 6 fire 7 glint
+local cr = {}
+local cg = {}
+local cb = {}
+-- Decals (64): da = entity, local x, y, z   db = local normal x, y, z, type
+local bl = {}      -- 0..63 projectile component of the BULLET entities: momentum left 0..1, vx, vy, vz, age (8 slots of 8)
+                   -- 64..95 blast component of the BLAST entities: active, front radius, reach, strength, entity (4 slots of 8)
+local da = {}
+local db = {}
 
-walk_speed    = 3.4
-sprint_speed  = 6.4
-crouch_speed  = 1.7
-jump_vel      = 5.8
-moon_jump_vel = 7.6
-mag_size      = 15
-fire_cooldown = 0.13
+time_now = 0
+n_li = 0
+n_mi = 0
+p_next = 0
+d_next = 0
 
-score       = 0
-combo       = 0
-combo_t     = 0
-ammo        = 15
-fire_cd     = 0
-reloading   = 0
-moon_grav   = 0
-hit_flash   = 0
-expl_flash  = 0
-range_time  = 0
+score = 0
+combo = 0
+combo_t = 0
+run_t = 0
+running = 0
+mag = 15
+reserve = 60
+fire_cd = 0
+trigger = 0
+reload_t = 0
+reload_len = 2.64
+reload_done = 0
+alt_fire = 0
+moon = 0
+grav = 9.81
+gr_n = 0
+bl_n = 0
+bl_next = 0
+ads = 0
+focus = 0.1
+ads_key = 0
+kick_t = 0
+kick_o = 0
+gun_z = 0
+gun_p = 0
+gun_r = 0
+sway_x = 0
+sway_y = 0
+bob = 0
+bob_a = 0
+run_a = 0
+land = 0
+was_ground = 1
+last_yaw = 0
+last_pitch = 0
+mvx = 0
+mvz = 0
+hit_a = 0
+hit_k = 1
+flash_t = 0
+flash_x = 0
+flash_y = 0
+flash_z = 0
+flash_r = 0
+shake = 0
+wheel_a = 0
+wheel_v = 0.7
+wheel_x = 0
+wheel_y = 0
+wheel_z = 0
+feed_t = 0
+belt_v = 0.42
+slat_o = 0
+rail_t = 0
+lamp_l = 1
+lamp_r = 1
+lamp_t = 1
+ex_n = 0
+-- scratch "return values"
+rx = 0
+ry = 0
+rz = 0
+qx = 0
+qy = 0
+qz = 0
+qw = 1
 
-function on_init()
-    score      = 0
-    combo      = 0
-    combo_t    = 0
-    ammo       = mag_size
-    fire_cd    = 0
-    reloading  = 0
-    moon_grav  = 0
-    hit_flash  = 0
-    expl_flash = 0
-    range_time = 0
-    phys.set_gravity(-9.81)
-    hud.set_mode(0)
-    hud.set_score(0, 0)
+function rnd()
+    return math.random() * 2 - 1
+end
 
-    n_targets = 0
-    local n = ecs.count()
-    for e = 0, n - 1 do
-        local mask = ecs.get_mask(e)
-        local is_tgt = math.floor(mask / 16) % 2
-        if is_tgt == 1 then
-            local idx = n_targets
-            target_ids[idx] = e
-            target_down[idx] = 0
-            local x, y, z = ecs.get_pos(e)
-            target_base_x[idx] = x
-            target_phase[idx] = e * 1.15
-            n_targets = n_targets + 1
+function clamp(v, a, b)
+    return math.max(a, math.min(b, v))
+end
+
+function approach(v, target, rate)
+    return v + (target - v) * math.min(1, rate)
+end
+
+-- rotate (x, y, z) by quaternion (a, b, c, d) into rx, ry, rz
+function qrot(x, y, z, a, b, c, d)
+    local tx = 2 * (b * z - c * y)
+    local ty = 2 * (c * x - a * z)
+    local tz = 2 * (a * y - b * x)
+    rx = x + d * tx + b * tz - c * ty
+    ry = y + d * ty + c * tx - a * tz
+    rz = z + d * tz + a * ty - b * tx
+end
+
+-- q = q * (a, b, c, d)
+function qmul(a, b, c, d)
+    local x = qw * a + qx * d + qy * c - qz * b
+    local y = qw * b - qx * c + qy * d + qz * a
+    local z = qw * c + qx * b - qy * a + qz * d
+    qw = qw * d - qx * a - qy * b - qz * c
+    qx = x
+    qy = y
+    qz = z
+end
+
+function is_breakable(k)
+    if k >= 1 and k <= 6 then return 1 end
+    if k == 10 or k == 12 or k == 26 or k == 28 then return 1 end
+    return 0
+end
+
+------------------------------------------------------------------------------------------------ particles
+function part(kind, x, y, z, life, size)
+    local i = p_next
+    p_next = (i + 1) % 256
+    pk[i] = kind
+    px[i] = x
+    py[i] = y
+    pz[i] = z
+    lf[i] = life
+    lm[i] = life
+    ps[i] = size
+    return i
+end
+
+function pvel(i, x, y, z)
+    vx[i] = x
+    vy[i] = y
+    vz[i] = z
+end
+
+function pcol(i, r, g, b)
+    cr[i] = r
+    cg[i] = g
+    cb[i] = b
+end
+
+-- spray of n particles around a direction
+function burst(kind, n, x, y, z, spd, size)
+    for j = 1, n do
+        local i = part(kind, x, y, z, 0.35 + math.random() * 0.4, size * (0.6 + math.random() * 0.8))
+        pvel(i, rx * spd * 0.5 + rnd() * spd * 0.6, ry * spd * 0.5 + (math.random() * 1.2 - 0.3) * spd * 0.6, rz * spd * 0.5 + rnd() * spd * 0.6)
+        if kind == 1 then
+            pcol(i, 1.0, 0.62, 0.22)
         end
     end
 end
 
-function start_reload()
-    if reloading == 1 or ammo >= mag_size then
-        return
-    end
-    reloading = 1
-    fps.play_action(4, 3.16)
+function sparks(x, y, z, nx, ny, nz, n)
+    rx = nx
+    ry = ny
+    rz = nz
+    burst(1, n, x, y, z, 4.6, 0.0045)
+    local i = part(7, x, y, z, 0.09, 0.10)
+    pvel(i, 0, 0, 0)
+    pcol(i, 1.0, 0.75, 0.4)
 end
 
-function fire_p320()
-    if reloading == 1 or fire_cd > 0 then
-        return
+function puff(x, y, z, size, life, shade)
+    local i = part(2, x, y, z, life, size)
+    pvel(i, rnd() * 0.25, 0.25 + math.random() * 0.25, rnd() * 0.25)
+    pcol(i, shade, shade * 0.98, shade * 0.94)
+end
+
+function chips(n, x, y, z, r, g, b)
+    for j = 1, n do
+        local i = part(4, x + rnd() * 0.03, y + rnd() * 0.05, z + rnd() * 0.03, 1.0 + math.random() * 1.2, 0.003 + math.random() * 0.006)
+        pvel(i, rx * 1.3 + rnd() * 2.0, ry * 1.0 + 0.8 + math.random() * 2.2, rz * 1.3 + rnd() * 2.0)
+        local s = 0.65 + math.random() * 0.6
+        pcol(i, r * s, g * s, b * s)
     end
-    if ammo <= 0 then
-        start_reload()
-        return
+end
+
+function drops(n, x, y, z, r, g, b)
+    for j = 1, n do
+        local i = part(3, x, y, z, 0.9, 0.003 + math.random() * 0.005)
+        pvel(i, rx * 1.6 + rnd() * 1.5, 0.8 + math.random() * 2.4, rz * 1.6 + rnd() * 1.5)
+        pcol(i, r, g, b)
     end
+end
 
-    ammo = ammo - 1
-    fire_cd = fire_cooldown
-    fps.play_action(3, 0.46)
-    fps.trigger_muzzle(0.058)
-    fps.set_recoil(0.024)
-
-    local eid, hx, hy, hz, is_tgt = phys.raycast(22.0)
-    if eid >= 0 then
-        local flags = ecs.get_flags(eid)
-        if flags > 0 then
-            local mask   = ecs.get_mask(eid)
-            local is_gls = math.floor(mask / 32) % 2
-            local is_exp = math.floor(mask / 64) % 2
-            hit_flash = 0.22
-
-            if is_exp == 1 then
-                -- RED PROPANE CANISTER: Huge fiery chain-reaction shockwave!
-                combo = combo + 1
-                combo_t = 4.5
-                score = score + 75 * combo
-                expl_flash = 0.32
-                light.spark(hx, hy + 0.15, hz, 0.22)
-                phys.explode(hx, hy, hz, 6.4, 32.0)
-                hud.set_score(score, combo)
-            elseif is_gls == 1 then
-                -- GLASS BOTTLE: Snappy pop + wild tumbling impulse + bright glint spark!
-                combo = combo + 1
-                combo_t = 4.0
-                score = score + 50 * combo
-                light.spark(hx, hy, hz, 0.10)
-                phys.apply_impulse(eid, (math.sin(range_time * 19.0) * 1.8), 3.6, 5.4, 0.04, 0.11, 0.03)
-                hud.set_score(score, combo)
-            elseif is_tgt == 1 then
-                -- BULLSEYE / AR500 STEEL POPPER: Heavy knockdown + auto-respawn!
-                combo = combo + 1
-                combo_t = 4.0
-                score = score + 100 * combo
-                for i = 0, n_targets - 1 do
-                    if target_ids[i] == eid then
-                        target_down[i] = 3.5
-                    end
+function step_particles(dt)
+    for i = 0, 255 do
+        local l = lf[i]
+        if l > 0 then
+            l = l - dt
+            lf[i] = l
+            local k = pk[i]
+            local x = px[i]
+            local y = py[i]
+            local z = pz[i]
+            local u = vx[i]
+            local v = vy[i]
+            local w = vz[i]
+            local t = math.max(0, l / lm[i])
+            if k == 2 or k == 6 then
+                local d = 1 - math.min(1, dt * 2.6)
+                u = u * d
+                v = v * d + dt * 0.35
+                w = w * d
+            elseif k ~= 7 then
+                v = v - grav * 0.92 * dt
+            end
+            x = x + u * dt
+            y = y + v * dt
+            z = z + w * dt
+            if y < -1.245 and k ~= 2 then
+                y = -1.243
+                if k == 3 then
+                    lf[i] = 0
+                else
+                    v = 0 - v * 0.32
+                    u = u * 0.55
+                    w = w * 0.55
                 end
-                light.spark(hx, hy, hz, 0.12)
-                phys.apply_impulse(eid, 0, 3.8, 9.5, 0.12, 0.25, 0.0)
-                hud.set_score(score, combo)
+            end
+            px[i] = x
+            py[i] = y
+            pz[i] = z
+            vx[i] = u
+            vy[i] = v
+            vz[i] = w
+            local s = ps[i]
+            local r = cr[i]
+            local g = cg[i]
+            local b = cb[i]
+            if k == 1 then
+                fx.add(0, x, y, z, x - u * 0.022, y - v * 0.022, z - w * 0.022, s, r * t * 4, g * t * t * 4, b * t * t * 4, 1)
+            elseif k == 2 then
+                fx.add(1, x, y, z, x, y, z, s * (1.9 - t), r, g, b, t * (1 - t) * 1.5)
+            elseif k == 3 then
+                fx.add(3, x, y, z, x - u * 0.012, y - v * 0.012, z - w * 0.012, s, r, g, b, 0.85)
+            elseif k == 4 then
+                fx.add(3, x, y, z, x + math.sin(l * 31) * s * 1.6, y + math.cos(l * 27) * s * 1.2, z, s, r, g, b, math.min(1, t * 4))
+            elseif k == 6 then
+                fx.add(0, x, y, z, x, y + s * 0.4, z, s * (1.7 - t), 1.25 * t, 0.46 * t * t, 0.10 * t * t * t, 1)
             else
-                -- SHOOTABLE RANGE JUNK (Cans, Oil Drums, Pots, Crates, Cones!)
-                score = score + 25
-                light.spark(hx, hy, hz, 0.09)
-                phys.explode(hx, hy, hz, 2.2, 9.5)
-                hud.set_score(score, combo)
+                fx.add(0, x, y, z, x, y, z, s, r * t, g * t, b * t, 1)
             end
         end
     end
+end
 
-    if ammo <= 0 then
-        start_reload()
+------------------------------------------------------------------------------------------------ decals
+-- types: 1 hole in concrete, 2 hole in wood / paper, 3 lead splash on steel, 4 scorch, 5 wet stain
+function decal(e, x, y, z, nx, ny, nz, typ)
+    local i = d_next * 4
+    d_next = (d_next + 1) % 64
+    da[i] = e
+    if e >= 0 then
+        local cx, cy, cz = ecs.get_pos(e)
+        local a, b, c, d = ecs.get_quat(e)
+        qrot(x - cx, y - cy, z - cz, 0 - a, 0 - b, 0 - c, d)
+        da[i + 1] = rx
+        da[i + 2] = ry
+        da[i + 3] = rz
+        qrot(nx, ny, nz, 0 - a, 0 - b, 0 - c, d)
+        db[i] = rx
+        db[i + 1] = ry
+        db[i + 2] = rz
+    else
+        da[i + 1] = x
+        da[i + 2] = y
+        da[i + 3] = z
+        db[i] = nx
+        db[i + 1] = ny
+        db[i + 2] = nz
+    end
+    db[i + 3] = typ
+end
+
+function draw_decals()
+    for d = 0, 63 do
+        local i = d * 4
+        local typ = db[i + 3]
+        if typ > 0 then
+            local e = da[i]
+            local x = da[i + 1]
+            local y = da[i + 2]
+            local z = da[i + 3]
+            local nx = db[i]
+            local ny = db[i + 1]
+            local nz = db[i + 2]
+            if e >= 0 then
+                if st[e] == 1 or st[e] == 3 then
+                    db[i + 3] = 0
+                    typ = 0
+                else
+                    local cx, cy, cz = ecs.get_pos(e)
+                    local a, b, c, w = ecs.get_quat(e)
+                    qrot(nx, ny, nz, a, b, c, w)
+                    nx = rx
+                    ny = ry
+                    nz = rz
+                    qrot(x, y, z, a, b, c, w)
+                    x = cx + rx
+                    y = cy + ry
+                    z = cz + rz
+                end
+            end
+            if typ == 1 then
+                fx.decal(x, y, z, nx, ny, nz, 0.050, 0.30, 0.30, 0.31, 0.55)
+                fx.decal(x, y, z, nx, ny, nz, 0.017, 0.012, 0.012, 0.014, 0.95)
+            elseif typ == 2 then
+                fx.decal(x, y, z, nx, ny, nz, 0.015, 0.014, 0.010, 0.008, 0.97)
+            elseif typ == 3 then
+                fx.decal(x, y, z, nx, ny, nz, 0.030, 0.62, 0.62, 0.64, 0.8)
+                fx.decal(x, y, z, nx, ny, nz, 0.010, 0.03, 0.03, 0.035, 0.9)
+            elseif typ == 4 then
+                fx.decal(x, y, z, nx, ny, nz, 0.75, 0.010, 0.009, 0.008, 0.72)
+            elseif typ == 5 then
+                fx.decal(x, y, z, nx, ny, nz, 0.20, 0.030, 0.018, 0.012, 0.60)
+            end
+        end
     end
 end
 
-function update_player(dt)
-    local yaw, pitch = fps.get_look()
-    local dyaw = (fps.is_key_down(13) - fps.is_key_down(12)) * 2.1 * dt
-    local dpitch = (fps.is_key_down(15) - fps.is_key_down(14)) * 1.5 * dt
-    if dyaw ~= 0 or dpitch ~= 0 then
-        yaw = yaw + dyaw
-        pitch = math.max(-1.10, math.min(1.10, pitch + dpitch))
-        fps.set_look(yaw, pitch)
+------------------------------------------------------------------------------------------------ debris
+-- throw one pooled piece of kind k from (x, y, z)
+function piece(k, x, y, z, u, v, w, spin)
+    local s = k - 32
+    local n = pc[s]
+    if n <= 0 then return -1 end
+    local j = pn[s]
+    pn[s] = (j + 1) % n
+    local e = pl[s * 14 + j]
+    ecs.set_body(e, 1, 0)
+    ecs.warp(e, x, y, z)
+    local a = rnd()
+    local b = rnd()
+    local c = rnd()
+    local d = rnd() + 0.01
+    local m = 1 / math.sqrt(a * a + b * b + c * c + d * d)
+    ecs.set_quat(e, a * m, b * m, c * m, d * m)
+    ecs.set_vel(e, u, v, w)
+    ecs.set_angvel(e, rnd() * spin, rnd() * spin, rnd() * spin)
+    st[e] = 0
+    tm[e] = 13 + math.random() * 5
+    return e
+end
+
+function hide(e, wait)
+    ecs.zero(e)
+    ecs.set_body(e, 3, 0)
+    ecs.warp(e, bx[e], -9, bz[e])
+    st[e] = 1
+    tm[e] = wait
+end
+
+function award(points, kind)
+    combo = combo + 1
+    combo_t = 3.5
+    score = score + points * math.min(combo, 8)
+    hud.set_score(score, combo)
+    hit_a = 1
+    hit_k = kind
+end
+
+-- loose things resting on or against a vanished support must fall again
+function wake_near(x, y, z, r)
+    for i = 0, n_li - 1 do
+        local e = li[i]
+        if st[e] == 0 and ecs.get_flags(e) == 2 then
+            local ex, ey, ez = ecs.get_pos(e)
+            if math.abs(ex - x) < r and math.abs(ez - z) < r and math.abs(ey - y) < r + 0.3 then
+                ecs.set_vel(e, 0, -0.05, 0)
+            end
+        end
+    end
+end
+
+function flash(x, y, z, r, t)
+    flash_x = x
+    flash_y = y
+    flash_z = z
+    flash_r = r
+    flash_t = t
+end
+
+-- shatter / burst entity e; (dx, dy, dz) is the push of whatever broke it
+function shatter(e, dx, dy, dz)
+    local k = kd[e]
+    local x, y, z = ecs.get_pos(e)
+    local u, v, w = ecs.get_vel(e)
+    local hx, hy, hz = ecs.get_half(e)
+    local wait = 14
+    u = u * 0.7
+    v = v * 0.5
+    w = w * 0.7
+    hide(e, wait)
+    rx = dx
+    ry = dy * 0.5
+    rz = dz
+    if k <= 4 then
+        local r = 0.03
+        local g = 0.42
+        local b = 0.10
+        if k == 2 then
+            r = 0.85
+            g = 0.38
+            b = 0.04
+        elseif k == 3 then
+            r = 0.05
+            g = 0.13
+            b = 0.85
+        elseif k == 4 then
+            r = 0.66
+            g = 0.80
+            b = 0.78
+        end
+        chips(16, x, y, z, r, g, b)
+        chips(5, x, y, z, 0.85, 0.95, 0.92)
+        drops(12, x, y, z, 0.70, 0.74, 0.72)
+        for j = 1, 5 do
+            local i = part(7, x + rnd() * 0.12, y + rnd() * 0.18, z + rnd() * 0.08, 0.10 + math.random() * 0.18, 0.012 + math.random() * 0.02)
+            pvel(i, rnd(), rnd(), rnd())
+            pcol(i, 0.7 + r, 0.8 + g, 0.8 + b)
+        end
+        puff(x, y, z, 0.10, 0.35, 0.75)
+        piece(43 + k, x, y - 0.12, z, u + dx * 0.4, v + 0.5, w + dz * 0.4, 3)
+        piece(39 + k, x, y + 0.10, z, u + dx * 1.2 + rnd() * 0.5, v + 2.4, w + dz * 1.4, 13)
+        for j = 1, 7 do
+            local a = j * 0.9 + math.random()
+            local c = math.cos(a)
+            local s = math.sin(a)
+            piece(31 + k, x + c * 0.05, y - 0.08 + j * 0.022, z + s * 0.05, u + c * 1.5 + dx * 1.7, v + 0.6 + math.random() * 2.2, w + s * 1.5 + dz * 1.7, 20)
+        end
+        if y < -1.0 then decal(-1, x, -1.25, z, 0, 1, 0, 5) end
+    elseif k == 5 or k == 6 then
+        local pk_ = 36
+        if k == 6 then
+            pk_ = 37
+            chips(16, x, y, z, 0.50, 0.17, 0.08)
+            puff(x, y, z, 0.20, 0.9, 0.42)
+        else
+            chips(12, x, y, z, 0.80, 0.76, 0.68)
+            chips(6, x, y, z, 0.10, 0.16, 0.42)
+            puff(x, y, z, 0.18, 0.8, 0.70)
+        end
+        puff(x, y - 0.05, z, 0.14, 0.7, 0.55)
+        for j = 1, 9 do
+            local a = j * 0.7 + math.random() * 0.6
+            local c = math.cos(a)
+            local s = math.sin(a)
+            piece(pk_, x + c * hx * 0.7, y + rnd() * hy * 0.7, z + s * hz * 0.7, u + c * 1.1 + dx * 1.1, v + 0.4 + math.random() * 1.3, w + s * 1.1 + dz * 1.1, 9)
+        end
+    elseif k == 10 then
+        chips(18, x, y, z, 0.42, 0.25, 0.11)
+        puff(x, y, z, 0.2, 0.7, 0.45)
+        for j = 1, 9 do
+            piece(38, x + rnd() * hx * 0.7, y + rnd() * hy * 0.7, z + rnd() * hz * 0.7, u + rnd() * 1.6 + dx * 1.4, v + 0.7 + math.random() * 2.0, w + rnd() * 1.6 + dz * 1.4, 11)
+        end
+    elseif k == 12 then
+        chips(26, x, y, z, 0.36, 0.23, 0.12)
+        chips(10, x, y, z, 0.80, 0.78, 0.72)
+        puff(x, y, z, 0.24, 0.8, 0.5)
+        for j = 1, 3 do
+            piece(38, x + rnd() * hx * 0.6, y, z + rnd() * hz * 0.6, u + rnd() + dx, v + 1.0, w + rnd() + dz, 8)
+        end
+    elseif k == 26 or k == 28 then
+        chips(10, x, y, z, 0.95, 0.80, 0.50)
+        chips(8, x, y, z, 0.26, 0.14, 0.07)
+        sparks(x, y, z, 0, 1, 0, 16)
+        flash(x, y, z, 3.4, 0.12)
+        for j = 1, 6 do
+            piece(38, x + rnd() * hx * 0.7, y + rnd() * hy * 0.7, z + rnd() * hz * 0.7, u + rnd() * 1.3 + dx, v + 0.7 + math.random() * 1.5, w + rnd() * 1.3 + dz, 10)
+        end
+        tm[e] = 18
+    end
+    wake_near(x, y, z, 0.7)
+end
+
+-- propane: fireball, shockwave, chained breakage
+function explode(e)
+    local x, y, z = ecs.get_pos(e)
+    hide(e, 18)
+    award(75, 2)
+    blast(x, y, z, 5.0, 170)
+    flash(x, y + 0.3, z, 9.0, 0.45)
+    for j = 1, 26 do
+        local i = part(6, x + rnd() * 0.15, y + rnd() * 0.15, z + rnd() * 0.15, 0.30 + math.random() * 0.45, 0.16 + math.random() * 0.22)
+        pvel(i, rnd() * 4.2, math.random() * 4.0 - 0.6, rnd() * 4.2)
+        pcol(i, 1, 0.5, 0.1)
+    end
+    for j = 1, 9 do
+        local i = part(2, x + rnd() * 0.4, y + 0.2 + rnd() * 0.3, z + rnd() * 0.4, 1.3 + math.random() * 1.2, 0.35 + math.random() * 0.3)
+        pvel(i, rnd() * 1.3, 1.0 + math.random() * 1.2, rnd() * 1.3)
+        pcol(i, 0.055, 0.050, 0.046)
+    end
+    rx = 0
+    ry = 1
+    rz = 0
+    burst(1, 34, x, y, z, 9, 0.006)
+    chips(10, x, y, z, 0.45, 0.05, 0.04)
+    decal(-1, x, -1.25, z, 0, 1, 0, 4)
+end
+
+------------------------------------------------------------------------------------------------ grenades
+-- a 400 g rigid body with a 1.5 s fuse: it bounces, rolls and goes off wherever it happens to lie
+function throw_grenade(x, y, z, a, b, c)
+    for i = 0, gr_n - 1 do
+        local e = bl[96 + i]
+        if st[e] ~= 2 then
+            ecs.set_body(e, 1, 0)
+            ecs.warp(e, x + a * 0.45, y - 0.08, z + c * 0.45)
+            ecs.set_vel(e, a * 8.2 + mvx, b * 8.2 + 2.4, c * 8.2 + mvz)
+            ecs.set_angvel(e, 9, 3, -6)
+            st[e] = 2
+            tm[e] = 1.5
+            return
+        end
+    end
+end
+
+function step_grenades(dt)
+    for i = 0, gr_n - 1 do
+        local e = bl[96 + i]
+        if st[e] == 2 then
+            tm[e] = tm[e] - dt
+            local x, y, z = ecs.get_pos(e)
+            if math.random() < 0.6 then puff(x, y + 0.04, z, 0.025, 0.4, 0.6) end
+            if tm[e] <= 0 then
+                hide(e, 0)
+                blast(x, y, z, 4.8, 140)
+                flash(x, y + 0.4, z, 7, 0.3)
+                rx = 0
+                ry = 1
+                rz = 0
+                burst(1, 30, x, y + 0.1, z, 8, 0.006)
+                for j = 1, 14 do
+                    local q = part(6, x, y + 0.1, z, 0.25 + math.random() * 0.3, 0.16)
+                    pvel(q, rnd() * 3.4, math.random() * 3.2, rnd() * 3.4)
+                end
+                puff(x, y + 0.2, z, 0.5, 1.4, 0.2)
+                if y < -1.0 then decal(-1, x, -1.25, z, 0, 1, 0, 4) end
+            end
+        end
+    end
+end
+
+------------------------------------------------------------------------------------------------ blast system
+-- start a shock front at (x, y, z): strength = impulse per exposed area at the centre (Pa s), reach = where it has died away (m)
+function blast(x, y, z, reach, strength)
+    local b = 64 + bl_next * 8
+    bl_next = (bl_next + 1) % bl_n
+    bl[b] = 1
+    bl[b + 1] = 0.2
+    bl[b + 2] = reach
+    bl[b + 3] = strength
+    ecs.warp(bl[b + 4], x, y, z)
+end
+
+-- the front runs outwards at 48 m/s (slowed from the speed of sound so that the eye can follow it); whatever it sweeps over this frame gets its impulse, breaks or catches fire exactly then
+function step_blasts(dt)
+    for n = 0, bl_n - 1 do
+        local b = 64 + n * 8
+        if bl[b] > 0 then
+            local x, y, z = ecs.get_pos(bl[b + 4])
+            local r0 = bl[b + 1]
+            local r1 = r0 + 48 * dt
+            local reach = bl[b + 2]
+            local power = bl[b + 3]
+            bl[b + 1] = r1
+            phys.shock(x, y, z, reach, power, r0, r1)
+            local rb = 2.8 * power / 170
+            for i = 0, n_li - 1 do
+                local o = li[i]
+                if st[o] == 0 then
+                    local ox, oy, oz = ecs.get_pos(o)
+                    local ax = ox - x
+                    local ay = oy - y
+                    local az = oz - z
+                    local q = math.sqrt(ax * ax + ay * ay + az * az) + 0.01
+                    if q >= r0 and q < r1 then
+                        local k = kd[o]
+                        if k == 8 and q < 1.55 * rb then
+                            st[o] = 2
+                            tm[o] = 0.10 + math.random() * 0.25
+                        elseif is_breakable(k) == 1 and q < rb then
+                            shatter(o, ax / q * 2.0, 0.8, az / q * 2.0)
+                            award(25, 2)
+                        end
+                    end
+                end
+            end
+            for i = 0, n_mi - 1 do
+                local o = mi[i]
+                local ox, oy, oz = ecs.get_pos(o)
+                local q = math.sqrt((ox - x) * (ox - x) + (oy - y) * (oy - y) + (oz - z) * (oz - z))
+                if q >= r0 and q < r1 and q < reach then
+                    local k = kd[o]
+                    local hx, hy, hz = ecs.get_half(o)
+                    local mass = ecs.get_material(o)
+                    -- J = p A, spread over the lever of the hinge or chain
+                    local f = power * (1 - q / reach) * 4 * hx * math.max(hy, hz) / math.max(mass * 0.8, 1)
+                    if oz < z then f = 0 - f end
+                    if k == 14 or k == 15 or k == 16 then
+                        av[o] = av[o] + clamp(f, -6, 6)
+                    elseif k == 22 and st[o] == 0 then
+                        st[o] = 4
+                        tm[o] = 3.5
+                        av[o] = 3
+                    end
+                end
+            end
+            local ex, ey, ez = fps.get_pos()
+            local d = math.sqrt((ex - x) * (ex - x) + (ey - y) * (ey - y) + (ez - z) * (ez - z))
+            if d >= r0 and d < r1 then shake = math.max(shake, clamp((1.5 - d * 0.10) * power / 170, 0.05, 1)) end
+            -- dust lifted where the front runs along the floor
+            local h = y + 1.25
+            if r1 > h and r1 < 6 then
+                local w = math.sqrt(r1 * r1 - h * h)
+                for j = 1, 5 do
+                    local a = math.random() * 6.2832
+                    local i = part(2, x + math.cos(a) * w, -1.18, z + math.sin(a) * w, 0.5 + math.random() * 0.4, 0.10 + math.random() * 0.10)
+                    pvel(i, math.cos(a) * 2.4, 0.5, math.sin(a) * 2.4)
+                    pcol(i, 0.42, 0.41, 0.39)
+                end
+            end
+            local s = clamp(1.25 - r1 / 13, 0, 1) * clamp(power / 120, 0.35, 1)
+            if s > 0 then
+                fx.add(4, x, y, z, x, y, z, r1, 0.26 + r1 * 0.07, 0, 0, s)
+            else
+                bl[b] = 0
+            end
+        end
+    end
+end
+
+------------------------------------------------------------------------------------------------ bullets
+-- one hit on entity e; returns the bullet energy left (0 stops it)
+-- hand momentum j (kg m/s) along the bullet's path to body e at offset (rx_, ry_, rz_) from its centre
+function push(e, j, ox, oy, oz)
+    phys.apply_impulse(e, shot_x * j, shot_y * j, shot_z * j, ox, oy, oz)
+end
+
+-- a jacketed bullet that met something harder: what is left of it rebounds slowly and falls
+function drop_slug(x, y, z, nx, ny, nz)
+    local v = shot_x * nx + shot_y * ny + shot_z * nz
+    local s = 1.2 + math.random() * 1.6
+    local t = 1.5 + math.random()
+    local e = piece(49, x + nx * 0.03, y + ny * 0.03, z + nz * 0.03, (shot_x - nx * v) * t + nx * s + rnd() * 0.7, (shot_y - ny * v) * t + ny * s + 0.5 + math.random() * 0.8, (shot_z - nz * v) * t + nz * s + rnd() * 0.7, 60)
+end
+
+function strike(e, x, y, z, nx, ny, nz, power)
+    local dx = shot_x
+    local dy = shot_y
+    local dz = shot_z
+    local k = kd[e]
+    local cx, cy, cz = ecs.get_pos(e)
+    -- a 9 mm round carries 8 g x 365 m/s = 2.9 kg m/s; the material says how much of it stays here, the mass what that does
+    local mass, fr, ab, hard = ecs.get_material(e)
+    local j = 2.9 * power * ab
+    local left = power * (1 - ab)
+    if left < 0.12 then left = 0 end
+    if hard > 0.5 then drop_slug(x, y, z, nx, ny, nz) end
+    if k >= 1 and k <= 4 then
+        shatter(e, dx * 1.5, dy, dz * 1.5)
+        award(50, 2)
+        return left
+    end
+    if k == 5 or k == 6 then
+        shatter(e, dx * 1.2, dy, dz * 1.2)
+        award(40, 2)
+        return left
+    end
+    if k == 7 then
+        -- cans jump, spin and spray from the hole
+        -- the burst drink adds its own kick on top of the bullet's share
+        phys.apply_impulse(e, dx * j + dx * 0.25 + rnd() * 0.08, 0.72, dz * j + dz * 0.25, x - cx, y - cy, z - cz)
+        decal(e, x, y, z, nx, ny, nz, 3)
+        rx = nx
+        ry = 0.4
+        rz = nz
+        drops(8, x, y, z, 0.42, 0.20, 0.08)
+        sparks(x, y, z, nx, ny, nz, 4)
+        if hp[e] == 0 then hp[e] = 1.3 end
+        award(25, 1)
+        return left
+    end
+    if k == 8 then
+        decal(e, x, y, z, nx, ny, nz, 3)
+        sparks(x, y, z, nx, ny, nz, 10)
+        push(e, j, x - cx, y - cy, z - cz)
+        if st[e] == 0 then
+            st[e] = 2
+            tm[e] = 0.62
+            aa[e] = nx
+            ab[e] = nz
+            hit_a = 1
+            hit_k = 1
+        else
+            tm[e] = math.min(tm[e], 0.02)
+        end
+        return left
+    end
+    if k == 10 or k == 12 then
+        decal(e, x, y, z, nx, ny, nz, 2)
+        rx = nx
+        ry = ny + 0.2
+        rz = nz
+        if k == 10 then
+            chips(8, x, y, z, 0.42, 0.25, 0.11)
+        else
+            chips(6, x, y, z, 0.36, 0.23, 0.12)
+        end
+        push(e, j, x - cx, y - cy, z - cz)
+        hp[e] = hp[e] - 1
+        if hp[e] <= 0 then
+            shatter(e, dx * 1.3, 0.3, dz * 1.3)
+            award(40, 2)
+        else
+            hit_a = 1
+            hit_k = 1
+        end
+        return left
+    end
+    if k == 26 or k == 28 then
+        shatter(e, dx, 0.3, dz)
+        award(40, 2)
+        return left
+    end
+    if k == 9 or k == 11 or k == 27 or k == 13 then
+        if k == 13 then
+            decal(e, x, y, z, nx, ny, nz, 2)
+            rx = nx
+            ry = 0.3
+            rz = nz
+            chips(5, x, y, z, 0.80, 0.18, 0.03)
+            push(e, j, x - cx, y - cy, z - cz)
+        else
+            decal(e, x, y, z, nx, ny, nz, 3)
+            sparks(x, y, z, nx, ny, nz, 12)
+            push(e, j, x - cx, y - cy, z - cz)
+        end
+        award(10, 1)
+        if k == 13 then return left end
+        return left
+    end
+    if k == 14 then
+        -- hinged plate: torque from the hit height below the hinge
+        decal(e, x, y, z, nx, ny, nz, 3)
+        sparks(x, y, z, nx, ny, nz, 16)
+        av[e] = av[e] + dz * j * 1.25 * clamp(0.40 + (cy - y), 0.05, 0.78) / (mass * 0.193)     -- J r / I, I = m h^2 / 3; splash adds a quarter
+        flash(x, y, z - 0.15, 1.6, 0.05)
+        award(75, 1)
+        return left
+    end
+    if k == 15 then
+        decal(e, x, y, z, nx, ny, nz, 3)
+        sparks(x, y, z, nx, ny, nz, 18)
+        local w = j * 1.25 / (mass * hp[e])                         -- steel disc on a chain of length hp: J / (m L)
+        av[e] = av[e] + dz * w
+        aw[e] = aw[e] + dx * w + (x - cx) * 2
+        flash(x, y, z - 0.15, 1.6, 0.05)
+        award(100, 1)
+        return left
+    end
+    if k == 16 then
+        decal(e, x, y, z, nx, ny, nz, 2)
+        rx = nx
+        ry = 0.2
+        rz = nz
+        chips(9, x, y, z, 0.55, 0.42, 0.26)
+        sparks(x, y, z, nx, ny, nz, 5)
+        local w = j / (mass * hp[e])
+        av[e] = av[e] + dz * w
+        aw[e] = aw[e] + dx * w + (x - cx) * 0.8
+        local q = math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy) + (z - cz) * (z - cz))
+        if q < 0.10 then
+            award(150, 2)
+        else
+            award(75, 1)
+        end
+        return left
+    end
+    if k == 18 then
+        decal(e, x, y, z, nx, ny, nz, 2)
+        rx = nx
+        ry = 0.2
+        rz = nz
+        chips(8, x, y, z, 0.80, 0.74, 0.62)
+        av[e] = av[e] + dz * 7.5
+        if st[e] == 0 then
+            st[e] = 4
+            tm[e] = 2.4
+            local q = math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy))
+            if q < 0.08 then
+                award(200, 2)
+            else
+                award(100, 1)
+            end
+        end
+        return left
+    end
+    if k == 19 then
+        sparks(x, y, z, nx, ny, nz, 12)
+        decal(e, x, y, z, nx, ny, nz, 3)
+        return left
+    end
+    if k == 20 or k == 21 then
+        decal(e, x, y, z, nx, ny, nz, 3)
+        sparks(x, y, z, nx, ny, nz, 14)
+        if k == 20 then
+            -- red discs drive the wheel clockwise, white ones brake and reverse it: angled faces turn J into J R / I
+            local w = j * 1.25 * 1.04 / (6 * mass * 1.08 + 1.2)
+            if hp[e] == 1 then
+                wheel_v = math.min(wheel_v + w, 6)
+                award(100, 1)
+            else
+                wheel_v = math.max(wheel_v - w, -6)
+                award(100, 1)
+            end
+            av[e] = 1
+            flash(x, y, z - 0.2, 1.8, 0.05)
+        end
+        return left
+    end
+    if k == 22 then
+        decal(e, x, y, z, nx, ny, nz, 2)
+        rx = nx
+        ry = 0.2
+        rz = nz
+        chips(6, x, y, z, 0.80, 0.74, 0.62)
+        if st[e] == 0 then
+            st[e] = 4
+            tm[e] = 3.2
+            av[e] = 2.6
+            if y > cy + 0.16 then
+                award(200, 2)
+            else
+                award(100, 1)
+            end
+        end
+        return left
+    end
+    if k == 23 then
+        decal(e, x, y, z, nx, ny, nz, 2)
+        rx = nx
+        ry = 0.3
+        rz = nz
+        chips(7, x, y, z, 0.95, 0.80, 0.45)
+        push(e, j, x - cx, y - cy, z - cz)
+        award(50, 1)
+        return left
+    end
+    -- static world: the surface material decides between splinters, sparks and dust
+    if hard < 0.3 then
+        decal(-1, x, y, z, nx, ny, nz, 2)
+        rx = nx
+        ry = ny + 0.4
+        rz = nz
+        chips(9, x, y, z, 0.40, 0.24, 0.11)
+        puff(x, y, z, 0.06, 0.5, 0.35)
+    elseif hard > 0.8 then
+        decal(-1, x, y, z, nx, ny, nz, 3)
+        sparks(x, y, z, nx, ny, nz, 12)
+    else
+        impact_wall(x, y, z, nx, ny, nz)
+    end
+    return 0
+end
+
+function impact_wall(x, y, z, nx, ny, nz)
+    decal(-1, x, y, z, nx, ny, nz, 1)
+    rx = nx
+    ry = ny + 0.3
+    rz = nz
+    chips(6, x + nx * 0.02, y + ny * 0.02, z + nz * 0.02, 0.30, 0.30, 0.32)
+    sparks(x, y, z, nx, ny, nz, 4)
+    puff(x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, 0.09, 0.8, 0.45)
+end
+
+shot_x = 0
+shot_y = 0
+shot_z = 0
+
+function start_reload()
+    if reload_t > 0 or mag >= 15 or reserve <= 0 then return end
+    reload_t = reload_len
+    reload_done = 0
+    if mag == 0 then
+        fps.play_action(4, reload_len)
+    else
+        fps.play_action(9, reload_len)
+    end
+end
+
+function fire()
+    if reload_t > 0 or fire_cd > 0 then return end
+    if mag <= 0 then
+        start_reload()
+        return
+    end
+    mag = mag - 1
+    fire_cd = 0.115
+    if running == 0 then running = 1 end
+    fps.trigger_muzzle(0.050)
+    if mag == 0 then
+        fps.play_action(6, 0.46)
+    else
+        alt_fire = 1 - alt_fire
+        fps.play_action(3 + alt_fire * 2, 0.46)
     end
 
-    local fwd    = fps.is_key_down(2) - fps.is_key_down(3)
+    local ox, oy, oz = fps.get_pos()
+    local fx_, fy_, fz_ = fps.get_forward()
+    local yaw, pitch = fps.get_look()
+    local sy = math.sin(yaw)
+    local cy = math.cos(yaw)
+    local spread = (0.0095 + math.sqrt(mvx * mvx + mvz * mvz) * 0.0025) * (1 - ads) + 0.0012
+    local a = rnd() * spread
+    local b = rnd() * spread
+    local dx = fx_ + cy * a
+    local dy = fy_ + b
+    local dz = fz_ - sy * a
+    local m = 1 / math.sqrt(dx * dx + dy * dy + dz * dz)
+    dx = dx * m
+    dy = dy * m
+    dz = dz * m
+    shot_x = dx
+    shot_y = dy
+    shot_z = dz
+
+    kick_t = kick_t + 0.021 - ads * 0.006
+    gun_z = gun_z - 0.030
+    gun_p = gun_p + 0.055 - ads * 0.028
+    gun_r = gun_r + rnd() * 0.03
+
+    -- muzzle smoke and the ejected case
+    local side = 0.155 * (1 - ads)
+    local mx = ox + fx_ * 0.95 + cy * side
+    local my = oy + fy_ * 0.95 - 0.14 * (1 - ads) - 0.02
+    local mz = oz + fz_ * 0.95 - sy * side
+    local i = part(2, mx, my, mz, 0.55, 0.045)
+    pvel(i, fx_ * 1.2, 0.3, fz_ * 1.2)
+    pcol(i, 0.42, 0.42, 0.42)
+    -- the spent case leaves the port to the right and a little back, spinning; from here on it is an ordinary rigid body
+    local q = 1.7 + math.random() * 0.8
+    local c = piece(48, ox + fx_ * 0.56 + cy * (side + 0.03), my + 0.04, oz + fz_ * 0.56 - sy * (side + 0.03), cy * q - fx_ * 0.5 + mvx, 1.9 + math.random() * 0.7, 0 - sy * q - fz_ * 0.5 + mvz, 34)
+
+    -- the bullet itself: an entity with a velocity, moved by step_bullets
+    local e = pl[98 + pn[7]]
+    local b = pn[7] * 8
+    pn[7] = (pn[7] + 1) % pc[7]
+    bl[b] = 1
+    bl[b + 1] = dx * 365
+    bl[b + 2] = dy * 365
+    bl[b + 3] = dz * 365
+    bl[b + 4] = 0
+    ecs.warp(e, ox, oy, oz)
+end
+
+-- projectile system: every BULLET entity falls under gravity and sweeps the segment it covers this frame, so nothing is tunnelled through
+-- Chains are thin: test the path of the frame against each one (closest approach of two lines).
+-- A hit rings, throws sparks and swings whatever hangs below. Returns 1 when a link was struck.
+function graze_chain(x, y, z, run, p)
+    for i = 0, n_mi - 1 do
+        local e = mi[i]
+        local k = kd[e]
+        if k == 15 or k == 16 then
+            local len = hp[e]
+            local rad = ecs.get_half(e)
+            local cx, cy, cz = ecs.get_pos(e)
+            local top = by[e] + len
+            local a = (cx - bx[e]) / len
+            local b = (cy - top) / len
+            local c = (cz - bz[e]) / len
+            local ox = x - bx[e]
+            local oy = y - top
+            local oz = z - bz[e]
+            local m = shot_x * a + shot_y * b + shot_z * c
+            local f = ox * shot_x + oy * shot_y + oz * shot_z
+            local g = ox * a + oy * b + oz * c
+            local q = math.max(0.0001, 1 - m * m)
+            local t = (m * g - f) / q                                   -- along the path
+            local s = (g - m * f) / q                                   -- down the chain
+            if t > 0 and t < run and s > 0 and s < len - rad then
+                local u = ox + shot_x * t - a * s
+                local v = oy + shot_y * t - b * s
+                local w = oz + shot_z * t - c * s
+                if u * u + v * v + w * w < 0.0006 then
+                    local mass = ecs.get_material(e)
+                    local j = p * 2.9 * 0.3 * s / (mass * len * len)
+                    av[e] = av[e] + shot_z * j
+                    aw[e] = aw[e] + shot_x * j
+                    sparks(x + shot_x * t, y + shot_y * t, z + shot_z * t, 0, 0, -1, 14)
+                    flash(x + shot_x * t, y + shot_y * t, z + shot_z * t - 0.1, 1.4, 0.05)
+                    award(25, 1)
+                    return 1
+                end
+            end
+        end
+    end
+    return 0
+end
+
+function step_bullets(dt)
+    for i = 0, pc[7] - 1 do
+        local b = i * 8
+        local p = bl[b]
+        if p > 0 then
+            local e = pl[98 + i]
+            local x, y, z = ecs.get_pos(e)
+            local u = bl[b + 1]
+            local v = bl[b + 2] - grav * dt
+            local w = bl[b + 3]
+            local sp = math.sqrt(u * u + v * v + w * w)
+            shot_x = u / sp
+            shot_y = v / sp
+            shot_z = w / sp
+            local x0 = x
+            local y0 = y
+            local z0 = z
+            local run = sp * dt
+            local n = 0
+            while p > 0 and run > 0 and n < 5 do
+                n = n + 1
+                local o, hx, hy, hz, nx, ny, nz = phys.ray(x, y, z, shot_x, shot_y, shot_z)
+                local t = 1000
+                if o >= 0 then t = (hx - x) * shot_x + (hy - y) * shot_y + (hz - z) * shot_z end
+                local f = 1000
+                local up = 1
+                if shot_y < -0.0005 then
+                    f = (-1.25 - y) / shot_y
+                elseif shot_y > 0.0005 then
+                    f = (3.0 - y) / shot_y
+                    up = -1
+                end
+                if f < t and f <= run then
+                    x = x + shot_x * f
+                    y = y + shot_y * f
+                    z = z + shot_z * f
+                    impact_wall(x, y, z, 0, up, 0)
+                    drop_slug(x, y, z, 0, up, 0)
+                    p = 0
+                elseif t <= run then
+                    local q = strike(o, hx, hy, hz, nx, ny, nz, p)
+                    x = hx + shot_x * 0.05
+                    y = hy + shot_y * 0.05
+                    z = hz + shot_z * 0.05
+                    run = (run - t - 0.05) * math.max(0, q) / p
+                    u = u * q / p
+                    v = v * q / p
+                    w = w * q / p
+                    p = q
+                else
+                    x = x + shot_x * run
+                    y = y + shot_y * run
+                    z = z + shot_z * run
+                    run = 0
+                end
+            end
+            if graze_chain(x0, y0, z0, (x - x0) * shot_x + (y - y0) * shot_y + (z - z0) * shot_z, p) > 0 then
+                p = p * 0.7
+                u = u * 0.7
+                v = v * 0.7
+                w = w * 0.7
+            end
+            -- a faint glint marks its path for the frame
+            fx.add(0, x0, y0 - 0.01, z0, x, y, z, 0.0035, 0.42, 0.34, 0.22, 1)
+            bl[b] = p
+            bl[b + 1] = u
+            bl[b + 2] = v
+            bl[b + 3] = w
+            bl[b + 4] = bl[b + 4] + dt
+            if p <= 0 or bl[b + 4] > 1.5 then
+                bl[b] = 0
+                ecs.warp(e, bx[e], -9, bz[e])
+            else
+                -- point the entity along its path: local +Y onto the direction of flight
+                local m = 1 / math.sqrt(math.max(0.0002, 2 + 2 * shot_y))
+                ecs.set_pose(e, x, y, z, shot_z * m, 0, 0 - shot_x * m, (1 + shot_y) * m)
+                ecs.set_vel(e, u, v, w)
+            end
+        end
+    end
+end
+
+------------------------------------------------------------------------------------------------ player, weapon feel
+function update_player(dt)
+    local yaw, pitch = fps.get_look()
+    -- finer mouse control while aiming
+    local k = 1 - ads * 0.42
+    local dyaw = yaw - last_yaw
+    local dpitch = pitch - last_pitch
+    yaw = last_yaw + dyaw * k
+    pitch = last_pitch + dpitch * k
+    yaw = yaw + (fps.is_key_down(13) - fps.is_key_down(12)) * 2.1 * dt * k
+    pitch = pitch + (fps.is_key_down(15) - fps.is_key_down(14)) * 1.5 * dt * k
+
+    -- recoil climbs fast and settles most of the way back
+    kick_t = kick_t * math.max(0, 1 - dt * 9)
+    local o = approach(kick_o, kick_t, dt * 34)
+    pitch = pitch - (o - kick_o)
+    kick_o = o
+    pitch = clamp(pitch, -1.25, 1.25)
+
+    local fwd = fps.is_key_down(2) - fps.is_key_down(3)
     local strafe = fps.is_key_down(1) - fps.is_key_down(0)
     local sprint = fps.is_key_down(10)
     local crouch = fps.is_key_down(11)
-
-    local dx = 0
-    local dz = 0
-    if fwd ~= 0 or strafe ~= 0 then
-        local spd = walk_speed
-        local clip = 1
-        if crouch == 1 then
-            spd = crouch_speed
-            clip = 1
-        elseif sprint == 1 then
-            spd = sprint_speed
-            clip = 2
-        end
-        fps.set_clip(clip)
-
-        if fwd ~= 0 and strafe ~= 0 then
-            spd = spd * 0.70710678
-        end
-        local step = spd * dt
-        local sy = math.sin(yaw)
-        local cy = math.cos(yaw)
-        dx = (fwd * sy + strafe * cy) * step
-        dz = (fwd * cy - strafe * sy) * step
-    else
-        fps.set_clip(0)
+    local spd = 3.3
+    if crouch == 1 then
+        spd = 1.7
+    elseif sprint == 1 and fwd > 0 and ads < 0.3 and reload_t <= 0 then
+        spd = 5.9
     end
+    spd = spd * (1 - ads * 0.45)
+    if fwd ~= 0 and strafe ~= 0 then spd = spd * 0.7071 end
+    local sy = math.sin(yaw)
+    local cy = math.cos(yaw)
+    local tx = (fwd * sy + strafe * cy) * spd
+    local tz = (fwd * cy - strafe * sy) * spd
+    local r = dt * 13
+    if fps.is_grounded() == 0 then r = dt * 3 end
+    mvx = approach(mvx, tx, r)
+    mvz = approach(mvz, tz, r)
+    local ax, ay, az = fps.get_pos()
+    fps.move_collide(mvx * dt, mvz * dt, crouch, dt)
+    local x, y, z = fps.get_pos()
+    -- speed actually travelled: no bobbing while pushing against a wall
+    local real = math.sqrt((x - ax) * (x - ax) + (z - az) * (z - az)) / math.max(dt, 0.001)
+    local g = fps.is_grounded()
+    if g == 1 and was_ground == 0 then land = 1 end
+    was_ground = g
+    land = land * math.max(0, 1 - dt * 7)
 
-    fps.move_collide(dx, dz, crouch, dt)
+    local moving = clamp(real / 3.3, 0, 1.8)
+    if g == 0 then moving = 0 end
+    bob = bob + dt * (6.2 + moving * 2.4)
+    if bob > 628.3185 then bob = bob - 628.3185 end
+    bob_a = approach(bob_a, moving, dt * 8)
+    local running_now = 0
+    if spd > 4 and real > 4 and fire_cd <= 0 then running_now = 1 end
+    run_a = approach(run_a, running_now, dt * 9)
+
+    local want = ads_key
+    if reload_t > 0 or run_a > 0.5 then want = 0 end
+    ads = approach(ads, want, dt * 15)
+    if want == 0 and ads < 0.002 then ads = 0 end
+    if want == 1 and ads > 0.998 then ads = 1 end
+
+    sway_x = approach(sway_x, clamp(dyaw * 1.1, -0.05, 0.05), dt * 11)
+    sway_y = approach(sway_y, clamp(dpitch * 1.1, -0.05, 0.05), dt * 11)
+    gun_z = gun_z * math.max(0, 1 - dt * 13)
+    gun_p = gun_p * math.max(0, 1 - dt * 12)
+    gun_r = gun_r * math.max(0, 1 - dt * 12)
+
+    -- viewmodel: hip pose blended to the measured iron-sight pose, then bob, sway, recoil, sprint
+    local h = 1 - ads
+    local loose = h * 0.9 + 0.10
+    local s1 = math.sin(bob)
+    local s2 = math.sin(bob * 2)
+    local breathe = math.sin(time_now * 1.7)
+    local vx_ = -0.12205 * ads + s1 * 0.011 * bob_a * loose - sway_x * 0.45 * loose - run_a * 0.05
+    local vy_ = 0.14275 * ads + s2 * 0.007 * bob_a * loose + sway_y * 0.35 * loose + breathe * 0.0032 * h - land * 0.035 - run_a * 0.075
+    local vz_ = -0.10 * ads + gun_z * (0.6 + 0.4 * h)
+    local vp = -0.00168 * ads + breathe * 0.004 * h - gun_p + sway_y * 0.7 * loose - run_a * 0.16 + land * 0.05
+    local vw = 0.00166 * ads + sway_x * 0.8 * loose - run_a * 0.42
+    local vr = -0.17463 * ads + sway_x * 1.6 * loose + s1 * 0.012 * bob_a * loose + gun_r * h + run_a * 0.26
+    fps.set_viewmodel(vx_, vy_, vz_, vp, vw, vr)
+    fps.set_zoom(1 + ads * 0.38)
+    -- aiming: focus follows whatever the sights rest on, hands and rear sight go soft
+    if ads > 0.02 then
+        local fx_, fy_, fz_ = fps.get_forward()
+        local e, hx, hy, hz, nx, ny, nz = phys.ray(x, y, z, fx_, fy_, fz_)
+        local d = 20
+        if e >= 0 then d = math.max(1.5, (hx - x) * fx_ + (hy - y) * fy_ + (hz - z) * fz_) end
+        focus = approach(focus, 1 / d, dt * 9)
+    end
+    fps.set_dof(1 / focus, ads * ads)
+    fps.set_clip(0)
+    if mag == 0 and reload_t <= 0 then fps.set_clip(8) end
+
+    last_yaw = yaw
+    last_pitch = pitch
+    if shake > 0.01 then
+        shake = shake * math.max(0, 1 - dt * 6)
+        yaw = yaw + math.sin(time_now * 71) * 0.012 * shake
+        pitch = pitch + math.sin(time_now * 83 + 1) * 0.012 * shake
+    end
+    fps.set_look(yaw, pitch)
+    last_yaw = yaw
+    last_pitch = pitch
+
+    local gap = 5 + bob_a * 5 + math.min(10, kick_t * 260)
+    hud.crosshair((1 - ads) * (1 - run_a) * 0.92, gap)
 end
 
-function on_update(dt, elapsed)
-    range_time = range_time + dt
-
-    if fire_cd > 0 then
-        fire_cd = fire_cd - dt
-        if fire_cd < 0 then fire_cd = 0 end
+function update_weapon(dt)
+    if fire_cd > 0 then fire_cd = math.max(0, fire_cd - dt) end
+    if reload_t > 0 then
+        reload_t = reload_t - dt
+        local p = 1 - reload_t / reload_len
+        hud.set_reload(clamp(p, 0.001, 1))
+        if p > 0.72 and reload_done == 0 then
+            reload_done = 1
+            local need = math.min(15 - mag, reserve)
+            mag = mag + need
+            reserve = reserve - need
+        end
+        if reload_t <= 0 then
+            reload_t = 0
+            hud.set_reload(0)
+        end
+    elseif mag == 0 and reserve > 0 and fire_cd <= 0 and fps.get_action() <= 0 then
+        start_reload()
     end
-    if reloading == 1 and fps.get_action() == 0 then
-        reloading = 0
-        ammo = mag_size
+    -- fresh magazines wait behind the firing line
+    if reserve == 0 then
+        local x, y, z = fps.get_pos()
+        if z < 3.9 then reserve = 60 end
+    end
+end
+
+------------------------------------------------------------------------------------------------ mechanisms
+-- pendulum pose about pivot (bx, by + len, bz): aa = swing in z, ab = swing in x
+function hang(e, len, twist)
+    local a = aa[e] * 0.5
+    local b = ab[e] * 0.5
+    local d = 0
+    qx = 0
+    qy = 0
+    qz = math.sin(b)
+    qw = math.cos(b)
+    -- positive swing pushes the disc downrange (+z)
+    qmul(0 - math.sin(a), 0, 0, math.cos(a))
+    if twist ~= 0 then qmul(0, math.sin(twist * 0.5), 0, math.cos(twist * 0.5)) end
+    qrot(0, 0 - len, 0, qx, qy, qz, qw)
+end
+
+function step_pendulum(e, dt, len, damp, idle)
+    local w2 = grav / len
+    av[e] = clamp(av[e] - (w2 * math.sin(aa[e]) + damp * av[e]) * dt, -7, 7)
+    aw[e] = clamp(aw[e] - (w2 * math.sin(ab[e]) + damp * aw[e]) * dt, -5, 5)
+    if idle > 0 then
+        -- a small motor keeps the bullseye swinging
+        if math.abs(aw[e]) < idle and math.abs(ab[e]) < 0.42 then
+            local s = 1
+            if aw[e] < 0 then s = -1 end
+            aw[e] = aw[e] + s * 0.9 * dt
+        end
+    end
+    aa[e] = clamp(aa[e] + av[e] * dt, -1.25, 1.25)
+    ab[e] = clamp(ab[e] + aw[e] * dt, -1.0, 1.0)
+end
+
+function update_mechanisms(dt)
+    rail_t = rail_t + dt
+    -- wheel spins down to a lazy idle
+    local idle = 0.7
+    if wheel_v < 0 then idle = -0.7 end
+    wheel_v = approach(wheel_v, idle, dt * 0.22)
+    wheel_a = (wheel_a + wheel_v * dt) % 6.2831853
+    local last = -1
+    for i = 0, n_mi - 1 do
+        local e = mi[i]
+        local k = kd[e]
+        if k == 16 or k == 15 then
+            local len = hp[e]
+            if k == 16 then
+                step_pendulum(e, dt, len, 0.16, 1.5)
+            else
+                step_pendulum(e, dt, len, 0.55, 0)
+            end
+            hang(e, len, ab[e] * 0.9)
+            local top = by[e] + len
+            local cx = bx[e] + rx
+            local cy = top + ry
+            local cz = bz[e] + rz
+            local gx = qx
+            local gy = qy
+            local gz = qz
+            local gw = qw
+            qmul(-0.70710678, 0, 0, 0.70710678)
+            ecs.set_pose(e, cx, cy, cz, qx, qy, qz, qw)
+            -- the chain is authored just before its disc
+            local c = e - 1
+            local cl = top - by[c]
+            hang(e, cl, 0)
+            ecs.set_pose(c, bx[c] + rx, top + ry, bz[c] + rz, qx, qy, qz, qw)
+        elseif k == 14 then
+            -- rack plate: hinge at the top edge, backboard 13 degrees behind it
+            av[e] = av[e] - (1.73 * grav * math.sin(aa[e]) + 0.9 * av[e]) * dt
+            aa[e] = aa[e] + av[e] * dt
+            if aa[e] > 0.20 then
+                aa[e] = 0.20
+                if av[e] > 0.6 then
+                    local x, y, z = ecs.get_pos(e)
+                    sparks(x, y - 0.3, z + 0.03, 0, 0, -1, 3)
+                end
+                av[e] = 0 - av[e] * 0.72
+            end
+            aa[e] = math.max(aa[e], -1.9)
+            local s = math.sin(aa[e])
+            local c = math.cos(aa[e])
+            ecs.set_pose(e, bx[e], by[e] + 0.40 - 0.40 * c, bz[e] + 0.40 * s, 0 - math.sin(aa[e] * 0.5), 0, 0, math.cos(aa[e] * 0.5))
+        elseif k == 19 then
+            -- trolley shuttles with an ease at each end; its target hangs from it
+            local sp = 0.55
+            local c0 = -0.10
+            local am = 1.75
+            local ph = -0.64
+            if bz[e] > 8 then
+                sp = 0.75
+                c0 = 1.80
+                am = 1.70
+                ph = 0
+            end
+            local x = c0 + am * math.sin(rail_t * sp + ph)
+            local acc = 0 - am * sp * sp * math.sin(rail_t * sp + ph)
+            ecs.set_pose(e, x, by[e], bz[e], 0, 0, 0, 1)
+            aa[e] = x
+            ab[e] = acc
+            last = e
+        elseif k == 18 then
+            -- hit: folds back under its hinge, then swings upright again
+            local x = aa[last]
+            local goal = 0
+            if st[e] == 4 then
+                tm[e] = tm[e] - dt
+                goal = 1.45
+                if tm[e] <= 0 then st[e] = 0 end
+            end
+            av[e] = av[e] + ((goal - ab[e]) * 60 - av[e] * 7) * dt
+            ab[e] = clamp(ab[e] + av[e] * dt, -0.5, 1.6)
+            local h = by[last] - by[e] - 0.10
+            local s = math.sin(ab[e])
+            local c = math.cos(ab[e])
+            local lean = 0 - ab[last] * 0.10
+            qx = 0
+            qy = 0
+            qz = math.sin(lean)
+            qw = math.cos(lean)
+            qmul(0 - math.sin(ab[e] * 0.5), 0, 0, math.cos(ab[e] * 0.5))
+            ecs.set_pose(e, x + math.sin(lean * 2) * h, by[last] - 0.10 - h * c, bz[e] + h * s, qx, qy, qz, qw)
+        elseif k == 21 then
+            local a = wheel_a * 0.5
+            wheel_x = bx[e]
+            wheel_y = by[e]
+            wheel_z = bz[e]
+            -- face quaternion followed by a spin about the disc axis (local y)
+            qx = -0.70710678
+            qy = 0
+            qz = 0
+            qw = 0.70710678
+            qmul(0, math.sin(a), 0, math.cos(a))
+            ecs.set_pose(e, wheel_x, wheel_y, wheel_z, qx, qy, qz, qw)
+        elseif k == 20 then
+            local a = wheel_a + aa[e]
+            local w = 0
+            if av[e] > 0 then
+                av[e] = math.max(0, av[e] - dt * 1.6)
+                w = math.sin(av[e] * 34) * av[e] * 0.35
+            end
+            qx = 0 - math.sin(0.78539816 + w * 0.5)
+            qy = 0
+            qz = 0
+            qw = math.cos(0.78539816 + w * 0.5)
+            qmul(0, math.sin(a * 0.5), 0, math.cos(a * 0.5))
+            ecs.set_pose(e, wheel_x + math.sin(a) * 1.04, wheel_y + math.cos(a) * 1.04, bz[e], qx, qy, qz, qw)
+        elseif k == 22 then
+            -- silhouette: hinged at the foot, drops backwards with a bounce, then the arm lifts it
+            if st[e] == 4 then
+                av[e] = av[e] + 11 * math.sin(aa[e] + 0.12) * dt
+                aa[e] = aa[e] + av[e] * dt
+                if aa[e] > 1.48 then
+                    aa[e] = 1.48
+                    av[e] = 0 - av[e] * 0.34
+                end
+                tm[e] = tm[e] - dt
+                if tm[e] <= 0 then st[e] = 0 end
+            else
+                av[e] = 0
+                aa[e] = math.max(0, aa[e] - dt * 2.6)
+            end
+            local s = math.sin(aa[e])
+            local c = math.cos(aa[e])
+            ecs.set_pose(e, bx[e], by[e] - 0.48 + 0.48 * c, bz[e] + 0.48 * s, math.sin(aa[e] * 0.5), 0, 0, math.cos(aa[e] * 0.5))
+        elseif k == 25 then
+            local x = (bx[e] + 6.78 + slat_o) % 2.86
+            ecs.set_pose(e, x - 6.78, by[e], bz[e], 0, 0, 0, 1)
+        end
+    end
+    slat_o = (slat_o + belt_v * dt) % 2.86
+end
+
+------------------------------------------------------------------------------------------------ loose objects
+function restore(e)
+    ecs.reset_entity(e)
+    ecs.zero(e)
+    st[e] = 0
+    tm[e] = 0
+    aa[e] = 0
+    ab[e] = 0
+    local k = kd[e]
+    hp[e] = 0
+    if k == 10 then hp[e] = 3 end
+    if k == 12 then hp[e] = 2 end
+end
+
+function on_belt(e)
+    if bx[e] < -3.6 and bz[e] < 10.9 and by[e] > -0.2 then return 1 end
+    return 0
+end
+
+function update_loose(dt)
+    local ex, ey, ez = fps.get_pos()
+    feed_t = feed_t - dt
+    ex_n = 0
+    for i = 0, n_li - 1 do
+        local e = li[i]
+        local s = st[e]
+        local k = kd[e]
+        if s == 0 or s == 2 then
+            local x, y, z = ecs.get_pos(e)
+            local hit, other = phys.impact(e)
+            if hit > 2.4 and s == 0 then
+                -- collisions break fragile things, wherever the blow came from
+                local limit = 99
+                if k <= 4 then limit = 3.1 end
+                if k == 5 then limit = 2.6 end
+                if k == 6 then limit = 2.9 end
+                if k == 26 or k == 28 then limit = 3.4 end
+                if k == 10 then limit = 7.5 end
+                if hit > limit then
+                    local u, v, w = ecs.get_vel(e)
+                    shatter(e, u * 0.3, 0.2, w * 0.3)
+                    if y > -5 then award(25, 2) end
+                    s = 1
+                elseif hit > 3.0 and k ~= 13 and k ~= 12 then
+                    if k == 9 or k == 11 or k == 27 then sparks(x, y - 0.1, z, 0, 1, 0, 3) end
+                end
+            end
+            if s == 0 and k == 7 and hp[e] > 0 then
+                -- pressurised can: the jet pushes it around while it lasts
+                hp[e] = hp[e] - dt
+                if hp[e] <= 0 then hp[e] = -1 end
+                local a, b, c, d = ecs.get_quat(e)
+                qrot(0, 0.2, -1, a, b, c, d)
+                for j = 1, 2 do
+                    local p = part(3, x + rx * 0.04, y + ry * 0.04, z + rz * 0.04, 0.6, 0.0035)
+                    pvel(p, rx * 2.6 + rnd() * 0.5, ry * 2.6 + 0.8 + rnd() * 0.4, rz * 2.6 + rnd() * 0.5)
+                    pcol(p, 0.55, 0.36, 0.20)
+                end
+                phys.apply_impulse(e, 0 - rx * 0.022, 0.006, 0 - rz * 0.022, 0.01, 0.03, 0)
+                if y < -1.10 and math.random() < 0.05 then decal(-1, x, -1.25, z, 0, 1, 0, 5) end
+            elseif s == 2 then
+                tm[e] = tm[e] - dt
+                -- burning jet from the hole until the shell gives way
+                for j = 1, 2 do
+                    local p = part(6, x + aa[e] * 0.17, y + 0.05, z + ab[e] * 0.17, 0.16 + math.random() * 0.12, 0.035)
+                    pvel(p, aa[e] * 3.4 + rnd() * 0.6, 0.7 + rnd() * 0.4, ab[e] * 3.4 + rnd() * 0.6)
+                    pcol(p, 1, 0.5, 0.1)
+                end
+                if tm[e] <= 0 and ex_n < 2 then
+                    ex_n = ex_n + 1
+                    explode(e)
+                    s = 1
+                end
+            end
+            if s == 0 then
+                local dx = x - bx[e]
+                local dy = y - by[e]
+                local dz = z - bz[e]
+                if on_belt(e) == 1 then
+                    if x > -3.70 and y < -0.30 and x < -2.8 then
+                        -- dropped into the catch bin: back to the feed end
+                        hide(e, 0)
+                        st[e] = 3
+                    elseif y < -0.55 then
+                        tm[e] = tm[e] + dt
+                        if tm[e] > 12 then
+                            hide(e, 0)
+                            st[e] = 3
+                        end
+                    end
+                elseif dx * dx + dy * dy + dz * dz > 0.16 or hp[e] == -1 then
+                    -- knocked over: the range resets it after a while, never under the player's nose
+                    tm[e] = tm[e] + dt
+                    local qd = (ex - bx[e]) * (ex - bx[e]) + (ez - bz[e]) * (ez - bz[e])
+                    if tm[e] > 26 and qd > 0.8 then
+                        restore(e)
+                    end
+                end
+                if y < -3 then hide(e, 2) end
+            end
+        elseif s == 1 then
+            tm[e] = tm[e] - dt
+            if tm[e] <= 0 then
+                if on_belt(e) == 1 then
+                    st[e] = 3
+                else
+                    local qd = (ex - bx[e]) * (ex - bx[e]) + (ez - bz[e]) * (ez - bz[e])
+                    if qd > 0.8 then restore(e) end
+                end
+            end
+        elseif s == 3 and feed_t <= 0 then
+            restore(e)
+            ecs.warp(e, -6.68, by[e] + 0.01, bz[e])
+            ecs.set_vel(e, belt_v, 0, 0)
+            feed_t = 0.92
+        end
+    end
+    -- debris fades away once it has had its moment
+    for i = 0, 223 do
+        local e = pl[i]
+        if e > 0 and tm[e] > 0 then
+            tm[e] = tm[e] - dt
+            if tm[e] <= 0 then
+                ecs.zero(e)
+                ecs.set_body(e, 3, 0)
+                ecs.warp(e, bx[e], by[e], bz[e])
+            end
+        end
+    end
+end
+
+------------------------------------------------------------------------------------------------ light and air
+function lamp(i, x, y, z, r, a, b, c)
+    light.set_pos(i, x, y - 1.25, z, r)
+    light.set_color(i, a, b, c)
+end
+
+-- lamps follow their (possibly knocked over or broken) fixtures
+function lamp_at(i, e, r, a, b, c)
+    if st[e] == 0 and e > 0 then
+        local x, y, z = ecs.get_pos(e)
+        light.set_pos(i, x, y + 0.12, z - 0.34, r)
+        light.set_color(i, a, b, c)
+    else
+        light.set_color(i, 0, 0, 0)
+    end
+end
+
+-- volumetric emitters: strips shine down through the haze (and cast shafts), flames glow all round
+function tube(i, x, z, k)
+    light.beam(i, x, 2.78, z, 4.6, 0.58 * k, 0.82 * k, 1.20 * k, 0.52, 0.85)
+end
+
+function halo(i, x, y, z, reach, k)
+    light.beam(i, x, y, z, reach, 2.0 * k, 1.12 * k, 0.42 * k, 0, 0)
+end
+
+function halo_at(i, e, k)
+    if st[e] == 0 and e > 0 then
+        local x, y, z = ecs.get_pos(e)
+        halo(i, x, y + 0.1, z, 1.7, k)
+    else
+        halo(i, 0, 0, 0, 0, 0)
+    end
+end
+
+function update_lights(dt)
+    local f = 1 + 0.035 * math.sin(time_now * 11) * math.sin(time_now * 3.1)
+    lamp(1, -4.30, 2.55, 5.60, 5.0, 8.0 * f, 4.8 * f, 2.3 * f)
+    lamp(2, 4.30, 2.55, 5.60, 5.0, 8.0 * f, 4.8 * f, 2.3 * f)
+    lamp_at(3, lamp_l, 2.7, 4.6, 2.8, 1.1)
+    lamp_at(4, lamp_r, 2.2, 2.4, 1.7, 0.9)
+    lamp_at(5, lamp_t, 2.5, 4.0, 2.3, 0.75)
+    local m = 1
+    local n = 1
+    local bay = 1
+    if moon == 1 then
+        bay = 0.7
+        m = 0.45
+        n = 1.25
+    end
+    lamp(6, -3.1, 3.80, 5.80, 7.6, 8.4 * m, 8.1 * m, 7.8 * n)
+    lamp(7, 3.1, 3.80, 5.80, 7.6, 8.4 * m, 8.1 * m, 7.8 * n)
+    lamp(8, -3.1, 3.70, 11.2, 8.8, 7.8 * m, 8.4 * m, 9.2 * n)
+    lamp(9, 3.1, 3.70, 11.2, 8.8, 7.8 * m, 8.4 * m, 9.2 * n)
+    lamp(10, 0, 3.5, 19.0, 13.0, 9.6 * m, 11.5 * m, 14.0 * n)
+    -- soft fill from behind the shooter keeps the faces of the props readable
+    lamp(11, 0, 2.3, 2.60, 7.0, 4.0 * m, 3.8 * m, 3.6 * n)
+    lamp(12, 0, 3.6, 27.6, 9.0, 3.8 * m, 5.8 * m, 8.4 * n)
+    lamp(13, 5.95, 2.95, 10.50, 2.8, 6.0, 3.5, 1.3)
+    lamp(14, -7.05, 2.35, 13.5, 3.2, 3.4 * f, 1.9 * f, 0.8 * f)
+    lamp(15, 7.05, 2.35, 13.5, 3.2, 3.4 * f, 1.9 * f, 0.8 * f)
+    -- bay light over the firing line; slot 0 stays dark, the renderer borrows it for the muzzle flash and for sparks
+    lamp(16, 0, 4.20, 1.60, 15.5, 8.8 * bay, 8.2 * bay, 7.2 * bay)
+    light.set_color(0, 0, 0, 0)
+    if flash_t > 0 then
+        flash_t = flash_t - dt
+        light.set_pos(17, flash_x, flash_y, flash_z, flash_r)
+        local g = 6 + flash_r * 3.2
+        light.set_color(17, g, g * 0.62, g * 0.25)
+    else
+        light.set_color(17, 0, 0, 0)
     end
 
+    -- dusty air: a beam under every strip, a halo round every flame
+    for i = 0, 1 do
+        local x = i * 6.2 - 3.1
+        tube(i, x, 5.7, 0.085 * m)
+        tube(i + 2, x, 10.5, 0.095 * m)
+        tube(i + 4, x, 16.35, 0.095 * m)
+        tube(i + 6, x, 21.6, 0.115 * m)
+        tube(i + 8, x, 26.1, 0.14 * m)
+        halo(i + 10, i * 8.76 - 4.38, 1.35, 5.50, 1.5, 0.020 * f)
+        halo(i + 12, i * 14.1 - 7.05, 1.10, 13.5, 1.8, 0.022 * f)
+    end
+    halo(14, 5.95, 1.70, 10.50, 1.6, 0.012)
+    halo_at(15, lamp_l, 0.010)
+    halo_at(16, lamp_r, 0.007)
+    halo_at(17, lamp_t, 0.012)
+    if flash_t > 0 then
+        light.beam(18, flash_x, flash_y, flash_z, flash_r, 0.10 * flash_r, 0.06 * flash_r, 0.03 * flash_r, 0, 0)
+    else
+        light.beam(18, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    end
+    -- and dust drifting through it
+    for i = 0, 17 do
+        local a = time_now * 0.11 + i * 2.4
+        local x = math.sin(a * 0.7 + i) * 3.6
+        local y = 1.3 + math.sin(a + i * 1.7) * 1.0
+        local z = 3.0 + ((i * 1.37 + time_now * 0.05) % 13)
+        local b = 0.10 + 0.08 * math.sin(a * 3)
+        fx.add(0, x, y, z, x, y, z, 0.0045, b, b * 0.92, b * 0.8, 1)
+    end
+end
+
+------------------------------------------------------------------------------------------------ engine callbacks
+-- safety net: whoever ends up outside the hall is put back on the firing line
+function back_inside()
+    local x, y, z = fps.get_pos()
+    if x < -7.7 or x > 7.7 or z < -3.3 or z > 30.9 or y > 3.2 or y < -1.4 then
+        fps.set_pos(0, 0.4, 0)
+        mvx = 0
+        mvz = 0
+    end
+end
+
+function reset_run()
+    score = 0
+    combo = 0
+    combo_t = 0
+    run_t = 0
+    running = 0
+    mag = 15
+    reserve = 60
+    reload_t = 0
+    trigger = 0
+    flash_t = 0
+    hit_a = 0
+    shake = 0
+    kick_t = 0
+    kick_o = 0
+    wheel_v = 0.7
+    for i = 0, 255 do
+        lf[i] = 0
+        db[i] = 0
+    end
+    for i = 0, n_li - 1 do
+        local e = li[i]
+        restore(e)
+        if on_belt(e) == 1 then ecs.set_vel(e, belt_v, 0, 0) end
+    end
+    for i = 0, n_mi - 1 do
+        local e = mi[i]
+        st[e] = 0
+        tm[e] = 0
+        av[e] = 0
+        aw[e] = 0
+        if kd[e] ~= 20 then aa[e] = 0 end
+        ab[e] = 0
+        if kd[e] == 16 then ab[e] = -0.38 end
+        if kd[e] == 14 and bx[e] > 6.9 then aa[e] = -0.55 end
+    end
+    for i = 0, 223 do
+        local e = pl[i]
+        if e > 0 and tm[e] > 0 then tm[e] = 0.001 end
+    end
+    for i = 98, 251 do
+        local e = pl[i]
+        if e > 0 and (i < 112 or i >= 224) then hide(e, 0) end
+    end
+    for i = 0, gr_n - 1 do hide(bl[96 + i], 0) end
+    moon = 0
+    grav = 9.81
+    phys.set_gravity(-9.81)
+    for i = 0, 63 do bl[i] = 0 end
+    for i = 0, bl_n - 1 do bl[64 + i * 8] = 0 end
+    hud.set_score(0, 0)
+    hud.set_reload(0)
+    back_inside()
+end
+
+function on_init()
+    phys.set_gravity(-9.81)
+    moon = 0
+    hud.set_mode(0)
+    light.count(18)
+    time_now = 0
+    n_li = 0
+    n_mi = 0
+    rail_t = 0
+    slat_o = 0
+    for i = 0, 17 do
+        pc[i] = 0
+        pn[i] = 0
+    end
+    for i = 0, 251 do pl[i] = 0 end
+    bl_n = 0
+    gr_n = 0
+    local discs = 0
+    lamp_l = 0
+    for e = 0, ecs.count() - 1 do
+        local k = math.floor(ecs.get_mask(e) / 1024) % 64
+        kd[e] = k
+        st[e] = 0
+        tm[e] = 0
+        hp[e] = 0
+        aa[e] = 0
+        av[e] = 0
+        ab[e] = 0
+        aw[e] = 0
+        local x, y, z = ecs.get_pos(e)
+        bx[e] = x
+        by[e] = y
+        bz[e] = z
+        if k >= 32 then
+            local s = k - 32
+            pl[s * 14 + pc[s]] = e
+            pc[s] = pc[s] + 1
+        elseif k == 30 then
+            bl[96 + gr_n] = e
+            gr_n = gr_n + 1
+        elseif k == 29 then
+            bl[68 + bl_n * 8] = e
+            bl_n = bl_n + 1
+        elseif k == 24 then
+            phys.set_surface(e, belt_v, 0, 0)
+        elseif k == 17 then
+            tm[e] = 0
+        elseif (k >= 14 and k <= 22) or k == 25 then
+            mi[n_mi] = e
+            n_mi = n_mi + 1
+            if k == 15 or k == 16 then
+                -- pendulum length: the chain above ends at the pivot
+                local c = e - 1
+                local hx, hy, hz = ecs.get_half(c)
+                hp[e] = by[c] + hy - y
+            elseif k == 20 then
+                aa[e] = discs * 1.04719755
+                hp[e] = 1 - discs % 2
+                discs = discs + 1
+            end
+        elseif k > 0 then
+            li[n_li] = e
+            n_li = n_li + 1
+            if k == 26 then
+                if lamp_l == 0 then
+                    lamp_l = e
+                else
+                    lamp_r = e
+                end
+            elseif k == 23 then
+                lamp_t = e
+            end
+        end
+    end
+    reset_run()
+    fps.set_pos(0, 0.40, 0)
+    fps.set_look(0, 0.0273)
+    last_yaw = 0
+    last_pitch = 0.0273
+    ads = 0
+    ads_key = 0
+    mvx = 0
+    mvz = 0
+    fps.play_action(7, 1.6)
+end
+
+function on_update(dt)
+    dt = math.min(dt, 0.05)
+    time_now = time_now + dt
+    if running == 1 then run_t = run_t + dt end
     update_player(dt)
-
+    back_inside()
+    update_weapon(dt)
+    if trigger == 1 and mag == 0 and reload_t <= 0 and fire_cd <= 0 then
+        if reserve <= 0 then
+            -- dry: the striker clicks, then a fresh set of magazines is handed over (the combo is lost)
+            reserve = 60
+            combo = 0
+            combo_t = 0
+            gun_z = gun_z - 0.006
+            gun_p = gun_p - 0.010
+            hud.set_score(score, combo)
+        end
+        start_reload()
+    end
+    update_mechanisms(dt)
+    update_loose(dt)
+    update_lights(dt)
+    step_grenades(dt)
+    step_blasts(dt)
+    step_bullets(dt)
+    step_particles(dt)
+    draw_decals()
     if combo_t > 0 then
         combo_t = combo_t - dt
         if combo_t <= 0 then
             combo = 0
-            combo_t = 0
             hud.set_score(score, combo)
         end
     end
+    hit_a = math.max(0, hit_a - dt * 4.5)
+    hud.hit(hit_a, hit_k)
+    hud.set_stats(run_t, mag, reserve)
+end
 
-    -- Realistic warm industrial overhead HDR bay lighting + reactive hit/explosion flare!
-    if expl_flash > 0 then
-        expl_flash = expl_flash - dt
-        light.set_color(1, 14.5, 6.8, 1.6)
-        light.set_color(4, 12.0, 5.4, 1.2)
-    elseif hit_flash > 0 then
-        hit_flash = hit_flash - dt
-        light.set_color(1, 8.2, 7.6, 6.4)
-        light.set_color(4, 8.4, 7.4, 6.0)
-    elseif moon_grav == 1 then
-        local pulse = 4.6 + 1.4 * math.sin(range_time * 3.5)
-        light.set_color(1, 1.6, pulse, 8.2)
-        light.set_color(4, 2.2, 3.8, 7.6)
-    else
-        -- Clean realistic warm-neutral tungsten/LED indoor range overhead fixtures!
-        light.set_color(1, 7.2, 6.8, 6.2)
-        light.set_color(4, 7.0, 6.6, 6.0)
-    end
-
-    -- Update ONLY cached bullseye targets (5 iterations vs 103!) & auto-respawn knocked targets
-    for i = 0, n_targets - 1 do
-        local e = target_ids[i]
-        local tdown = target_down[i]
-        if tdown > 0 then
-            tdown = tdown - dt
-            if tdown <= 0 then
-                target_down[i] = 0
-                ecs.reset_entity(e)
-            else
-                target_down[i] = tdown
-            end
-        else
-            local x, y, z = ecs.get_pos(e)
-            if y < -0.58 then
-                target_down[i] = 3.5
-            else
-                local sway = math.sin(range_time * 1.45 + target_phase[i]) * 0.28
-                ecs.set_pos(e, target_base_x[i] + sway, y, z)
-                ecs.set_vel(e, 0, 0, 0)
-                ecs.set_angvel(e, 0, 0, 0)
-            end
-        end
+function on_mouse_btn(btn, down)
+    if btn == 272 then
+        trigger = down
+        if down == 1 then fire() end
+    elseif btn == 273 then
+        ads_key = down
     end
 end
 
-function on_mouse_btn(btn, state)
-    if btn == 272 and state == 1 then
-        fire_p320()
-    end
-end
-
-function on_key(keycode)
-    if keycode == 57 then
+function on_key(key)
+    if key == 57 then
         if fps.is_grounded() == 1 then
-            if moon_grav == 1 then
-                fps.jump(moon_jump_vel)
+            if moon == 1 then
+                fps.jump(4.6)
             else
-                fps.jump(jump_vel)
+                fps.jump(4.4)
             end
         end
-    elseif keycode == 19 then
+    elseif key == 19 then
         start_reload()
-    elseif keycode == 47 then
-        if moon_grav == 0 then
-            moon_grav = 1
-            phys.set_gravity(-2.8)
-            hud.set_mode(1)
+    elseif key == 47 then
+        moon = 1 - moon
+        if moon == 1 then
+            grav = 1.62
+            phys.set_gravity(-1.62)
         else
-            moon_grav = 0
+            grav = 9.81
             phys.set_gravity(-9.81)
-            hud.set_mode(0)
         end
-    elseif keycode == 34 then
-        local px, py, pz = fps.get_pos()
-        local yaw, pitch = fps.get_look()
-        local bx = px + math.sin(yaw) * 4.8
-        local bz = pz + math.cos(yaw) * 4.8
-        phys.explode(bx, -0.5, bz, 6.5, 28.0)
-        light.spark(bx, 0.2, bz, 0.18)
-        expl_flash = 0.25
-    elseif keycode == 20 then
-        local px, py, pz = fps.get_pos()
-        local yaw, pitch = fps.get_look()
-        local bx = px + math.sin(yaw) * 2.2
-        local bz = pz + math.cos(yaw) * 2.2
-        phys.explode(bx, py - 0.6, bz, 5.5, 22.0)
-        light.spark(bx, py - 0.3, bz, 0.10)
-    elseif keycode == 45 or keycode == 14 then
-        ecs.reset_all()
-        on_init()
+        for i = 0, n_li - 1 do
+            if st[li[i]] == 0 and moon == 1 then ecs.set_vel(li[i], rnd() * 0.12, 0.85, rnd() * 0.12) end
+        end
+    elseif key == 34 or key == 20 then
+        local x, y, z = fps.get_pos()
+        local a, b, c = fps.get_forward()
+        if key == 34 then
+            throw_grenade(x, y, z, a, b, c)
+        else
+            blast(x + a * 2.2, y - 0.6, z + c * 2.2, 4.0, 45)
+        end
+    elseif key == 45 then
+        reset_run()
     end
 end

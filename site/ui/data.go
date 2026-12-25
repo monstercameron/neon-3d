@@ -404,7 +404,7 @@ var ultraFPSSeries = []charts.Series{
 	},
 }
 
-// Chart 2: Cross-Silicon Resolution Scaling from 360p to Native 4K (verified on commit 8dd4859).
+// Chart 2: Cross-Silicon Resolution Scaling from 360p to Native 4K (previous range scene, commit 8dd4859).
 var resLabels = kit.Lits("360p", "720p", "900p", "1080p", "1440p", "4K UHD")
 
 var resBarValues = []charts.Values{
@@ -441,26 +441,100 @@ var speedupBarValues = []charts.Values{
 	},
 }
 
+// Shooting range rebuild, oldest first, all captured from the same spot; then the finished demo in action.
+var progressImages = []widgets.GalleryImage{
+	{
+		Src:     "images/range_progress_0.jpg",
+		Alt:     kit.Lit("First version of the shooting range: two benches, a few bottles and cans, dark blue walls"),
+		Caption: kit.Lit("1 · Where it started: the first range, flat light and repeating textures"),
+		Width:   1672,
+		Height:  940,
+	},
+	{
+		Src:     "images/range_progress_1.jpg",
+		Alt:     kit.Lit("Range rebuilt with a new layout and moving targets, still dark and flat"),
+		Caption: kit.Lit("2 · New layout: stalls, rail targets, hanging gongs, wheel, bullseye and plate rack"),
+		Width:   1672,
+		Height:  940,
+	},
+	{
+		Src:     "images/range_progress_2.jpg",
+		Alt:     kit.Lit("Range with conveyor, drums, stacked crates and cleaner surfaces"),
+		Caption: kit.Lit("3 · Conveyor, new props and first material pass, new score and ammo display"),
+		Width:   1672,
+		Height:  940,
+	},
+	{
+		Src:     "images/range_progress_3.jpg",
+		Alt:     kit.Lit("Range with light shafts under the ceiling strips and detailed bolts and planks"),
+		Caption: kit.Lit("4 · Volumetric lamps, self-shadowing, stronger anti-aliasing, normal and parallax maps"),
+		Width:   1672,
+		Height:  940,
+	},
+	{
+		Src:     "images/range_progress_4.jpg",
+		Alt:     kit.Lit("Range with much sharper planks, floor and labels"),
+		Caption: kit.Lit("5 · Photoscanned surfaces in a streamed 8K virtual texture, anisotropic filtering"),
+		Width:   1672,
+		Height:  940,
+	},
+	{
+		Src:     "images/range_progress_5.jpg",
+		Alt:     kit.Lit("Range with room reflections in floor, steel and bottles"),
+		Caption: kit.Lit("6 · HDR probe of the room itself: polished floor, refracting glass"),
+		Width:   1672,
+		Height:  940,
+	},
+	{
+		Src:     "images/range_progress_6.jpg",
+		Alt:     kit.Lit("Finished range seen from the firing line"),
+		Caption: kit.Lit("7 · Current version: 85-degree lens, longer hall"),
+		Width:   1672,
+		Height:  940,
+	},
+	{
+		Src:     "images/range_shockwave.jpg",
+		Alt:     kit.Lit("Fireball on the right table with a refracting blast wave crossing the ceiling"),
+		Caption: kit.Lit("Exploding propane: the shock front bends the room as it travels"),
+		Width:   1920,
+		Height:  1080,
+	},
+	{
+		Src:     "images/range_ads.jpg",
+		Alt:     kit.Lit("Pistol sights in focus on a far target, foreground softly blurred"),
+		Caption: kit.Lit("Aiming down the sights, with depth of field"),
+		Width:   1920,
+		Height:  1080,
+	},
+	{
+		Src:     "images/range_conveyor.jpg",
+		Alt:     kit.Lit("Conveyor belt with bottles, cans and cartons"),
+		Caption: kit.Lit("The conveyor carries real physics bodies and feeds them back"),
+		Width:   1920,
+		Height:  1080,
+	},
+}
+
 // Showcase Gallery Images (relative paths so GitHub Pages /<repo>/ resolves cleanly).
 var galleryImages = []widgets.GalleryImage{
 	{
 		Src:     "images/shoothouse_hero.png",
-		Alt:     kit.Lit("NEON-3D Shoothouse 1920x1080 hero render showing PBR pistol viewmodel, wooden crates, red barrels, traffic cones, glass bottles, and concrete bay"),
-		Caption: kit.Lit("Shoothouse FPS Hero (1920x1080 --fx-ultra) · Full PBR, TAA, GTAO, HDR Bloom, CAS, 4x4 sub-texel PCF & skeletal viewmodel"),
+		Alt:     kit.Lit("Shooting range seen from the firing line: pistol, two benches with bottles and cans, hanging targets, light shafts"),
+		Caption: kit.Lit("Shooting Range (1920x1080 --fx-ultra) · Photoscanned PBR, 8K virtual texture, volumetric lamps, HDR probe & skeletal viewmodel"),
 		Width:   1920,
 		Height:  1080,
 	},
 	{
 		Src:     "images/shoothouse_muzzle_flash.png",
 		Alt:     kit.Lit("Live dynamic HDR muzzle flash illuminating the Shoothouse bay with active Jolt rigid-body physics and Lua score HUD"),
-		Caption: kit.Lit("Live HDR Muzzle Flash + Jolt Physics + 24-Reg Lua JIT (1920x1080) · Real-time dynamic point light, bloom, recoil & score"),
+		Caption: kit.Lit("HDR Muzzle Flash (1920x1080) · Different on every shot, lights benches and steel; the spent case is a physics body"),
 		Width:   1920,
 		Height:  1080,
 	},
 	{
 		Src:     "images/shoothouse_360_interior.png",
-		Alt:     kit.Lit("360-degree interior view of the concrete Shoothouse showing clipped walls, overhead bay lighting, hazard stripes, and smooth shadows"),
-		Caption: kit.Lit("360-Degree Interior Clipping & Shadows (1280x720) · 3D Sutherland-Hodgman z_near=0.08 clipping & warehouse IBL"),
+		Alt:     kit.Lit("View back from the far end of the shooting range past the target backs and the wheel"),
+		Caption: kit.Lit("The Far End of the Hall, Looking Back (1280x720) · Target backs, wheel and light shafts under every strip"),
 		Width:   1280,
 		Height:  720,
 	},

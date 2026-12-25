@@ -2,14 +2,14 @@
 
 ### *Are We Ready to Ditch Programming Languages Altogether?*
 
-**A 98,768-byte (`96.5 KiB`) AArch64 AAA 3D game engine — PBR, TAA, GTAO, 5-stage HDR Bloom, CAS, 180° Motion Blur, 2.5D Tiled Lighting, Jolt Rigid-Body Physics + ECS, Skeletal Animation & Skinning, Wayland/Win32 Display Clients, and a 24-Register Native AArch64 Lua JIT — emitted directly into bare machine code via [`zerolang`](https://github.com/vercel-labs/zerolang) + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md).**
+**A 148,256-byte (`144.8 KiB`) AArch64 AAA 3D game engine — PBR, TAA, GTAO, 5-stage HDR Bloom, CAS, 180° Motion Blur, 2.5D Tiled Lighting, Jolt Rigid-Body Physics + ECS, Skeletal Animation & Skinning, Wayland/Win32 Display Clients, and a 24-Register Native AArch64 Lua JIT — emitted directly into bare machine code via [`zerolang`](https://github.com/vercel-labs/zerolang) + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md).**
 
 > **Zero C compiler · Zero LLVM · Zero assembler · Zero linker · Zero libc · Zero `libpthread` · Zero `libwayland` · Zero GPU**
 >
 > **Core Toolchain:** Built and verified with [vercel-labs/zerolang](https://github.com/vercel-labs/zerolang) & [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md) · Interactive report powered by [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) + [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets)
 
 ![NEON-3D Shoothouse 1920x1080 CPU Render](docs/images/shoothouse_hero.png)
-*Captured directly from the `98,768 B` pure-[`zerolang`](https://github.com/vercel-labs/zerolang) binary (`1920×1080 --fx-ultra`, CPU-only on Qualcomm Oryon).*
+*Captured directly from the `148,256 B` pure-[`zerolang`](https://github.com/vercel-labs/zerolang) binary (`1920×1080 --fx-ultra`, CPU-only on Qualcomm Oryon).*
 
 ---
 
@@ -23,7 +23,7 @@ This repository includes a 5-page interactive **Thesis, Cross-Silicon uArch (Ory
 - **[Qualcomm Oryon 18-Core CPU uArch (`/#/uarch`)](https://monstercameron.github.io/neon-3d/#/uarch):** Interactive 18-core silicon die/cache/cluster topology graph (clickable core inspector, cluster hop arcs, and NEON-3D phase overlay), 18-core hardware PMU flamegraph (`425k` samples), Prime vs Perf 2× core asymmetry, Sattolo 64B cache latency cliffs (`256 KiB` vs `64 KiB` L1d), `DC ZVA` / `STNP Q` bandwidth, 6-core SME vs NEON contention, `FDIV.4S` vs `v_rcp` latency, hot-path ISA replacement speedups, and a searchable 24-instruction PMU matrix.
 - **[NVIDIA RTX Spark N1X 20-Core CPU uArch (`/#/n1x`)](https://monstercameron.github.io/neon-3d/#/n1x):** Interactive 20-core silicon die/cache/cluster topology graph (clickable `20×20` hop latency arcs + 4-mode DSU phase overlay), 20-core PC-sampled flamegraph (`288.5k` samples across 4 DSU clusters), `10× Cortex-X925` + `10× Cortex-A725` 3× SIMD asymmetry, asymmetric `8 MiB` / `16 MiB` L3 cache cliffs, `20×20` inter-cluster bounce heatmap (`71.6 ns` vs `220.1 ns`), 102-instruction ISA matrix, Tasks B–H study, and `--target n1x` Waves 1–9 optimization ledger (`862 FPS` 360p / `362 FPS` 720p / `62 FPS` Native 4K UHD).
 - **[Hyprland Wayland vs Windows 11 Win32 Hooks (`/#/windowing`)](https://monstercameron.github.io/neon-3d/#/windowing):** Side-by-side visual blueprints, 14-subsystem comparison ledger, and real code comparing zero-library Hyprland Wayland IPC (`AF_UNIX`, `SCM_RIGHTS` `memfd`, `wp_viewporter`, `zwp_relative_pointer`) against Windows 11 ARM64's 800-byte `x18` TEB trampoline, Per-Monitor V2 DPI, `StretchDIBits`, `DwmFlush`, and `WM_INPUT`.
-- **[Core Engine uArch Infographic (`/#/architecture`)](https://monstercameron.github.io/neon-3d/#/architecture):** Visual SVG blueprints walking through the 10-phase TBDR pipeline, per-phase microsecond budget, `96.5 KiB` ELF64 binary anatomy, 18-core cluster pinning & single-word 64-bit ticket barrier, flat zero-`malloc` `mmap` slabs, and 32-register SIMD pinning.
+- **[Core Engine uArch Infographic (`/#/architecture`)](https://monstercameron.github.io/neon-3d/#/architecture):** Visual SVG blueprints walking through the 10-phase TBDR pipeline, per-phase microsecond budget, `144.8 KiB` ELF64 binary anatomy, 18-core cluster pinning & single-word 64-bit ticket barrier, flat zero-`malloc` `mmap` slabs, and 32-register SIMD pinning.
 
 The source Go/Wasm app lives in [`site/`](site/) and deploys from `main` / `/docs`.
 
@@ -31,22 +31,38 @@ The source Go/Wasm app lives in [`site/`](site/) and deploys from `main` / `/doc
 
 ## Visual Showcase (100% CPU-Only · Pure Machine Code)
 
-Every pixel below was rasterized, shaded, shadowed, anti-aliased, bloomed, and tonemapped exclusively by [`build/neon3d_m1_obj`](build/neon3d_m1_obj) (`98,768 B` Oryon / `98,640 B` N1X, `0` undefined AArch64 instructions across `23,979` verified lines).
+Every pixel below was rasterized, shaded, shadowed, anti-aliased, bloomed, and tonemapped exclusively by [`build/neon3d_m1_obj`](build/neon3d_m1_obj) (`148,256 B` Oryon / `146,752 B` N1X, `zero lint-offsets` clean on both targets).
 
 | Shoothouse Hero (`1920×1080 --fx-ultra`) | Live HDR Muzzle Flash + Jolt Physics + Lua JIT (`1920×1080`) |
 | :---: | :---: |
 | ![Shoothouse Hero](docs/images/shoothouse_hero.png) | ![Shoothouse Muzzle Flash](docs/images/shoothouse_muzzle_flash.png) |
-| Cook-Torrance PBR, 4×4 sub-texel NEON PCF shadows, TAA, 2×2 GTAO, 5-stage HDR Bloom, CAS sharpening, and skeletal pistol viewmodel. | Live `--phys-sim 2.0` firing with randomized bright HDR muzzle flash point light, rigid-body physics, recoil animation, and `39.0×` JIT-compiled Lua scoring. |
+| The rebuilt shooting range: photoscanned PBR surfaces from a streamed 8K virtual texture, volumetric lamps, screen-space and HDR probe reflections, parallax-mapped detail. | An HDR muzzle flash, different on every shot, that lights the benches and the steel; the spent case is a physics body. |
 
 | 360° Interior Clipping & Warehouse IBL (`1280×720`) | Ferrari 458 Italia High-Poly PBR (`1920×1080 --fx-ultra`) |
 | :---: | :---: |
 | ![360 Interior](docs/images/shoothouse_360_interior.png) | ![Ferrari 458 Ultra](docs/images/ferrari_458_ultra.png) |
-| Exact 3D Sutherland-Hodgman near-plane triangle clipping (`z_near = 0.08`), seamless industrial walls, overhead bay shadows, and full-screen interior point lights. | Clearcoat PBR car paint, HDRI reflections, and soft shadows accelerated `2.52×` (`8.68 → 3.45 ms`) by the unified 4-wide SoA NEON shader. |
+| Looking back from the far end of the hall: target backs, the wheel and light shafts under every strip. | Clearcoat PBR car paint, HDRI reflections, and soft shadows accelerated `2.52×` (`8.68 → 3.45 ms`) by the unified 4-wide SoA NEON shader. |
 
 | Vanguard Soldier Skeletal Skinning (`1280×720 --fx-ultra`) | 10-Vehicle Camaro Fleet (`1280×720`) |
 | :---: | :---: |
 | ![Soldier Skeletal](docs/images/soldier_skeletal_ultra.png) | ![Camaro Fleet](docs/images/camaro_fleet_10.png) |
 | `64 B` cache-line-aligned column-major bone slab, fused 4-wide NEON skinning (`1.64×` faster Phase 1, `84.24 dB` PSNR), and tangent-space normal mapping. | Multi-object instanced TBDR 64×64 tile binning, batched per-worker binlists, and 64-band branchless shadow map rasterization. |
+
+### The Shooting Range, Step by Step
+
+Same spot, same engine, seven stages of the rebuild. The full set is on the [report page](https://monstercameron.github.io/neon-3d/).
+
+| Where it started | New layout, moving targets | Conveyor, props, first materials |
+| :---: | :---: | :---: |
+| ![Stage 0](docs/images/range_progress_0.jpg) | ![Stage 1](docs/images/range_progress_1.jpg) | ![Stage 2](docs/images/range_progress_2.jpg) |
+
+| Volumetric light, parallax | Photoscans in a streamed 8K texture | HDR room probe |
+| :---: | :---: | :---: |
+| ![Stage 3](docs/images/range_progress_3.jpg) | ![Stage 4](docs/images/range_progress_4.jpg) | ![Stage 5](docs/images/range_progress_5.jpg) |
+
+| Final lens and hall | Blast wave bending the room | Aiming, with depth of field |
+| :---: | :---: | :---: |
+| ![Stage 6](docs/images/range_progress_6.jpg) | ![Shockwave](docs/images/range_shockwave.jpg) | ![Aiming](docs/images/range_ads.jpg) |
 
 ---
 
@@ -55,8 +71,8 @@ Every pixel below was rasterized, shaded, shadowed, anti-aliased, bloomed, and t
 NEON-3D is an empirical systems experiment designed to test what happens when you strip away the entire traditional software stack — C/C++/Rust compilers, LLVM, linkers, standard libraries, and GPU drivers — and emit verified AArch64 machine code straight to an ELF64 executable.
 
 ### 1. Where Direct-to-Silicon Wins Decisively
-- **Zero abstraction tax:** An entire AAA-featured 3D engine, rigid-body physics engine, skeletal animation system, Wayland compositor client, and native Lua JIT fits in **`98,768 bytes`** (`96.5 KiB`) — smaller than a single JPEG thumbnail.
-- **Exact microarchitecture co-design:** Direct instruction emission made it trivial to pin `24` live floating-point Lua variables across `s8..s31`, flip `FPCR.AH=1` for free `22.5-bit` `FRECPE`/`FRSQRTE` precision, pack `64 B` column-major bones onto single L1 cache lines, and empirically prove that Qualcomm Oryon's cluster-shared SME unit is `6×` slower than 18-core NEON before discarding it — while emitting a second `--target n1x` (`98,640 B`) profile tuned for Cortex-X925/A725 SVE2 gather and 4-cluster DSU scheduling from the exact same meta-emitter.
+- **Zero abstraction tax:** An entire AAA-featured 3D engine, rigid-body physics engine, skeletal animation system, Wayland compositor client, and native Lua JIT fits in **`148,256 bytes`** (`144.8 KiB`) — smaller than a single JPEG thumbnail.
+- **Exact microarchitecture co-design:** Direct instruction emission made it trivial to pin `24` live floating-point Lua variables across `s8..s31`, flip `FPCR.AH=1` for free `22.5-bit` `FRECPE`/`FRSQRTE` precision, pack `64 B` column-major bones onto single L1 cache lines, and empirically prove that Qualcomm Oryon's cluster-shared SME unit is `6×` slower than 18-core NEON before discarding it — while emitting a second `--target n1x` (`146,752 B`) profile tuned for Cortex-X925/A725 SVE2 gather and 4-cluster DSU scheduling from the exact same meta-emitter.
 - **Zero external dependencies:** Only raw Linux syscalls (`mmap`, `clone`, `futex`, `socket`/`sendmsg` for Wayland `wl_shm`, `clock_gettime`) — or an 800-byte `x18` TEB syscall trampoline on Windows 11 ARM64.
 
 ### 2. Where Programming Languages Still Earn Their Keep
@@ -66,7 +82,7 @@ NEON-3D is an empirical systems experiment designed to test what happens when yo
 ### 3. The Honest Verdict
 **We are not ready to hand-write raw hex for general software.**
 **We *are* ready to collapse the 20-layer compiler/runtime stack into a two-tier model:**
-1. **Verified Meta-Emitters ([`zerolang`](https://github.com/vercel-labs/zerolang) + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md))** for the ultra-dense silicon kernel (`96.5 KiB`), where high-level intent and formal proofs guarantee zero undefined instructions, exact register invariants, and peak hardware efficiency.
+1. **Verified Meta-Emitters ([`zerolang`](https://github.com/vercel-labs/zerolang) + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md))** for the ultra-dense silicon kernel (`144.8 KiB`), where high-level intent and formal proofs guarantee zero undefined instructions, exact register invariants, and peak hardware efficiency.
 2. **Embedded Self-Hosted JITs (`NLUA → AArch64`, `1.1 KiB`)** for gameplay and orchestration, giving authors readable high-level scripting (`scripts/range_game.lua`) that compiles directly into zero-spill native ARM64 (`3.08 ns/particle`, `39.0×` faster than the VM, `100%` bit-exact).
 
 ---
@@ -109,6 +125,21 @@ Optimizations did not happen independently — each architectural tier strictly 
 | **2560×1440 (1440p)** | `3,686,400` | **`148 FPS`** med / `150` peak (`6.75 ms`) | **`126 FPS`** (`7.92 ms`, `+37.0%` vs Wave 0) | `553 Mpix/s` |
 | **3840×2160 (Native 4K UHD)** | `8,294,400` | **`68 FPS`** med / **`72` peak** (`14.62 ms`) | **`62 FPS`** (`16.06 ms`, `+47.6%` vs Wave 0) | **`597 Mpix/s`** |
 
+> The table above is the previous range scene on `8dd4859`. The rebuilt range below shades far more per pixel, so it is slower; the engine itself is within 3 % of `8dd4859` on Ferrari, Soldier and torus knot, with identical `CRC32C`.
+
+### The Rebuilt Shooting Range (`--fx-ultra`, Qualcomm Oryon, `-j 17`)
+
+18 lights, volumetric beams, streamed virtual texture with parallax, screen-space and probe reflections, 255 ECS entities. Not yet measured on N1X.
+
+| Resolution | Median | Frame time |
+| :--- | ---: | ---: |
+| **640×360** | `376 FPS` | `2.65 ms` |
+| **1280×720** | **`145 FPS`** | `6.88 ms` |
+| **1600×900** | `98 FPS` | `10.12 ms` |
+| **1920×1080** | **`69 FPS`** | `14.43 ms` |
+| **2560×1440** | `39 FPS` | `25.21 ms` |
+| **3840×2160** | `17 FPS` | `56.44 ms` |
+
 ### Secondary Scenes & Cross-Silicon Determinism (`8dd4859`)
 
 | Workload | Qualcomm Oryon 18-Core (Linux) | NVIDIA RTX Spark N1X 20-Core (Win11 ARM64) | Verification |
@@ -116,7 +147,7 @@ Optimizations did not happen independently — each architectural tier strictly 
 | **Ferrari 458 (`240K` tris, `--fx-ultra`)** | **`244 FPS`** 720p · **`64 FPS`** 4K (`15.61 ms`) | **`205 FPS`** 720p · **`57 FPS`** 4K | `62–81 dB` PSNR vs reference scalar |
 | **Vanguard Soldier (`--anim --fx-ultra`)** | **`846 FPS`** med / `887` peak (`1.18 ms`, 720p) | **`503 FPS`** (`1.98 ms`, 720p) | `84.24 dB` PSNR, 64B col-major bones |
 | **10-Car Camaro Fleet (`720p`)** | **`701 FPS`** med / `738` peak (`1.43 ms`, `-j 12`) | — | Multi-object TBDR binning |
-| **Jolt Physics + Lua JIT (`--phys-sim 2.0`)** | **`225 PTS x2`** (`CRC32C=0xcc863367`) | **`225 PTS x2`** (`CRC32C=0xe6f97097`) | Identical physics & Lua score across OSes |
+| **Jolt Physics + Lua JIT (`--phys-sim 2.0`, previous range)** | **`225 PTS x2`** (`CRC32C=0xcc863367`) | **`225 PTS x2`** (`CRC32C=0xe6f97097`) | Identical physics & Lua score across OSes |
 | **Thread Determinism (`-j 1 / 12 / 17`)** | **`CRC32C=0xe2f08550`** (exact match) | `zero lint-offsets: ok` (`1,469` labels) | `0` undefined AArch64 insns on both targets |
 
 ### Subsystem Speedups & Verification
@@ -137,7 +168,7 @@ Optimizations did not happen independently — each architectural tier strictly 
 
 > Requires **Linux AArch64** (NEON required; Wayland compositor for interactive window mode, or `--bench` / `--ppm` for headless operation) or **Windows 11 ARM64** via [`win32/`](win32/). Built with [`vercel-labs/zerolang`](https://github.com/vercel-labs/zerolang) (`zero 0.16.0` + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md)).
 
-### 1. Emit & Verify the `98,768 B` (Oryon) & `98,640 B` (N1X) Pure-Machine-Code Targets
+### 1. Emit & Verify the `148,256 B` (Oryon) & `146,752 B` (N1X) Pure-Machine-Code Targets
 ```bash
 # Re-emit Oryon Linux ELF64 and N1X Win64 ARM64 machine-code targets from pure zerolang encoders
 python3 scripts/emit_m1_hex.py --target oryon
@@ -146,33 +177,33 @@ python3 scripts/emit_m1_hex.py --target n1x
 # Verify 0 undefined instructions in code section & check symbol/offset integrity via zerolang
 ./bin/zero lint-offsets --file src/aarch64/neon3d_m1_obj.hex
 ./bin/zero lint-offsets --file src/aarch64/neon3d_n1x.hex
-objdump -D -b binary -m aarch64 --start-address=0x00b0 --stop-address=0x17000 build/neon3d_m1_obj | grep -c '\.inst'
+objdump -D -b binary -m aarch64 --start-address=0x00b0 --stop-address=0x22000 build/neon3d_m1_obj | grep -c '\.inst'
 ```
 
-### 2. Play the Triple-A Shoothouse Live in Wayland
+### 2. Play the Shooting Range Live in Wayland
 ```bash
 ./build/neon3d_m1_obj assets/pistol_fps.obj --fps \
-  --tex assets/pistol_albedo.ppm --orm assets/pistol_orm.ppm \
-  --normal assets/pistol_normal.ppm --anim assets/pistol.skl \
+  --tex assets/pistol_range.n3vt --anim assets/pistol.skl \
   --ecs assets/pistol_range.ecs --lua assets/range_game.nlua \
-  --fx-ultra --res 1280x720 -j 12
+  --fx-ultra --res 1280x720 -j 17
 ```
-*Controls: `WASD` move · `Shift` sprint · `Ctrl` crouch · Mouse look · `Left Click` fire · `R` reload · `Esc` quit.*
+*Controls: `WASD` move · `Shift` sprint · `Ctrl` crouch · `Space` jump · Mouse look · `Left Click` fire · `Right Click` aim · `R` reload · `G` grenade · `T` push · `V` moon gravity · `X` / `F5` reset the range · `Esc` quit.*
+*15-round magazine and 60 in reserve; walk back to the firing line with an empty gun and pull the trigger to restock.*
 
-### 3. Headless Benchmarks & High-Res Renders
+### 3. Headless Benchmarks, Tests & High-Res Renders
 ```bash
-# Benchmark 720p & Native 4K UHD (--fx-ultra, 17 threads)
+# Benchmark the range (change --res for the other rows of the table)
 ./build/neon3d_m1_obj assets/pistol_fps.obj --fps \
-  --tex assets/pistol_albedo.ppm --orm assets/pistol_orm.ppm \
-  --normal assets/pistol_normal.ppm --anim assets/pistol.skl \
+  --tex assets/pistol_range.n3vt --anim assets/pistol.skl \
   --ecs assets/pistol_range.ecs --lua assets/range_game.nlua \
   --fx-ultra --res 1280x720 -j 17 --bench
 
-./build/neon3d_m1_obj assets/pistol_fps.obj --fps \
-  --tex assets/pistol_albedo.ppm --orm assets/pistol_orm.ppm \
-  --normal assets/pistol_normal.ppm --anim assets/pistol.skl \
-  --ecs assets/pistol_range.ecs --lua assets/range_game.nlua \
-  --fx-ultra --res 3840x2160 -j 17 --bench
+# Play the range by script: 15 scenarios against the real binary on a private Wayland socket (about 6 minutes)
+python3 tests/range/test_range.py /tmp/range_captures
+
+# Rebuild the range: scene + virtual texture (fetches 1.1 GB of CC0 photoscans on the first run), then gameplay
+python3 scripts/fetch_scans.py && python3 scripts/build_shoothouse_v2.py
+python3 scripts/luac_nlua.py scripts/range_game.lua assets/range_game.nlua
 
 # Render Ferrari 458 Italia to out.ppm (1920x1080 --fx-ultra)
 ./build/neon3d_m1_obj assets/ferrari_458.obj \
@@ -195,16 +226,18 @@ touch ../docs/.nojekyll
 
 | Path | Description |
 | :--- | :--- |
-| [`build/neon3d_m1_obj`](build/neon3d_m1_obj) | Verified `98,768 B` (`96.5 KiB`) pure-[`zerolang`](https://github.com/vercel-labs/zerolang) Linux AArch64 ELF64 engine binary |
+| [`build/neon3d_m1_obj`](build/neon3d_m1_obj) | Verified `148,256 B` (`144.8 KiB`) pure-[`zerolang`](https://github.com/vercel-labs/zerolang) Linux AArch64 ELF64 engine binary |
 | [`scripts/emit_m1_hex.py`](scripts/emit_m1_hex.py) | Dual-target AArch64 machine-code emitter (`--target oryon|n1x`: TBDR, PBR, TAA, GTAO, Bloom, CAS, Skinning, Wayland) |
 | [`scripts/emit_ecs_jolt.py`](scripts/emit_ecs_jolt.py) | `64 B` SoA ECS + `46×` NEON Jolt rigid-body physics emitter |
 | [`scripts/emit_lua_vm.py`](scripts/emit_lua_vm.py) | NLUA bytecode VM + `1.1 KiB` `24-reg` zero-spill native AArch64 Lua JIT emitter |
 | [`scripts/luac_nlua.py`](scripts/luac_nlua.py) | Optimizing NLUA v2 bytecode compiler (`scripts/range_game.lua → assets/range_game.nlua`) |
-| [`scripts/build_shoothouse_v2.py`](scripts/build_shoothouse_v2.py) | Procedural PBR Shoothouse range + prop/texture/ECS scene builder |
+| [`scripts/build_shoothouse_v2.py`](scripts/build_shoothouse_v2.py) | Shooting range builder: geometry, props, mechanisms, animation clips, ECS scene and texture painting |
+| [`scripts/vt_pack.py`](scripts/vt_pack.py), [`scripts/env_probe.py`](scripts/env_probe.py), [`scripts/fetch_scans.py`](scripts/fetch_scans.py) | Virtual texture packer (`.n3vt`), HDR light probe baker, CC0 photoscan download (ambientCG) |
+| [`tests/range/`](tests/range/) | Scripted play-through of the range against the real binary: private Wayland compositor, input, frame and entity checks |
 | [`AGENTS.md`](AGENTS.md) | Mandatory multi-agent engineering, full-test, whole-source update, and re-verification contract |
 | [`docs/`](docs/) | Static **GitHub Pages** report ([GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) + [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets)), showcase images, [`oryon_isa_matrix.md`](docs/oryon_isa_matrix.md), and [`n1x_uarch_matrix.md`](docs/n1x_uarch_matrix.md) |
 | [`win32/`](win32/) | Native **Windows 11 ARM64** syscall/Win32 display bridge (`neon3d_win32.c`, `syscall_tramp.S`) + N1X silicon uArch & 102-instruction ISA probes (`n1x_uarch_probe.c`, `n1x_isa_matrix_probe.c`) |
 | [`site/`](site/) | Go source for the interactive GitHub Pages thesis & precedence report |
 | [`proofs/`](proofs/) & [`catalog/`](catalog/) | [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md) formal verification proofs & verified AArch64 ISA micro-kernels |
-| [`devlog.md`](devlog.md) | Complete 56-section engineering log documenting every experiment, bug, and benchmark |
+| [`devlog.md`](devlog.md) | Complete 58-section engineering log documenting every experiment, bug, and benchmark |
 | [`GOALS.md`](GOALS.md), [`API.md`](API.md), [`ISA_MAP.md`](ISA_MAP.md), [`SHADERS_AND_LAYERS.md`](SHADERS_AND_LAYERS.md) | Engine architecture, ISA mapping, shader layout, and public C-ABI/script API docs |

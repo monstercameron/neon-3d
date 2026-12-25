@@ -42,9 +42,9 @@ static HANDLE        g_eng_threads[FLAME_MAX_THREADS] = {0};
 static volatile int  g_eng_cpu[FLAME_MAX_THREADS];
 static __declspec(thread) int t_eng_tid = 0;
 
-// Histogram: per-thread counts indexed by (pc_off >> 2) across the ~99 KiB blob (max 32768 words)
+// Histogram: per-thread counts indexed by (pc_off >> 2) across the ~150 KiB blob (max 65536 words)
 // Slot FLAME_WORDS-1 stores samples outside the engine blob (e.g. Win32 kernel/futex wait).
-#define FLAME_WORDS 32768u
+#define FLAME_WORDS 65536u
 static uint32_t *g_flame_hist = NULL; // [FLAME_MAX_THREADS * FLAME_WORDS]
 
 static DWORD WINAPI flame_sampler_proc(LPVOID unused) {
@@ -793,6 +793,16 @@ void win32_syscall_dispatch(Win32RegFrame *f) {
             ret = 0;
             break;
         }
+        case 62: { // lseek(fd, offset, SEEK_SET): the texture streamer jumps around its page file
+            int fd = (int)f->x[0];
+            HANDLE h = (fd >= 3 && fd < 240) ? g_fds[fd] : INVALID_HANDLE_VALUE;
+            LARGE_INTEGER to, at;
+            to.QuadPart = (LONGLONG)f->x[1];
+            if (h == INVALID_HANDLE_VALUE) ret = -9; // -EBADF
+            else if (f->x[2] != 0 || !SetFilePointerEx(h, to, &at, FILE_BEGIN)) ret = -22; // -EINVAL
+            else ret = (int64_t)at.QuadPart;
+            break;
+        }
         case 63: { // read(fd, buf, count)
             int fd = (int)f->x[0];
             uint8_t *dst = (uint8_t *)(uintptr_t)f->x[1];
@@ -990,7 +1000,13 @@ void win32_syscall_dispatch(Win32RegFrame *f) {
             }
             break;
         }
-        case 233: { // madvise(MADV_HUGEPAGE)
+        case 233: { // madvise: MADV_DONTNEED (4) drops the pages of an evicted texture tile, the rest are hints
+            if (f->x[2] == 4) {
+                void *p = (void *)(uintptr_t)f->x[0];
+                size_t len = (size_t)f->x[1];
+                VirtualFree(p, len, MEM_DECOMMIT);
+                VirtualAlloc(p, len, MEM_COMMIT, PAGE_READWRITE);
+            }
             ret = 0;
             break;
         }
