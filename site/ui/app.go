@@ -13,6 +13,7 @@ import (
 	"github.com/monstercameron/GoWebFrameWerks/i18n"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
+	"github.com/monstercameron/GoWebFrameWerks/sanitize"
 
 	"github.com/monstercameron/GoWebFrameWidgets/charts"
 	"github.com/monstercameron/GoWebFrameWidgets/kit"
@@ -25,9 +26,8 @@ var (
 	figureStyle  = sheet("display: grid; gap: var(--fw-space-xs); margin: 0")
 	heroImgStyle = sheet("display: block; width: 100%; height: auto; border: var(--fw-line-subtle); border-radius: var(--fw-radius-md); box-shadow: var(--fw-shadow-md)")
 
-	videoCardStyle   = sheet("display: grid; gap: var(--fw-space-md); padding: var(--fw-space-lg); background: var(--fw-surface-elev); border: var(--fw-line-subtle); border-radius: var(--fw-radius-md); box-shadow: var(--fw-shadow-md)")
-	videoFrameStyle  = sheet("position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border: var(--fw-line-subtle); border-radius: var(--fw-radius-sm); background: var(--fw-surface)")
-	videoIframeStyle = sheet("display: block; width: 100%; height: 100%; border: 0")
+	videoCardStyle  = sheet("display: grid; gap: var(--fw-space-md); padding: var(--fw-space-lg); background: var(--fw-surface-elev); border: var(--fw-line-subtle); border-radius: var(--fw-radius-md); box-shadow: var(--fw-shadow-md)")
+	videoFrameStyle = sheet("position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border: var(--fw-line-subtle); border-radius: var(--fw-radius-sm); background: var(--fw-surface)")
 
 	dagDetailBarStyle = sheet("display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--fw-size-col-widget)), 1fr)); gap: var(--fw-space-lg); padding: var(--fw-space-md); background: var(--fw-surface-elev); border: var(--fw-line-subtle); border-radius: var(--fw-radius-md)")
 	dagDetailStyle    = sheet("display: grid; align-content: start; gap: var(--fw-space-md); min-width: 0")
@@ -272,15 +272,8 @@ func videoShowcaseSection(ctx context.Context) h.Node {
 						videoCardStyle.Sheet(),
 						h.Div(
 							videoFrameStyle.Sheet(),
-							h.Elem("iframe",
-								videoIframeStyle.Sheet(),
-								h.Attr("src", "https://www.youtube-nocookie.com/embed/Lf5R0FY-6zA?rel=0"),
-								h.Attr("title", "NEON-3D — Zero-GPU Bare-Metal 3D Engine 4K Showcase"),
-								h.Attr("allow", "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"),
-								h.Attr("allowfullscreen", ""),
-								h.Attr("referrerpolicy", "strict-origin-when-cross-origin"),
-								h.Attr("loading", "lazy"),
-							),
+							h.Data("n3d-video", "true"),
+							h.RawHTML(sanitize.TrustedHTML(`<iframe src="https://www.youtube-nocookie.com/embed/Lf5R0FY-6zA?rel=0" title="NEON-3D — Zero-GPU Bare-Metal 3D Engine 4K Showcase" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" loading="lazy"></iframe>`)),
 						),
 						widgets.Stack(ctx, widgets.StackOpts{
 							Row:  true,

@@ -86,6 +86,8 @@ func siteRules() []css.GlobalRule {
 		// The last label of a chart axis is wider than the margin a chart leaves for
 		// it, and a clipped number is a wrong number.
 		css.Global(css.LayerBase, `[data-chart] > [role="group"][id], [data-chart] > [role="group"][id] > svg[viewBox]`, css.Decls("overflow: visible")),
+		// Responsive 16:9 YouTube embed mounted via sanitize.TrustedHTML.
+		css.Global(css.LayerBase, `[data-n3d-video] iframe`, css.Decls("display: block; width: 100%; height: 100%; border: 0")),
 	}
 }
 
