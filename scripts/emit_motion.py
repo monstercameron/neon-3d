@@ -34,10 +34,14 @@ def emit_tile(b, e):
     def post(op, t, n): u({"ldr": 0x3CC00400, "str": 0x3C800400}[op] | 16 << 12 | n << 5 | t, f"{op} q{t}, [x{n}], #16")
     b.cbz(1, "mo_mv", w=True)
     # ---- the camera stands still: depth only
+    st_ldr(0, e["ST_HALF_WAS"]); b.ldrb_reg(0, 0, 25); b.tbnz(0, 4, "mo_zy")      # nothing moved in this tile in the last frame either: its motion is zero already
     b.veor(29, 29, 29)
     b.label("mo_sy"); b.mov(0, 5); b.mov(1, 12); b.mov(2, 14); b.mov(3, 15); b.lsr_imm(9, 6, 2, w=True)
     b.label("mo_sx"); post("ldr", 0, 2); post("ldr", 1, 3); b.vfdiv(2, 30, 0); cmeqz(b, 3, 1); b.vbit(2, 31, 3); post("str", 2, 0); post("str", 29, 1); b.sub_imm(9, 9, 1, w=True); b.cbnz(9, "mo_sx", w=True)
     b.add_reg(5, 5, 13); b.add_reg(12, 12, 13); b.add_imm(14, 14, 256); b.add_imm(15, 15, 256); b.sub_imm(11, 11, 1, w=True); b.cbnz(11, "mo_sy", w=True); b.b("mo_off")
+    b.label("mo_zy"); b.mov(0, 5); b.mov(2, 14); b.mov(3, 15); b.lsr_imm(9, 6, 2, w=True)
+    b.label("mo_zx"); post("ldr", 0, 2); post("ldr", 1, 3); b.vfdiv(2, 30, 0); cmeqz(b, 3, 1); b.vbit(2, 31, 3); post("str", 2, 0); b.sub_imm(9, 9, 1, w=True); b.cbnz(9, "mo_zx", w=True)
+    b.add_reg(5, 5, 13); b.add_imm(14, 14, 256); b.add_imm(15, 15, 256); b.sub_imm(11, 11, 1, w=True); b.cbnz(11, "mo_zy", w=True); b.b("mo_off")
     # ---- it moves: camera of this frame -> world -> camera of the last frame, applied to right, up, ahead and the way it went (the four lanes)
     b.label("mo_mv")
     for v, lane in ((0, 0), (1, 1), (2, 2)): b.veor(v, v, v); b.movz(0, 0x3F80, w=True); b.lsl_imm(0, 0, 16, w=True); b.ins_s_w(v, lane, 0)
@@ -59,7 +63,7 @@ def emit_tile(b, e):
         b.dup_s_el(3, r, 0); b.fmul(3, 3, 16); b.dup_s_el(4, r, 1); b.fmul(4, 4, 17); b.fneg(4, 4); b.dup_s_el(5, r, 2)                         # per pixel to the right, down; in the middle
         b.fmadd(5, 3, 23, 5); b.fmadd(5, 4, 24, 5); b.dup_4s_s(B[r], 5); b.vfmla_el(B[r], 28, 3, 0); b.fmul(3, 3, 27); b.dup_4s_s(DX[r], 3); b.dup_4s_s(DY[r], 4); b.dup_4s_el(IZ[r], r, 3)
     st(3, e["ST_CX"]); b.fsub(3, 21, 3); b.load_f32(26, 16.0, tmp_w=0); b.fmul(3, 3, 26); b.dup_4s_s(3, 3); b.vfmla_el(3, 28, 26, 0); b.fmov_s_s(4, 24); b.fmul(4, 4, 26); b.dup_4s_s(4, 4)       # v3, v4 = x, y of the pixels from the middle, 1/16 pixel
-    b.load_f32(29, 64.0, tmp_w=0); b.dup_4s_s(29, 29); dup(28, 1e-4); b.dup_4s_s(27, 26); b.veor(22, 22, 22); b.veor(23, 23, 23); KI1 = 24; b.movz(0, 1, w=True); b.dup_4s(KI1, 0)       # v22, v23 = longest motion, its length
+    b.load_f32(29, 64.0, tmp_w=0); b.dup_4s_s(29, 29); dup(28, 1e-4); b.emit(0x6F07E7E0 | 27, "movi v27.2d, #-1"); b.veor(22, 22, 22); b.veor(23, 23, 23); KI1 = 24; b.movz(0, 1, w=True); b.dup_4s(KI1, 0)       # v22, v23 = longest motion, its length
     b.label("mo_y"); b.mov(0, 5); b.mov(1, 12); b.mov(2, 14); b.mov(3, 15); b.lsr_imm(9, 6, 2, w=True); b.vorr(5, B[0], B[0]); b.vorr(6, B[1], B[1]); b.vorr(7, B[2], B[2]); b.vorr(26, 3, 3)
     b.label("mo_x"); post("ldr", 16, 2); post("ldr", 17, 3); b.vfdiv(18, 30, 16); cmeqz(b, 19, 17); b.vbit(18, 31, 19); post("str", 18, 0)
     b.vorr(18, 5, 5); b.vfmla(18, IZ[0], 16); b.vorr(19, 6, 6); b.vfmla(19, IZ[1], 16); b.vorr(20, 7, 7); b.vfmla(20, IZ[2], 16); b.vfmax(20, 20, 28); b.vfdiv(20, 30, 20)
@@ -67,13 +71,15 @@ def emit_tile(b, e):
     for v in (21, 16): u(0x0E614800 | v << 5 | v, f"sqxtn v{v}.4h, v{v}.4s")
     b.vzip1_8h(21, 21, 16); u(0x4E60B800 | 21 << 5 | 16, "abs v16.8h, v21.8h"); u(0x6E602800 | 16 << 5 | 16, "uaddlp v16.4s, v16.8h")
     cmltz(b, 17, 17); b.vcmhi_4s(18, 16, KI1); b.vand(17, 17, 18); b.vand(21, 21, 17); b.vand(16, 16, 17); post("str", 21, 1)                 # up to 1/16 pixel is noise
+    v3(0x6EA06C00, "umin.4s", 27, 27, 16)                                    # slowest pixel of the tile, 0 if something in it moves by itself
     b.vcmhi_4s(18, 16, 23); b.vbit(23, 16, 18); b.vbit(22, 21, 18)
     b.vfadd(5, 5, DX[0]); b.vfadd(6, 6, DX[1]); b.vfadd(7, 7, DX[2]); b.vfadd(26, 26, 29); b.sub_imm(9, 9, 1, w=True); b.cbnz(9, "mo_x", w=True)
     for r in range(3): b.vfadd(B[r], B[r], DY[r])
-    b.vfadd(4, 4, 27); b.add_reg(5, 5, 13); b.add_reg(12, 12, 13); b.add_imm(14, 14, 256); b.add_imm(15, 15, 256); b.sub_imm(11, 11, 1, w=True); b.cbnz(11, "mo_y", w=True)
+    u(0x4F00F400 | (0x30 >> 5) << 16 | (0x30 & 31) << 5 | 26, "fmov v26.4s, #16.0"); b.vfadd(4, 4, 26); b.add_reg(5, 5, 13); b.add_reg(12, 12, 13); b.add_imm(14, 14, 256); b.add_imm(15, 15, 256); b.sub_imm(11, 11, 1, w=True); b.cbnz(11, "mo_y", w=True)
     b.movz(3, 0, w=True); b.movz(0, 0, w=True)
     for lane in range(4): b.umov_s(1, 23, lane); b.umov_s(2, 22, lane); b.cmp_reg(1, 3, w=True); b.csel(3, 1, 3, 8, w=True); b.csel(0, 2, 0, 8, w=True)
     b.str_u(3, 31, e["SP_MAX_MAG"], w=True); b.str_u(0, 31, e["SP_MAX_VEL"], w=True)
+    HALF.emit_quarter(b, e, 27)
     b.label("mo_off")
 
 
@@ -81,7 +87,10 @@ def emit_group(b, e, P):
     """next group of four, v0 = its triangles with the flag, x4 = offset of the row, w9 = column: goes to p4q_go to shade it (w0 = one of its triangles), to p4_sx if it is done, falls through if the pass is off"""
     st_ldr = e["st_ldr"]
     cmltz(b, 1, 0); b.emit(0x6F047400, "bic v0.4s, #0x80, lsl #24"); b.ldr_u(2, 31, SP_ATTR, w=True); b.cbz(2, "mo_old", w=True); b.add_reg(16, 4, 9, lsl=2); b.umaxv_4s(2, 0); b.fmov_w_s(0, 2); b.cbz(0, "mo_sky", w=True)
-    b.ldr_u(1, 31, HALF.SP_HALF, w=True); b.cbz(1, "p4q_go", w=True); b.eor_reg(3, 1, 7, w=True); HALF.eorlsr(b, 3, 3, 9, 2); b.movz(1, 1, w=True); b.and_reg(3, 3, 1, w=True); b.str_u(3, 31, HALF.SP_SKIP, w=True); b.cbz(3, "p4q_go", w=True)
+    b.ldr_u(1, 31, HALF.SP_HALF, w=True); b.cbz(1, "p4q_go", w=True); b.eor_reg(3, 1, 7, w=True); HALF.eorlsr(b, 3, 3, 9, 2); b.movz(1, 1, w=True); b.and_reg(3, 3, 1, w=True); b.str_u(3, 31, HALF.SP_SKIP, w=True); b.cbnz(3, "mo_left", w=True)
+    b.ldr_u(1, 31, HALF.SP_HALF, w=True); b.tbz(1, 5, "p4q_go"); b.lsr_imm(3, 1, 6, w=True); HALF.eorlsr(b, 3, 3, 7, 1); HALF.eorlsr(b, 3, 3, 9, 3); b.tbz(3, 0, "p4q_go")      # smeared by motion blur: every other of these is left out, too
+    b.veor(0, 0, 0); b.str_q_reg(0, P, 16); b.add_imm(9, 9, 4, w=True); b.b("p4_sx")
+    b.label("mo_left")
     cmeqz(b, 3, 0); b.vorr(1, 1, 3); b.uminv_4s(1, 1); b.fmov_w_s(1, 1); b.cbz(1, "p4q_go", w=True)      # something in it moves by itself: the long way
     b.tbnz(2, 1, "mo_hole"); st_ldr(5, e["ST_VEL_PTR"]); b.ldr_q_reg(4, 5, 16); b.mov(12, 0, w=True); HALF.emit_again(b, e, 4, "mo_hole")
     b.movz(1, 1, w=True); b.dup_4s(5, 1); b.vbic(5, 5, 3); b.vorr(4, 4, 5); b.str_q_reg(4, 5, 16); b.str_u(31, 31, HALF.SP_SKIP, w=True); b.mov(0, 12, w=True); b.b("p4q_go")

@@ -18,6 +18,7 @@ func archRangeSection(ctx context.Context) h.Node {
 		}),
 		plainTable("What the frame does differently (720p, still / moving camera, each against the build right before it)", []string{"Mechanism", "How it works", "Measured"}, [][]string{
 			{"Half the shading per frame", "Depth and motion stay exact for every pixel; textures and light are done in a checkerboard of four-pixel runs, and the temporal filter keeps the rest. Not the same picture: 33 to 36 dB. --no-half turns it off.", "-23.1% / -18.2%"},
+			{"A quarter in a fast turn", "Where everything in a tile moves with the camera alone and motion blur smears it over 12 pixels or more, every other remaining run is left out, too. Missing colours come from the rows or the columns, whichever agree better.", "0% / -10.8%"},
 			{"Texture rows and FP16 light", "Tiles are plain rows, so one UDOT blends four texels; eight pixels are lit at once.", "-16.2% / -12.1% together"},
 			{"Collected left-over pixels", "The rim pixels of a triangle wait until eight are together; lanes in use rose from 74% to 90%.", "-7.1% / -4.1%"},
 			{"Dearest tiles first", "Each tile notes its time; the next frame starts the slow ones early (up to 400 tiles).", "-1.4% / -2.7 to -4.2%"},

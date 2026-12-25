@@ -7,6 +7,9 @@ frame, only textures and light are left out. At the end of a tile the holes take
 depth - so that everything after shading sees a full picture. The temporal resolve then keeps what it has for those pixels and lets the guess in only where its history
 does not fit.
 
+In a fast turn motion blur smears the picture over many pixels. A tile in which everything moves with the camera alone, and far enough for QUARTER pixels of blur, leaves
+out every other one of the remaining runs as well. Those get their colour from two rows above and below or from eight pixels left and right, whichever pair agrees better.
+
 The board has to swap sides against the picture, not against the screen: if the hall moves up by a row per frame, a plain swap would skip the same stones for ever. So
 every tile swaps, or not, by the way it moved in the last frame, and a group that moves slowly and whose surface was a hole at its last place is shaded whatever the board says (the pistol in
 front of a moving hall). Its colour range also takes in what the
@@ -16,6 +19,7 @@ SP_HALF, SP_SKIP = 400, 404                                                # sta
 FRAME = 416
 SLOW = 3 * 16                                                              # up to this speed, 1/16 pixel per frame, no point may be a hole twice in a row
 SLACK, SLACK_S = 16, 32                                                           # how far a hole's history may lie outside of the colours around it: its own colour is not among them; moving, still
+QUARTER = 12                                                               # motion blur over so many pixels hides that only a quarter is shaded
 NEAR_S = 32                                                                # still: how far the last frame of the rows above and below may lie from the guess and yet count
 TOL = 12                                                                   # how far rows may differ and still agree, 0..255
 eorlsr = lambda b, d, n, m, s: b.emit(0x4A400000 | m << 16 | s << 10 | n << 5 | d, f"eor w{d}, w{n}, w{m}, lsr #{s}")
@@ -44,6 +48,20 @@ def emit_tile_start(b, e):
     b.str_u(31, 31, SP_SKIP, w=True); b.movz(0, 0, w=True); st_ldr(1, e["ST_HALF"], w=True); b.cbz(1, "hf_ts", w=True); b.ldr_u(2, 31, e["SP_TILE_H"], w=True); b.cmp_imm(2, 2, w=True); b.bcc("lo", "hf_ts")
     st_ldr(1, e["ST_HALF_WAS"]); b.ldrb_reg(1, 1, 25); eorlsr(b, 0, 1, 1, 2); b.movz(2, 1, w=True); b.eor_reg(0, 0, 2, w=True); b.and_reg(0, 0, 2, w=True); b.add_imm(0, 0, 2, w=True)
     b.label("hf_ts"); b.str_u(0, 31, SP_HALF, w=True); st_ldr(1, e["ST_HALF_NOW"]); b.strb_reg(0, 1, 25)
+
+
+def emit_quarter(b, e, v):
+    """x26, x28 = tile, w6, w8 = its size, v(v) = slowest motion of its pixels, |x| + |y| in 1/16 pixel, four lanes: if the shutter smears all of it over QUARTER pixels and more, only one run in four is shaded.
+    Bits 5 and 6 of the tile's entry: that is so; which half of the runs that are left"""
+    st_ldr = e["st_ldr"]; b.uminv_4s(v, v); b.fmov_w_s(2, v); st_ldr(0, e["ST_MBLUR_Q8"], w=True); b.mul(2, 2, 0, w=True); b.lsr_imm(2, 2, 12, w=True); b.cmp_imm(2, QUARTER, w=True); b.bcc("lo", "hf_nq")
+    b.cmp_imm(6, 64, w=True); b.bcc("ne", "hf_nq"); b.cmp_imm(8, 64, w=True); b.bcc("ne", "hf_nq"); st_ldr(0, e["ST_HALF_SLACK"], w=True); b.cbz(0, "hf_nq", w=True)
+    b.ldr_u(0, 31, SP_HALF, w=True); b.cbz(0, "hf_nq", w=True); st_ldr(2, e["ST_TAA_FRAME"], w=True); b.lsr_imm(2, 2, 1, w=True); b.movz(3, 1, w=True); b.and_reg(2, 2, 3, w=True); b.add_reg(0, 0, 2, lsl=6, w=True); b.add_imm(0, 0, 32, w=True); b.str_u(0, 31, SP_HALF, w=True)
+    b.label("hf_nq")
+
+
+def third_run(b, d, y, now, t, u):
+    """w(d) = first run (0..3) of row w(y) that a tile with the entry w(now) leaves out on top of the board; every fourth from there on is"""
+    b.lsr_imm(d, now, 6, w=True); eorlsr(b, d, d, y, 1); b.movz(t, 1, w=True); b.eor_reg(d, d, t, w=True); b.and_reg(d, d, t, w=True); b.lsl_imm(d, d, 1, w=True); b.eor_reg(u, now, y, w=True); b.and_reg(u, u, t, w=True); b.add_reg(d, d, u, w=True)
 
 
 def emit_vote(b, e):
@@ -96,6 +114,28 @@ def emit_fill(b, e, P):
     b.ldr_u(0, 31, SP_HALF, w=True); b.cbz(0, "hf_none", w=True)
     b.mul(3, 28, 13); b.add_reg(3, 3, 26, lsl=2); b.add_reg(1, P, 3); st_ldr(2, e["ST_DEPTH_PTR"]); b.add_reg(2, 2, 3); st_ldr(16, e["ST_VEL_PTR"]); b.add_reg(16, 16, 3); b.ldr_u(10, 31, e["SP_MAX_VEL"], w=True); b.movz(4, 1, w=True); b.dup_4s(28, 4); b.movn(4, 0, w=True); b.dup_4s(27, 4); b.movz(4, TOL * 257, w=True); b.dup_4s(26, 4); b.emit(0x6F305400 | 26 << 5 | 26, "sli v26.4s, v26.4s, #16"); b.ldr_u(5, 31, e["SP_TILE_H"], w=True); b.ldr_u(6, 31, e["SP_TILE_W"], w=True); b.lsl_imm(6, 6, 2, w=True)
     K(30, 0.01); K(29, 4.0); b.ldr_u(0, 31, SP_HALF, w=True); b.movz(7, 0, w=True)
+    b.tbz(0, 5, "hf_y"); b.mov(3, 1); b.mov(4, 2)
+    # a quarter: first the runs left out on top. Two rows above and below there are shaded pixels, eight to the left and right as well; the pair that agrees better is right. Then the others follow like in any tile
+    b.emit(0x4F00E420 | 19, "movi v19.16b, #1")
+    b.label("hf_qy"); third_run(b, 14, 7, 0, 15, 12); b.lsl_imm(14, 14, 4, w=True)
+    b.sub_reg(8, 3, 13, lsl=1); b.add_reg(9, 3, 13, lsl=1); b.sub_reg(11, 4, 13, lsl=1); b.add_reg(12, 4, 13, lsl=1); b.cmp_imm(7, 2, w=True); b.csel(8, 9, 8, 3); b.csel(11, 12, 11, 3); b.cmp_imm(7, 62, w=True); b.csel(9, 8, 9, 2); b.csel(12, 11, 12, 2)
+    for k in range(4):
+        b.ldr_q_reg(3, 4, 14); b.vfmul(6, 3, 30)
+        for g, err in ((20, 21), (22, 23)):                                  # guess, how far its two sources are apart
+            if g == 20:
+                for v, r in ((1, 8), (2, 9), (4, 11), (5, 12)): b.ldr_q_reg(v, r, 14)
+            else:
+                b.sub_imm(10, 14, 32, w=True); b.add_imm(15, 14, 32, w=True)
+                if k == 0: b.cmp_imm(14, 32, w=True); b.csel(10, 15, 10, 3)
+                if k == 3: b.cmp_imm(14, 224, w=True); b.csel(15, 10, 15, 2)
+                for v, r, o in ((1, 3, 10), (2, 3, 15), (4, 4, 10), (5, 4, 15)): b.ldr_q_reg(v, r, o)
+            b.vfsub(4, 4, 3); b.vfabs(4, 4); b.vfsub(5, 5, 3); b.vfabs(5, 5); b.vorr(7, 6, 6); b.vorr(16, 6, 6); b.vfmla(7, 5, 29); b.vfmla(16, 4, 29)
+            b.vfcmge(7, 7, 4); b.vfcmge(16, 16, 5); b.vurhadd_16b(g, 1, 2); b.vbif(g, 2, 7); b.vbif(g, 1, 16)
+            b.veor(err, err, err); b.vuabd_16b(17, 1, 2); b.vudot_4s(err, 17, 19); b.vand(7, 7, 16); orn(b, err, err, 7)
+        b.vcmhi_4s(21, 21, 23); b.vbit(20, 22, 21); b.str_q_reg(20, 3, 14); b.add_imm(14, 14, 64, w=True)
+    b.mul(10, 7, 13); b.add_reg(10, 16, 10)
+    for k in range(8): b.ldp_q(1, 2, 10, 32 * k); b.vbic(1, 1, 28); b.vbic(2, 2, 28); b.stp_q(1, 2, 10, 32 * k)
+    b.add_reg(3, 3, 13); b.add_reg(4, 4, 13); b.add_imm(7, 7, 1, w=True); b.cmp_imm(7, 64, w=True); b.bcc("lo", "hf_qy"); b.movz(7, 0, w=True); b.movz(10, 0, w=True)      # and no hole may use its guess like a shaded pixel
     b.label("hf_y"); b.sub_reg(8, 1, 13); b.add_reg(9, 1, 13); b.sub_reg(11, 2, 13); b.add_reg(12, 2, 13)
     b.cmp_imm(7, 0, w=True); b.csel(8, 9, 8, 0); b.csel(11, 12, 11, 0); b.add_imm(7, 7, 1, w=True); b.cmp_reg(7, 5, w=True); b.csel(9, 8, 9, 0); b.csel(12, 11, 12, 0)       # rows of the tile only
     b.eor_reg(14, 0, 7, w=True); b.movz(15, 1, w=True); b.and_reg(14, 14, 15, w=True); b.lsl_imm(14, 14, 4, w=True)                                                         # (w7 is y + 1 by now)
@@ -136,7 +176,7 @@ def emit_lazy(b, e, skip):
 def emit_static_row(b, e):
     """w8 = y, w26, w28 = corner of the tile -> v20, v21: all ones where the first / second four of eight pixels are holes in this row, v28 = ST_HALF_SLACK"""
     st_ldr = e["st_ldr"]; b.lsr_imm(0, 28, 6, w=True); st_ldr(1, e["ST_TILES_X"], w=True); b.mul(0, 0, 1, w=True); b.lsr_imm(1, 26, 6, w=True); b.add_reg(0, 0, 1, w=True); st_ldr(1, e["ST_HALF_WAS"]); b.ldrb_reg(3, 1, 0); st_ldr(1, e["ST_HALF_NOW"]); b.ldrb_reg(0, 1, 0)
-    b.lsr_imm(3, 3, 4, w=True); b.sub_reg(3, 31, 3, w=True)                    # bit 4: nothing moved in the tile in the last frame either
+    b.lsr_imm(3, 3, 4, w=True); b.movz(1, 1, w=True); b.and_reg(3, 3, 1, w=True); b.sub_reg(3, 31, 3, w=True); b.mov(6, 0, w=True)                    # bit 4: nothing moved in the tile in the last frame either
     b.eor_reg(1, 0, 8, w=True); b.movz(2, 1, w=True); b.and_reg(1, 1, 2, w=True); b.lsr_imm(0, 0, 1, w=True); b.and_reg(0, 0, 2, w=True); b.eor_reg(2, 1, 0, w=True); b.and_reg(1, 1, 0, w=True); b.and_reg(2, 2, 0, w=True)
     b.sub_reg(1, 31, 1, w=True); b.sub_reg(2, 31, 2, w=True); b.dup_4s(20, 1); b.dup_4s(21, 2); st_ldr(0, e["ST_HALF_SLACK"], w=True); b.and_reg(0, 0, 3, w=True); b.dup_4s(28, 0)
     b.vext_16b(29, 20, 21, 12); b.vext_16b(30, 21, 20, 12); b.emit(0x4F00E400 | (NEAR_S >> 5) << 16 | (NEAR_S & 31) << 5 | 31, "movi v31.16b"); b.dup_4s(17, 3); b.vand(29, 29, 17); b.vand(30, 30, 17); b.vand(31, 31, 28)      # holes of the rows above and below, from column x - 1 on

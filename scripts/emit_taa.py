@@ -121,14 +121,16 @@ def emit_moving(b, e, P):
     b.label("p5m_flat")
     b.add_imm(9, 9, 16, w=True); b.cmp_reg(9, 11, w=True); b.bcc("hs", "p5m_bd"); b.sub_imm(0, 11, 16, w=True); b.cmp_reg(9, 0, w=True); b.csel(9, 0, 9, 8, w=True); b.b("p5m_b"); b.label("p5m_bd")
     # ---- 3. history
-    HALF.emit_static_row(b, e); b.mov(10, 1, w=True); b.orr_reg(29, 1, 2, w=True); b.vorr(18, 20, 21)     # w10 = the first four pixels are a hole, w29 = there are holes at all: then every other four are
+    HALF.emit_static_row(b, e); b.vorr(18, 20, 21)
+    b.movz(0, 0x5555, w=True); b.and_reg(10, 1, 0, w=True); b.lsl_imm(0, 0, 1, w=True); b.and_reg(0, 2, 0, w=True); b.orr_reg(10, 10, 0, w=True)         # w10 = one bit per four pixels: a hole
+    b.tbz(6, 5, "p5m_nq"); HALF.third_run(b, 0, 7, 6, 1, 2); b.movz(1, 0x1111, w=True); b.emit(0x1AC02000 | 0 << 16 | 1 << 5 | 1, "lsl w1, w1, w0"); b.orr_reg(10, 10, 1, w=True); b.label("p5m_nq")
     movb(17, 16); b.vand(17, 17, 18); movb(5, 32); add8(17, 17, 5); movb(5, 20); b.vand(18, 18, 5); movb(5, 52); add8(18, 18, 5)              # weight of a shaded pixel, slow and fast
     b.add_imm(5, 31, 0); b.mov_imm32(0, MN); b.add_reg(5, 5, 0); b.add_reg(1, 21, 16); b.add_reg(2, P, 16); b.add_reg(3, 25, 16); b.add_reg(4, 24, 13); b.mov(9, 11, w=True)
     b.lsl_imm(0, 26, 4, w=True); b.dup_4s(31, 0); KV(0, 0, 16, 32, 48, fmt="I"); b.vadd_4s(31, 31, 0); b.lsl_imm(0, 8, 4, w=True); b.dup_4s(30, 0)                   # x, y of the pixels, 12.4
     b.sub_imm(0, 14, 1, w=True); b.lsl_imm(0, 0, 4, w=True); b.dup_4s(29, 0); b.sub_imm(0, 15, 1, w=True); b.lsl_imm(0, 0, 4, w=True); b.dup_4s(28, 0); b.dup_4s(27, 13)
     KI(26, 15); KI(25, 255); KI(24, 1048560); KI(23, 4080); KI(22, 16711425); KB(21, 0, 16, 4, 20, 1, 17, 5, 21, 2, 18, 6, 22, 3, 19, 7, 23)
-    b.cbnz(10, "p5m_hole", w=True)
-    for hole in (0, 1):                                                     # holes need far more work: a loop for each kind, and they take turns
+    b.tbnz(10, 0, "p5m_hole")
+    for hole in (0, 1):                                                     # holes need far more work: a loop for each kind, and w10 says whose turn it is
         b.label("p5m_hole" if hole else "p5m_q")
         b.ldr_q(16, 1, 0); b.add_imm(1, 1, 16); b.vshl_4s(0, 16, 16); b.vsshr_4s(0, 0, 16); b.vsshr_4s(1, 16, 16); b.vsub_4s(2, 31, 0); b.vsub_4s(3, 30, 1); b.vabs_4s(0, 0); b.vabs_4s(1, 1); b.vadd_4s(0, 0, 1)
         KI(1, 7); b.vcmhi_4s(20, 0, 1); b.vcmhs_4s(19, 2, 29); b.vcmhs_4s(1, 3, 28); b.vorr(19, 19, 1); b.vbic(2, 2, 19); b.vbic(3, 3, 19)          # v20 = faster than half a pixel, v19 = history off screen
@@ -149,9 +151,9 @@ def emit_moving(b, e, P):
         if hole: b.vorr(7, 3, 15); b.vbif(0, 4, 7)                              # a hole keeps its history, unless that is far off or an outline passes
         movi0(6); sub8(6, 6, 5)
         umull(1, 0, 5, 0); umull(2, 0, 5, 1); umlal(1, 4, 6, 0); umlal(2, 4, 6, 1); rshrn(0, 1, 0); rshrn(0, 2, 1)
-        b.str_q(0, 2, 0); b.str_q(0, 3, 0); b.add_imm(2, 2, 16); b.add_imm(3, 3, 16); KI(1, 64); b.vadd_4s(31, 31, 1); b.sub_imm(9, 9, 4, w=True);
-        if hole: b.cbnz(9, "p5m_q", w=True)
-        else: b.cbz(9, "p5m_qe", w=True); b.cbz(29, "p5m_q", w=True)
+        b.str_q(0, 2, 0); b.str_q(0, 3, 0); b.add_imm(2, 2, 16); b.add_imm(3, 3, 16); KI(1, 64); b.vadd_4s(31, 31, 1); b.sub_imm(9, 9, 4, w=True); b.lsr_imm(10, 10, 1, w=True)
+        b.cbz(9, "p5m_qe", w=True); b.tbz(10, 0, "p5m_q")
+        if hole: b.b("p5m_hole")
     b.label("p5m_qe")
     b.add_imm(7, 7, 1, w=True); b.cmp_reg(7, 12, w=True); b.bcc("lo", "p5m_y")
     b.mov_imm32(0, FRAME); b.emit(0x8B2063FF, "add sp, sp, x0"); b.b("p5_tile_done"); b.label("p5m_no")

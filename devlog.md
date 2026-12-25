@@ -1899,3 +1899,40 @@ In every fifth of every run the new build is faster. Memory is the same, instruc
 ### Around it
 
 - **Checks:** all scenarios of the play-through pass. `marks_on_everything` failed once while three other test runs were loading the machine by mistake, and passed six times out of six afterwards. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K; odd sizes, `--no-taa`, `--no-half` and `--upscale` were compared with the old build. N1X is byte for byte what it was, Oryon is `214,936 B` now.
+
+## 69. A Quarter Is Enough in a Fast Turn
+
+In a fast turn the engine drew every second run of pixels exactly, and motion blur then spread them over up to 24 pixels. That is work nobody can see.
+
+| Old and new in turns, 20 to 30 pairs | still | moving |
+| :-- | :-- | :-- |
+| 1280 × 720 | `3.84` -> `3.81 ms` (`-0.5 %`) | `4.16` -> `3.68 ms` (**-10.8 %**) |
+| 1920 × 1080 | `7.83` -> `7.69 ms` (`-1.3 %`) | `7.98` -> `7.13 ms` (**-10.1 %**) |
+| 3840 × 2160 | `26.51` -> `26.33 ms` (`+0.6 %`) | `26.66` -> `23.80 ms` (**-12.4 %**) |
+
+Medians, 85 to 92 °C. While moving, every fifth of every run is faster. Memory does not change.
+
+- **How:** the pass that writes depth and motion for a whole tile (section 68) runs before anything is shaded, so it knows how fast the slowest pixel of the tile is. If all of them move with the camera alone, and the shutter smears them over 12 pixels or more, the tile leaves out every other one of the remaining runs of four as well. The pistol, the sky, bodies that move by themselves and tiles at the border of the picture stay at half. With `--no-half`, `--shutter 0` or `--upscale` nothing changes.
+- **Where the missing colours come from:** each such run has shaded pixels two rows above and below and eight pixels to the left and right. The pair that agrees better wins, per pixel. That took three tries:
+
+| Guess from | Wood with lines along the turn | Corrugated wall, ribs across it | PSNR against full shading, seven frames |
+| :-- | :-- | :-- | :-- |
+| rows above and below | lines fade | good | 34.3 to 42.8 dB |
+| the same row, along the motion | good | horizontal combs | 35.3 to 41.3 dB |
+| the better pair, and only history for the holes | good | good | **35.4 to 43.3 dB** |
+| (half shading, for comparison) | good | good | 38.4 to 45.1 dB |
+
+- **What it costs in quality:** 1.8 to 4.5 dB in those frames, and enlarged three times the worst blocks of wood look a little softer. Measured with constant turns, 1080p against full shading: half shading has `36.8 dB` at 2 mouse counts a frame, where there is no blur to hide anything. With the quarter no speed that was measured falls below that; its worst is `37.7 dB` at 10 counts. The change of the error from frame to frame, which is what flickers, is `2.3` there and `2.5` in the slow turn. So the fast turn has come down to the slow one, not below it.
+- **Standing still:** a tile in which nothing moved in the last frame has zeros in its motion buffer already, so they are not written again. That is 8 MB per frame at 1080p less to write, and the picture is the same to the bit. Alone it measured `-1.2`, `-0.4` and `-1.0 %` (720p, 1080p, 4K). That is at the limit of what can be told: the same build against itself gives 0.0 to 0.5 %.
+
+### Looked at and left alone
+
+- **The resolve writes every pixel twice,** into the history and into the working picture, and motion blur overwrites some of that again. A test build without the second write, with a broken picture, was not faster (`+0.2 to +1.1 %`). So nobody needs to build the clever version.
+- **Reusing reflections and light in the air while moving slowly:** still no (`emit_half.py`, `emit_lazy`): black strips next to edges for 0.7 %.
+- **Work thrown away after wrong guesses:** the counters say 4 % of all slots. 26 % do useful work, the rest waits. There is little to win from guessing better alone.
+- **Claiming work items:** the atomic counter that hands out tiles costs 1 % of the cycles at 1080p, because 17 cores fight for one line. Handing out several at a time could save part of that. Not built, below the limit of 2 %.
+
+### Around it
+
+- **Checks:** 144 of 145 play-through checks pass in the full run. The one that failed is the traffic cone of section 65, which has to move 0.4 cm when hit and moved 0.1. Repeated five times each, old and new build both move it 0.5 cm every time, so it is the check that sits on its limit. Odd window sizes, `--no-half`, `--no-taa`, `--shutter 0` and `--upscale` were compared with the old build. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K.
+- **Sizes:** Oryon `216,344 B`, N1X byte for byte what it was. **Not verified:** nothing was run on N1X / Windows, none of this is in them.
