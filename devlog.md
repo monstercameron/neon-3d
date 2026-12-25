@@ -2333,7 +2333,7 @@ Every phase ends with cores waiting for the last job. At 720p that was `~370 µs
 
 **The vertex phase** (`~193 µs`) went through 117,676 vertices one by one, loaded the camera again for each and asked each time what kind it was. Now four go at once (`scripts/emit_vtx4.py`): 86,300 of them belong to the hall (39.6 k), to bodies at rest (17.9 k), to moving bodies (8.4 k) or to the banners (20.4 k), and in 99.5 % of the groups of four all are of one kind. Same operations in the same order, so the same bits. The 31,373 of the gun and the arms stay as they were, their bones differ.
 
-**That alone brought only `~20 µs`.** Each vertex read and wrote about 112 bytes, 13 MB per frame: memory was the limit, not arithmetic. A piece of the gun takes 7 µs while few cores are up and 22 µs when all of them run. Two of the arrays were only another one times `1/z`:
+**That alone brought only `~20 µs`.** Section 77 had already built this and dropped it, and named what would have to change: the data per vertex, not the arithmetic. I only found that again afterwards; the second half is new. Each vertex read and wrote about 112 bytes, 13 MB per frame: memory was the limit, not arithmetic. A piece of the gun takes 7 µs while few cores are up and 22 µs when all of them run. Two of the arrays were only another one times `1/z`:
 
 - **Light space times `1/z`** is gone. The triangle that gets drawn takes the undivided value and multiplies.
 - **Normals are kept undivided.** For the hall and everything at rest they never change then, so those vertices no longer touch normals and light space at all.
@@ -2362,3 +2362,9 @@ A win at 720p, nothing that can be measured at 1080p and 4K, where the vertices 
 - **What is left** of the 135 µs: about 70 is work, the rest is mostly cores waking up for the first phase of the frame (section 79).
 - **Checks:** all 145 play-through checks pass and 80 pictures are the same to the bit as in section 82. In a second comparison with shots and grenades, two runs of the old build already differ (at most 346 pixels, by up to 12 of 255); the new one differs from it no more than that (326, by up to 5). The showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
 - **Sizes:** Oryon `221,112 B` (it was `218,104`), N1X byte for byte the same.
+
+## 84. Triangles Thrown Out Four at a Time: Works, but Below the Limit
+
+The sort phase (`~132 µs` at 720p) looks at 135,000 triangles one by one. 42,500 reach a tile and 17,000 the shadow map; the rest faces away or covers no pixel centre. A pass over each chunk that tests four at once, without a branch, and leaves only a list of the survivors gives the same picture to the bit, 7 to 8 % fewer wrong branches in the whole frame, and a sort phase of `~113 µs`.
+
+**Not kept:** that is `-0.5 %` of a frame, measured as `-0.8` to `-1.5 %` without a frame limit (the old build against itself: `-0.2` to `-0.5 %`) and `-0.5` to `-1.0 %` in pairs at 60 Hz. The limit is 2 %. Per core and frame the phase now takes 39 µs to make the lists, 48 for the survivors and 14 to hand them out to the tiles. The lists wait for memory: corners that other cores have just written. Doing the survivors four at a time as well would save another 17 µs at most, by calculation.
