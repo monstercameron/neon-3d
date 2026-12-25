@@ -17,7 +17,6 @@ FRAME = 416
 SLOW = 3 * 16                                                              # up to this speed, 1/16 pixel per frame, no point may be a hole twice in a row
 SLACK, SLACK_S = 16, 32                                                           # how far a hole's history may lie outside of the colours around it: its own colour is not among them; moving, still
 NEAR_S = 32                                                                # still: how far the last frame of the rows above and below may lie from the guess and yet count
-LAZY = 8 * 16                                                              # up to this speed the effects of a tile are gathered every other frame
 TOL = 12                                                                   # how far rows may differ and still agree, 0..255
 eorlsr = lambda b, d, n, m, s: b.emit(0x4A400000 | m << 16 | s << 10 | n << 5 | d, f"eor w{d}, w{n}, w{m}, lsr #{s}")
 orn = lambda b, d, n, m: b.emit(0x4EE01C00 | m << 16 | n << 5 | d, f"orn v{d}.16b, v{n}.16b, v{m}.16b")
@@ -113,16 +112,18 @@ def emit_fill(b, e, P):
     b.ldr_q_reg(1, 16, 14); b.vand(2, 6, 28); b.vbic(1, 1, 2); b.vbic(7, 7, 18); b.vbic(7, 7, 20); b.vbic(2, 2, 7); b.vorr(1, 1, 2); b.str_q_reg(1, 16, 14)
     b.label("hf_nv"); b.add_imm(14, 14, 32, w=True); b.b("hf_x")
     b.label("hf_ny"); b.add_reg(1, 1, 13); b.add_reg(2, 2, 13); b.add_reg(16, 16, 13); b.cmp_reg(7, 5, w=True); b.bcc("lo", "hf_y")
-    b.ldr_u(0, 31, e["SP_MAX_VEL"], w=True); b.cbz(0, "hf_calm", w=True); b.mul(3, 28, 13); b.add_reg(3, 3, 26, lsl=2); emit_vote(b, e); b.label("hf_calm")
-    b.ldr_u(0, 31, e["SP_MAX_MAG"], w=True); b.cmp_imm(0, LAZY, w=True); b.bcc("hi", "hf_none"); st_ldr(1, e["ST_HALF_NOW"]); b.ldrb_reg(0, 1, 25); b.ldr_u(2, 31, e["SP_MAX_VEL"], w=True); b.cmp_imm(2, 0, w=True); b.movz(2, 8, w=True); b.movz(3, 24, w=True); b.csel(2, 3, 2, 0, w=True); b.orr_reg(0, 0, 2, w=True); b.strb_reg(0, 1, 25)      # bit 3: a calm tile
+    b.ldr_u(0, 31, e["SP_MAX_VEL"], w=True); b.cbz(0, "hf_calm", w=True); b.mul(3, 28, 13); b.add_reg(3, 3, 26, lsl=2); emit_vote(b, e); b.b("hf_none")
+    b.label("hf_calm"); st_ldr(1, e["ST_HALF_NOW"]); b.ldrb_reg(0, 1, 25); b.add_imm(0, 0, 16, w=True); b.strb_reg(0, 1, 25)               # bit 4: nothing in the tile moves
     b.label("hf_none")
 
 
 def emit_lazy(b, e, skip):
-    """fx gather, tile at x26, x28: floor reflections, light in the air and contact shadows of a calm tile are good for two frames; the tiles take turns like the runs do"""
+    """fx gather, tile at x26, x28: floor reflections, light in the air and contact shadows of a tile are good for two frames if nothing moved in it for two frames; the tiles take turns like the runs do.
+    (Slow motion will not do: shadows of the last frame next to an edge of this one are a black strip. It saved 0.7 % there)"""
     st_ldr = e["st_ldr"]; st_ldr(0, e["ST_HALF"], w=True); b.cbz(0, "hf_eager", w=True); st_ldr(0, e["ST_HALF_SLACK"], w=True); b.cbz(0, "hf_eager", w=True)
-    st_ldr(0, e["ST_TILES_X"], w=True); b.lsr_imm(1, 28, 6, w=True); b.lsr_imm(2, 26, 6, w=True); b.madd(0, 1, 0, 2); st_ldr(3, e["ST_HALF_NOW"]); b.ldrb_reg(0, 3, 0); b.lsr_imm(0, 0, 3, w=True)
-    b.add_reg(1, 1, 2, w=True); st_ldr(2, e["ST_TAA_FRAME"], w=True); b.add_reg(1, 1, 2, w=True); b.and_reg(0, 0, 1, w=True); b.emit(0x37000000, f"tbnz w0, #0, {skip}", ("b14", skip)); b.label("hf_eager")
+    st_ldr(0, e["ST_TILES_X"], w=True); b.lsr_imm(1, 28, 6, w=True); b.lsr_imm(2, 26, 6, w=True); b.madd(0, 1, 0, 2); b.add_reg(1, 1, 2, w=True); st_ldr(2, e["ST_TAA_FRAME"], w=True); b.add_reg(1, 1, 2, w=True)
+    st_ldr(3, e["ST_HALF_NOW"]); b.ldrb_reg(2, 3, 0); st_ldr(3, e["ST_HALF_WAS"]); b.ldrb_reg(3, 3, 0); b.and_reg(2, 2, 3, w=True); b.lsr_imm(2, 2, 4, w=True)
+    b.and_reg(0, 1, 2, w=True); b.emit(0x37000000, f"tbnz w0, #0, {skip}", ("b14", skip)); b.label("hf_eager")
 
 
 # ---- temporal resolve
@@ -131,7 +132,7 @@ def emit_static_row(b, e):
     st_ldr = e["st_ldr"]; b.lsr_imm(0, 28, 6, w=True); st_ldr(1, e["ST_TILES_X"], w=True); b.mul(0, 0, 1, w=True); b.lsr_imm(1, 26, 6, w=True); b.add_reg(0, 0, 1, w=True); st_ldr(1, e["ST_HALF_WAS"]); b.ldrb_reg(3, 1, 0); st_ldr(1, e["ST_HALF_NOW"]); b.ldrb_reg(0, 1, 0)
     b.lsr_imm(3, 3, 4, w=True); b.sub_reg(3, 31, 3, w=True)                    # bit 4: nothing moved in the tile in the last frame either
     b.eor_reg(1, 0, 8, w=True); b.movz(2, 1, w=True); b.and_reg(1, 1, 2, w=True); b.lsr_imm(0, 0, 1, w=True); b.and_reg(0, 0, 2, w=True); b.eor_reg(2, 1, 0, w=True); b.and_reg(1, 1, 0, w=True); b.and_reg(2, 2, 0, w=True)
-    b.sub_reg(1, 31, 1, w=True); b.sub_reg(2, 31, 2, w=True); b.dup_4s(20, 1); b.dup_4s(21, 2); st_ldr(0, e["ST_HALF_SLACK"], w=True); b.dup_4s(28, 0)
+    b.sub_reg(1, 31, 1, w=True); b.sub_reg(2, 31, 2, w=True); b.dup_4s(20, 1); b.dup_4s(21, 2); st_ldr(0, e["ST_HALF_SLACK"], w=True); b.and_reg(0, 0, 3, w=True); b.dup_4s(28, 0)
     b.vext_16b(29, 20, 21, 12); b.vext_16b(30, 21, 20, 12); b.emit(0x4F00E400 | (NEAR_S >> 5) << 16 | (NEAR_S & 31) << 5 | 31, "movi v31.16b"); b.dup_4s(17, 3); b.vand(29, 29, 17); b.vand(30, 30, 17); b.vand(31, 31, 28)      # holes of the rows above and below, from column x - 1 on
 
 
@@ -157,10 +158,10 @@ def emit_static_range(b):
 
 def emit_static_keep(b):
     """v0, v1 = colours, v6, v7 = clamped history: a hole keeps its history"""
-    b.vbit(0, 6, 20); b.vbit(1, 7, 21)
+    b.vand(26, 20, 28); b.vand(27, 21, 28); b.vbit(0, 6, 26); b.vbit(1, 7, 27)
 
 
 def emit_static_edge_range(b):
     """the same for a single pixel at the border of the picture: w9 = column in the tile, v1, v2 = range -> v6 = all ones for a hole"""
     b.vorr(6, 20, 20); b.emit(0x36000000 | 2 << 19 | 9, "tbz w9, #2, hf_e", ("b14", "hf_e")); b.vorr(6, 21, 21); b.label("hf_e")
-    b.emit(0x4F00E400 | (SLACK_S >> 5) << 16 | (SLACK_S & 31) << 5 | 5, "movi v5.16b"); b.vand(5, 5, 28); b.vand(5, 5, 6); b._v3(0x6E202C00, "uqsub.16b", 1, 1, 5); b._v3(0x6E200C00, "uqadd.16b", 2, 2, 5)
+    b.emit(0x4F00E400 | (SLACK_S >> 5) << 16 | (SLACK_S & 31) << 5 | 5, "movi v5.16b"); b.vand(5, 5, 28); b.vand(5, 5, 6); b._v3(0x6E202C00, "uqsub.16b", 1, 1, 5); b._v3(0x6E200C00, "uqadd.16b", 2, 2, 5); b.vand(6, 6, 28)

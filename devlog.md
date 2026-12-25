@@ -1818,3 +1818,32 @@ The banners looked too stiff. All constants of a banner sit in its header, so th
 - **Cost:** none that can be measured at 720p, `-1.0 %` still and `+0.1 %` moving (40 alternating bursts).
 - **Tests:** all scenarios pass but one line: `soak` had its slowest 1 % at `19.7 ms` (16.7 allowed, `12.0` in section 65). Not the banners: run in turns right after, the old ones got `19.0` and `18.2`, the new ones `17.5` and `18.3`. The machine was at 95 °C with a browser open, which is the likely reason but was not tested.
 - Seven shots leave 8 to 10 holes (8 or 9 with the old banners).
+
+## 67. How the Gun Feels, and Three Flaws of Half Shading
+
+**Controls.** The old handling was measured first (`fixed input, 30 / 60 / 200 Hz`), and most of what felt wrong was a number, not a taste.
+
+| | before | now |
+| :-- | :-- | :-- |
+| 12 clicks in a second | 6 shots | 11 to 12 |
+| Gun lag in a 2 rad/s turn, 30 / 60 / 200 Hz | `0.050 / 0.037 / 0.011` | `0.038` at all three |
+| View shake of a grenade, 30 / 60 / 200 Hz | `5 / 7.5 / 27 mrad` | `8 to 11 mrad` |
+| Aim error left after a grenade | up to `10.7 mrad` | `0` |
+| Aiming down the sights, full | `267 to 395 ms` | `167 to 183 ms` |
+
+- **Lost clicks:** a click during the 115 ms between two shots was thrown away. It is remembered now (160 ms, 280 out of a sprint) and the gap is 90 ms. Jumps are remembered for 120 ms.
+- **Frame rate:** gun and sway are springs stepped at 1/240 s or finer; everything that eases uses `1 / e^x` instead of `1 - x`. The shake of a blast is an offset on the view and never touches the aim.
+- **Recoil** also goes sideways, a fifth of the climb stays for the shooter to pull back, crouching takes off 22 %. The crosshair opens exactly as wide as the shots scatter (moving, in the air, after quick shots).
+- **Walking:** steps follow the speed, the gun is lowest when the foot lands, it leans into a strafe, floats in a fall and dips by the speed of the landing. Backwards is 12 % slower. `[` and `]` change the mouse speed.
+- **Reload:** `2.16 s` from empty, `1.86 s` with a round in the chamber (no slide to release). The engine plays clips at their own speed, so both lengths are in the animation file. Magazine and slide sounds sit on the frames where the parts meet; they were 0.1 s early. The rounds count when the magazine is in. Shots used to end 20 mm and reloads to start 107 to 160 mm away from the pose before; all borders are below 1.4 mm now.
+- **Muzzle:** the flash lasts two to three frames at 60 Hz instead of one. The smoke puff was there all along but invisible: 4 cm wide and not where the muzzle is seen (the gun has a longer lens than the hall). Now three puffs leave the barrel, and after a few quick shots it smokes for a second or two.
+
+**Half shading.** Next to a swinging banner at 1080p there were three flaws, all from section 65 and all gone with `--no-half`. The runs repeat bit for bit, so each path could be switched off by itself.
+
+- **Hatching** in the strip a banner uncovers: a hole may keep a history up to 16 levels outside of the colours around it, and the dark cloth was within that of the wall behind. The row above knows better: its pixel in the same column was shaded, and if *its* history did not fit, the hole gets no slack. One 256-byte row buffer per tile.
+- **A dark bar one tile high** where a banner had just left: contact shadows and fog of calm tiles are gathered every other frame, so the first still frame used those with the banner in it, and the holes then faded them out over 30 frames. Now both this frame and the last must be still, for the shadows and for the slack.
+- **A black strip along slow edges:** the same reuse in tiles that moved by less than 8 pixels. Old shadows next to a new edge are black. Reuse is for still tiles only now; it had saved 0.7 % in motion.
+- **First guess, wrong:** that holes weigh their history too much. The picture hardly changed; looking at raw pixels and switching paths off one by one found it.
+- **Against full shading** (720p, five views each): still `33.5 to 34.9 dB` as before, slow turn `35.6 to 36.9 dB` instead of `34.9 to 35.9`.
+- **Cost** (old and new in turns): 720p `-1.6 %` still, `+1.4 %` moving (40 bursts, single fifths differ by up to 9.5 %, so neither is a real difference); 4K `-0.4 %` still, `+0.7 %` moving (15 bursts). The slowest 1 % at 4K moving read `34.2 -> 48.6 ms`; that is about one frame out of 90 and was not followed up. Memory unchanged. The reference pictures of the showroom keep their checksums.
+- **Tests:** new `feel` scenario (sway at 30 and 60 Hz, clicks against shots, time to aim, aim after a blast). `audio` knows that a reload with a round in the chamber has no slide. Every scenario passes, `soak` with its slowest 1 % at `12.0 ms` (section 66 had `19.7 ms` at 95 °C; this run was cooler, which fits heat as the cause but does not prove it).

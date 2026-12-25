@@ -98,6 +98,28 @@ def magazine(g):
 
 
 @test
+def feel(g):
+    """The gun answers the same way at 30 and at 60 frames a second."""
+    g._configure(640, 360); g.run(1.7); r = []
+    for hz in (30, 60):
+        g.hz = hz; g.next_t = 0; g.look_to(0, 0); g.run(.6); sway = 0                      # a steady turn of 2 rad/s
+        for _ in range(hz // 2): g.mouse(2 / hz / .0022, 0); g.step(); sway = max(sway, abs(glob(g, "sway_x")))
+        g.run(.5); g.look_to(0, 0); g.run(.6); a = ammo(g)[0]                              # twelve clicks in a second
+        for i in range(hz):
+            now, was = i * 12 / hz % 1 < .5, (i - 1) * 12 / hz % 1 < .5 and i > 0
+            if now != was: g.button(int(now))
+            g.step()
+        g.button(0); g.run(.3); shots = a - ammo(g)[0]; g.run(.8); g.button(1, 273); t = 0
+        while glob(g, "ads") < 1 and t < hz: g.step(); t += 1
+        g.button(0, 273); g.run(.4); r.append((sway, shots, t / hz)); g.tap("R"); g.run(.2); t = 0
+        while glob(g, "reload_t") > 0 and t < 3 * hz: g.step(); t += 1
+    (s0, n0, a0), (s1, n1, a1) = r
+    check(abs(s1 / s0 - 1) < .06, f"sway in a turn {s0:.4f} / {s1:.4f}"); check(min(n0, n1) >= 11, f"12 clicks in a second -> {n0} / {n1} shots"); check(max(a0, a1) < .22, f"aiming takes {a0*1000:.0f} / {a1*1000:.0f} ms")
+    g.hz = 60; g.next_t = 0; g.walk_to(0, 0); g.look_to(0, .05); g.run(.4); p0 = np.array(g.player()[3:]); g.tap("G"); d = []
+    g.run(3.0, each=lambda g, i: d.append(np.array(g.player()[3:]) - p0)); d = np.abs(np.array(d)) * 1000; check(d.max() > 3 and d[-1].max() < .3, f"a blast shakes the view by {d.max():.1f} mrad and leaves the aim alone ({d[-1].max():.2f})")
+
+
+@test
 def breakables(g):
     """Glass, ceramic, wood, card and lanterns shatter into their own debris; metal keeps its shape and is knocked about."""
     g.run(1.7)
@@ -267,7 +289,9 @@ def audio(g):
     g.run(1.5); check([c for c, _ in g.sink.hello] == [8, 9, 3] and g.sink.err is None, f"connects to the sound server ({g.sink.err or 'protocol ok'})")
     check({13, 14} <= set(voices()) <= {13, 14, 15, 16}, f"hall ambience and music are playing (clips {voices()})"); g.tap("M"); g.run(4); _, quiet = heard(lambda: None, 1)
     g.look_at(0, 1.2, 29.2); q, l = heard(g.click); on = np.argmax(np.abs(q).max(1) > .2) / 48; check(l > quiet + 12 and on < 110, f"a shot is {l-quiet:.0f} dB above the room, heard {on:.0f} ms after the click"); check(np.abs(q).max() < .97, f"no clipping (peak {np.abs(q).max():.2f})")
-    seen = set(); g.run(.6); g.tap("R"); g.run(2.8, each=lambda g, i: seen.update(voices())); check({5, 12, 6} <= seen, f"reload: magazine out, in, slide (clips {sorted(seen)})")
+    seen = set(); g.run(.6); g.tap("R"); g.run(2.8, each=lambda g, i: seen.update(voices())); check({5, 12} <= seen and 6 not in seen, f"reload with a round in the chamber: magazine out, in (clips {sorted(seen)})")
+    for _ in range(15): g.click(); g.run(.14)
+    seen = set(); g.run(2.8, each=lambda g, i: seen.update(voices())); check({5, 12, 6} <= seen, f"from empty: magazine out, in, slide (clips {sorted(seen)})")
     seen = set(); g.click(); g.run(1.6, each=lambda g, i: seen.update(voices())); check({0, 1, 2} <= seen, f"shot, slide and the case ringing on the floor (clips {sorted(seen)})")
     seen = set(); g.run(1.2, "W", each=lambda g, i: seen.update(voices())); check(7 in seen, "footsteps while walking"); g.walk_to(0, 0)
     side = {}

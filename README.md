@@ -248,7 +248,7 @@ objdump -D -b binary -m aarch64 --start-address=0x00b0 --stop-address=0x2bb48 bu
   --ecs assets/pistol_range.ecs --lua assets/range_game.nlua \
   --fx-ultra --res 1280x720 -j 17
 ```
-*Controls: `WASD` move · `Shift` sprint · `Ctrl` crouch · `Space` jump · Mouse look · `Left Click` fire · `Right Click` aim · `R` reload · `G` grenade · `T` push · `V` moon gravity · `M` music · `K` all sound · `X` / `F5` reset the range · `Esc` quit.*
+*Controls: `WASD` move · `Shift` sprint · `Ctrl` crouch · `Space` jump · Mouse look · `Left Click` fire · `Right Click` aim · `R` reload · `G` grenade · `T` push · `V` moon gravity · `M` music · `K` all sound · `[` / `]` mouse speed · `X` / `F5` reset the range · `Esc` quit.*
 > **Note on the textures:** the range's virtual texture is 112 MB and GitHub refuses files over 100 MiB, so it ships in two parts of 57 and 55 MB: `assets/pistol_range.n3vt` and `assets/pistol_range.n3vt.2`. Keep them side by side and pass only the first to `--tex`; the engine opens the second by itself. Nothing to join or unpack.
 
 *15-round magazine and 60 in reserve; walk back to the firing line with an empty gun and pull the trigger to restock.*

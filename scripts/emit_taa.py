@@ -12,7 +12,7 @@ Frame on the stack: three planes of 128 bytes x 91 rows, then a row each of mini
 import emit_half as HALF
 PS, ROWS, B = 128, 91, 13                                                  # plane stride, rows, border
 L0 = 13 * PS + 16; PL = PS * ROWS; H0, V0 = L0 + PL, L0 + 2 * PL             # texel (0, 0) of the three planes
-MN = 3 * PL; MX, CU = MN + 256, MN + 528; FRAME = MN + 1024                 # one pixel more on either side of CU
+MN = 3 * PL; MX, CU = MN + 256, MN + 528; ST = MN + 800; FRAME = MN + 1072                 # one pixel more on either side of CU
 STEPS = (1, 2, 3, 4, 6, 8, 12)
 
 
@@ -51,13 +51,14 @@ def emit_moving(b, e, P):
     b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "p5m_hv", w=True)
     def WIDE():
         b.add_imm(0, 5, CU - MN - 4); b.emit(0x4D40C800 | 0 << 5 | 7, "ld1r {v7.4s}, [x0]"); b.add_imm(0, 0, 20); b.emit(0x4D40C800 | 0 << 5 | 8, "ld1r {v8.4s}, [x0]")
-        mx(9, 7, 8); mn(10, 7, 8); HALF.orn(b, 9, 9, 17); b.vand(10, 10, 17); mn(1, 1, 9); mx(2, 2, 10); movb(9, HALF.SLACK); b.vand(9, 9, 17); b.add_imm(0, 27, e["ST_HALF_SLACK"]); b.emit(0x4D40C800 | 0 << 5 | 10, "ld1r {v10.4s}, [x0]"); b.vand(9, 9, 10); v3(0x6E202C00, "uqsub.16b", 1, 1, 9); uqadd(2, 2, 9)
+        mx(9, 7, 8); mn(10, 7, 8); HALF.orn(b, 9, 9, 17); b.vand(10, 10, 17); mn(1, 1, 9); mx(2, 2, 10); movb(9, HALF.SLACK); b.ldr_q(11, 5, ST - MN); b.vbic(9, 9, 11); b.vand(9, 9, 17); b.add_imm(0, 27, e["ST_HALF_SLACK"]); b.emit(0x4D40C800 | 0 << 5 | 10, "ld1r {v10.4s}, [x0]"); b.vand(9, 9, 10); v3(0x6E202C00, "uqsub.16b", 1, 1, 9); uqadd(2, 2, 9)
         # a hole has a second guess, the pixels left and right of it, if those are closer to each other than to the first. What was there before decides which one is meant: a thin line may run either way
         rh(9, 7, 8); movb(12, 1)
         for d, p, q in ((10, 9, 0), (11, 7, 8), (13, 0, 3), (14, 9, 3)): abd(15, p, q); movi0(d); udot(d, 15, 12)
         b.vcmhi_4s(13, 13, 14); b.vcmhi_4s(10, 10, 11); b.vand(13, 13, 10); b.vand(13, 13, 17)
         u(0x3CDF0000 | 1 << 5 | 15, "ldur q15, [x1, #-16]"); b.vshl_4s(15, 15, 31); b.vsshr_4s(15, 15, 31); b.vbic(13, 13, 15); b.vbit(0, 9, 13); b.vorr(15, 15, 13)      # v15 = the colour may be used like a shaded one: marked by the shading phase, or just found
     # ---- rows
+    b.add_imm(4, 31, 0); b.mov_imm32(0, ST); b.add_reg(4, 4, 0); movi0(0); [b.stp_q(0, 0, 4, 32 * k) for k in range(8)]
     b.movz(7, 0, w=True); b.label("p5m_y")
     b.add_reg(8, 28, 7, w=True); b.sub_imm(0, 8, 1, w=True); b.cmp_imm(0, 0, w=True); b.csel(0, 31, 0, 11, w=True); b.mul(10, 0, 13); b.add_imm(0, 8, 1, w=True); b.sub_imm(1, 15, 1, w=True); b.cmp_reg(0, 1, w=True); b.csel(0, 1, 0, 12, w=True); b.mul(29, 0, 13)
     b.mul(16, 8, 13); b.add_reg(16, 16, 26, lsl=2); b.movz(9, 0, w=True)
@@ -139,7 +140,7 @@ def emit_moving(b, e, P):
     for v in (0, 2): u(0x6F181400 | v << 5 | v, f"usra v{v}.8h, v{v}.8h, #8")
     rshrn(3, 0, 0); rshrn(3, 2, 1)                                          # v3 = history
     b.ldr_q(0, 5, CU - MN); b.ldr_q(1, 5, 0); b.ldr_q(2, 5, MX - MN); WIDE(); b.add_imm(5, 5, 16); b.vbit(3, 0, 19); mx(4, 3, 1); mn(4, 4, 2)
-    abd(3, 3, 4); movb(5, 5); b.vcmhi_16b(3, 3, 5); b.vcmtst_4s(3, 3, 3)       # far outside the neighbourhood: it shows something that has moved on
+    abd(3, 3, 4); movb(5, 5); b.vcmhi_16b(3, 3, 5); b.vcmtst_4s(3, 3, 3); b.str_q(3, 5, ST - MN - 16)       # far outside the neighbourhood: it shows something that has moved on
     movb(6, 16); b.vand(6, 6, 18); movb(5, 32); add8(5, 5, 6); movb(7, 20); b.vand(7, 7, 18); movb(6, 52); add8(6, 6, 7); b.vbit(5, 6, 20); movb(6, 128); b.vbit(5, 6, 3); b.vbic(7, 17, 3); b.vbic(7, 7, 15); b.vbit(0, 4, 7); eor(17, 17, 18);          # a hole keeps its history, unless that is far off or an outline passes
     movi0(6); sub8(6, 6, 5)
     umull(1, 0, 5, 0); umull(2, 0, 5, 1); umlal(1, 4, 6, 0); umlal(2, 4, 6, 1); rshrn(0, 1, 0); rshrn(0, 2, 1)

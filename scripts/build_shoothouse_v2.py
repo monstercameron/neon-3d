@@ -895,7 +895,7 @@ print(f"Viewmodel P320 + Arms: {n_vm_verts} verts, {len(vm_faces)} tris")
 # ==============================================================================
 # 3) Sample 5 Real FPS Skeletal Animation Clips: 0=Idle, 1=Walk, 2=Run, 3=Fire, 4=Reload
 # ==============================================================================
-def sample_anim_frame(anim_idx, t, pinned={}):
+def sample_local(anim_idx, t, pinned={}):
     anim = g["animations"][anim_idx]
     nt, nr, ns = list(base_t), list(base_r), list(base_s)
     for ch in anim["channels"]:
@@ -924,7 +924,12 @@ def sample_anim_frame(anim_idx, t, pinned={}):
         for ch in g["animations"][src]["channels"]:
             if ch["target"]["node"] == nid:
                 v = read_acc(g["animations"][src]["samplers"][ch["sampler"]]["output"])[0]; {"translation": nt, "rotation": nr, "scale": ns}[ch["target"]["path"]][nid] = v
-    return eval_world_mats(nt, nr, ns)
+    return nt, nr, ns
+def sample_anim_frame(anim_idx, t, pinned={}): return eval_world_mats(*sample_local(anim_idx, t, pinned))
+def blend(a, b, k):
+    """Between two poses joint by joint, each in its parent's frame, so that hands and fingers keep their size on the way."""
+    k = min(1.0, max(0.0, k)); k = k * k * (3 - 2 * k)
+    return [vec3_lerp(p, q, k) for p, q in zip(a[0], b[0])], [quat_slerp(p, q, k) for p, q in zip(a[1], b[1])], [vec3_lerp(p, q, k) for p, q in zip(a[2], b[2])]
 
 w_idle = sample_anim_frame(4, 0.0)
 idle_jmats = [mat4_mul(w_idle[all_joints[oj]], all_ibms[oj]) for oj in active_orig]
@@ -939,23 +944,28 @@ def add_loop(nf, fps, ov):
     for i in range(nf): all_frames.append(apply_vm_overlay(idle_jmats, ov(i / nf * 2.0 * math.pi)))
     clip_meta.append((st, nf, fps, 0))
 SLIDE, BARREL = (next(i for i, n in enumerate(g['nodes']) if n.get('name') == nm) for nm in ('j_slide_07', 'j_barrel_06'))
-def add_clip(anim, t0, t1, nf, fps, closed=False):
+REST, HELD = sample_local(4, 0.0), sample_local(3, 1.499)                                    # at rest; empty, slide locked back
+def add_clip(anim, t0, t1, nf, fps, closed=False, head=None, tail=None, stop=9.):
+    """head / tail = (pose, frames): the clip grows out of that pose and ends in it, so nothing jumps where clips meet. stop = the source clip holds from here on"""
     st = len(all_frames)
     for i in range(nf):
-        w = sample_anim_frame(anim, t0 + (i / max(1, nf - 1)) * (t1 - t0), {SLIDE: 4, BARREL: 4} if closed else {})
+        q = sample_local(anim, min(stop, t0 + (i / max(1, nf - 1)) * (t1 - t0)), {SLIDE: 4, BARREL: 4} if closed else {})
+        if head: q = blend(head[0], q, i / head[1])
+        if tail: q = blend(q, tail[0], (i - (nf - 1 - tail[1])) / tail[1])
+        w = eval_world_mats(*q)
         all_frames.append(apply_vm_overlay([mat4_mul(w[all_joints[oj]], all_ibms[oj]) for oj in active_orig], mat4_id()))
     clip_meta.append((st, nf, fps, 0))
 sn, cs = math.sin, math.cos
 add_loop(30, 15.0, lambda p: mat4_rot_xyz(.0008*sn(p), .0006*cs(p), .0004*sn(p), .0003*cs(p), .0006*sn(p), 0.0))                              # 0 idle (breathing; Lua adds sway)
 add_loop(36, 60.0, lambda p: mat4_rot_xyz(.018*sn(2*p), .022*sn(p), -.028*sn(p), .024*sn(p), -.022*abs(sn(p)) + .008, -.012*cs(2*p)))   # 1 walk
 add_loop(30, 60.0, lambda p: mat4_rot_xyz(-.18 + .045*sn(2*p), -.34 + .055*sn(p), .24 + .06*sn(p), -.06 + .042*sn(p), -.095 + .035*cs(2*p), -.04 + .02*sn(p)))  # 2 run
-add_clip(1, 0.0, .46, 28, 60.0)        # 3 fire A
-add_clip(5, 0.0, 3.1667, 95, 36.0)     # 4 reload (slide locked back -> release)
-add_clip(2, 0.0, .46, 28, 60.0)        # 5 fire B
-add_clip(3, 0.0, .46, 28, 60.0)        # 6 last round: slide locks open
+add_clip(1, 0.0, .46, 28, 60.0, tail=(REST, 16))        # 3 fire A
+add_clip(5, 0.0, 2.68, 81, 37.0, head=(HELD, 7), tail=(REST, 13))     # 4 reload (slide locked back -> release)
+add_clip(2, 0.0, .46, 28, 60.0, tail=(REST, 16))        # 5 fire B
+add_clip(3, 0.0, .46, 28, 60.0, tail=(HELD, 16))        # 6 last round: slide locks open
 add_clip(0, 0.0, 1.625, 49, 30.0)      # 7 draw
 add_clip(3, 1.499, 1.499, 1, 1.0)      # 8 empty hold (slide open)
-add_clip(5, 0.0, 3.1667, 95, 36.0, True)  # 9 tactical reload: a round is still chambered, so the slide stays shut
+add_clip(5, 0.0, 2.32, 70, 37.0, True, head=(REST, 7), tail=(REST, 17), stop=1.80)  # 9 tactical reload: a round is still chambered, so the slide stays shut and the hand goes straight back to the grip
 # Iron-sight alignment for ADS: measured on the skinned idle pose, exported so Lua can place the real sights on the crosshair.
 def skinned(jm):
     J = np.array(jm).reshape(-1, 4, 4); P = np.c_[np.array(vm_pos), np.ones(len(vm_pos))]; sk = np.array(vm_skin); wt = sk[:, 4:] / 255.0

@@ -2,7 +2,7 @@
 -- The engine supplies physics, rays, drawing primitives and input; every rule and reaction below is Lua.
 --
 -- Controls: WASD move, Shift sprint, Ctrl crouch, Space jump, Left mouse fire, Right mouse aim, R reload,
---           G grenade, T push, V moon gravity, X / F5 reset the range, M music, K all sound.
+--           G grenade, T push, V moon gravity, X / F5 reset the range, M music, K all sound, [ ] mouse speed.
 -- Entity kinds are authored by scripts/build_shoothouse_v2.py in mask bits 10..15:
 --   1-4 bottle (green amber blue clear)  5 vase  6 terracotta  7 can  8 propane  9 drum  10 wood crate  11 ammo crate
 --   12 cardboard  13 cone  14 rack plate  15 gong  16 swinging bullseye  17 chain  18 rail target  19 trolley
@@ -63,9 +63,14 @@ mag = 15
 reserve = 60
 fire_cd = 0
 trigger = 0
+want_shot = 0      -- a pull of the trigger that could not fire yet waits this long (s)
+want_jump = 0
+bloom = 0          -- rapid fire opens the group (rad)
+spread = 0
 reload_t = 0
-reload_len = 2.64
+reload_len = 2.16
 reload_done = 0
+rel_empty = 0
 alt_fire = 0
 moon = 0
 grav = 9.81
@@ -75,17 +80,35 @@ bl_next = 0
 ads = 0
 focus = 0.1
 ads_key = 0
+-- recoil of the view: t = where it is going, s = what stays, o = what the view has taken so far
 kick_t = 0
+kick_s = 0
 kick_o = 0
+kyaw_t = 0
+kyaw_s = 0
+kyaw_o = 0
+-- springs of the gun and arms, position and velocity: back / up / roll / height, and the lag behind the view
 gun_z = 0
+gun_zv = 0
 gun_p = 0
+gun_pv = 0
 gun_r = 0
+gun_rv = 0
+gun_y = 0
+gun_yv = 0
 sway_x = 0
+sway_xv = 0
 sway_y = 0
+sway_yv = 0
+lean = 0
+fall_v = 0
+ads_t = 0
+shk_x = 0
+shk_y = 0
+mouse_k = 1
 bob = 0
 bob_a = 0
 run_a = 0
-land = 0
 was_ground = 1
 last_yaw = 0
 last_pitch = 0
@@ -113,6 +136,8 @@ lamp_r = 1
 lamp_t = 1
 ex_n = 0
 clack_t = 0
+heat = 0
+wisp_t = 0
 rel_stage = 0
 music = 1
 music_on = 1
@@ -134,8 +159,13 @@ function clamp(v, a, b)
     return math.max(a, math.min(b, v))
 end
 
+-- what is left of 1 after decaying at rate * dt = x: exp(-x) to 1 % up to x = 1, and never negative. The same second takes the same time at any frame rate
+function fade(x)
+    return 1 / (1 + x * (1 + x * (0.5 + x * (0.1667 + x * 0.0417))))
+end
+
 function approach(v, target, rate)
-    return v + (target - v) * math.min(1, rate)
+    return target + (v - target) * fade(rate)
 end
 
 -- rotate (x, y, z) by quaternion (a, b, c, d) into rx, ry, rz
@@ -197,6 +227,33 @@ end
 function boom(x, y, z, size)
     cue(28, x, y, z, 2.6 * size, 1.12 - size * 0.12, 0.05)
     music = music * 0.25
+end
+
+-- rx, ry, rz = where the muzzle is seen, d metres ahead. The gun has a longer lens than the hall, so this is not where its model says
+function muzzle(d)
+    local x, y, z = fps.get_pos()
+    local fx_, fy_, fz_ = fps.get_forward()
+    local yaw = fps.get_look()
+    local sy = math.sin(yaw)
+    local cy = math.cos(yaw)
+    local a = 0.180 * d * (1 - ads)
+    local b = d * (0.045 + 0.090 * (1 - ads))
+    rx = x + fx_ * d + cy * a + fy_ * sy * b
+    ry = y + fy_ * d - math.sqrt(math.max(0, 1 - fy_ * fy_)) * b
+    rz = z + fz_ * d - sy * a + fy_ * cy * b
+end
+
+-- after a few quick shots the barrel smokes for a second or two
+function step_barrel(dt)
+    heat = math.max(0, heat - dt * 1.3)
+    wisp_t = wisp_t - dt
+    if wisp_t > 0 or heat < 0.4 then return end
+    wisp_t = 0.040
+    muzzle(0.95)
+    local i = part(10, rx, ry, rz, 0.80, 0.018)
+    pvel(i, rnd() * 0.05 + mvx * 0.6, 0.16, rnd() * 0.05 + mvz * 0.6)
+    pcol(i, 0.60, 0.60, 0.60)
+    lm[i] = 0.80 + 0.9 / (0.6 + heat)
 end
 
 function update_sound(dt)
@@ -433,6 +490,12 @@ function step_particles(dt)
                 u = u * d
                 v = v * d + dt * 0.35
                 w = w * d
+            elseif k == 10 then
+                -- powder smoke: the air stops it at once, then it rises and curls
+                local d = fade(dt * 6.5)
+                u = u * d + math.sin(l * 7 + i) * dt * 0.45
+                v = v * d + dt * 0.85
+                w = w * d + math.cos(l * 6 + i) * dt * 0.45
             elseif k == 8 then
                 -- a flake is nearly all air drag: it stops at once, then sinks at about 0.8 m/s and sways
                 local d = 1 - math.min(1, dt * 9)
@@ -451,7 +514,7 @@ function step_particles(dt)
             x = x + u * dt
             y = y + v * dt
             z = z + w * dt
-            if y < -1.245 and k ~= 2 and k ~= 9 then
+            if y < -1.245 and k ~= 2 and k ~= 9 and k ~= 10 then
                 y = -1.243
                 if k == 3 then
                     lf[i] = 0
@@ -502,6 +565,8 @@ function step_particles(dt)
                 fx.add(3, x - math.cos(a) * s, y - q * 0.6, z, x + math.cos(a) * s, y + q * 0.6, z, s * 0.35 + q * 0.5, r, g, b, math.min(1, t * 4))
             elseif k == 9 then
                 fx.add(1, x, y, z, x, y, z, s * (3.4 - 2.6 * t), r, g, b, t * 0.70)
+            elseif k == 10 then
+                fx.add(1, x, y, z, x, y, z, s * (4.2 - 3.2 * t), r, g, b, t * 0.36)
             elseif k == 6 then
                 fx.add(0, x, y, z, x, y + s * 0.4, z, s * (1.7 - t), 1.25 * t, 0.66 * t * (0.3 + 0.7 * t), 0.14 * t * t * t, 1)
             else
@@ -1179,18 +1244,31 @@ shot_z = 0
 
 function start_reload()
     if reload_t > 0 or mag >= 15 or reserve <= 0 then return end
+    -- as long as the two clips: an empty gun also needs its slide released
+    if mag == 0 then
+        reload_len = 2.16
+        rel_empty = 1
+        fps.play_action(4, reload_len)
+    else
+        reload_len = 1.86
+        rel_empty = 0
+        fps.play_action(9, reload_len)
+    end
     reload_t = reload_len
     reload_done = 0
     rel_stage = 0
-    if mag == 0 then
-        fps.play_action(4, reload_len)
-    else
-        fps.play_action(9, reload_len)
-    end
+    want_shot = 0
 end
 
 function fire()
-    if reload_t > 0 or fire_cd > 0 then return end
+    -- a full magazine in the gun: the first shot cuts the end of the reload short
+    if reload_t > 0 and mag > 0 and reload_done == 1 and reload_t < 0.16 then
+        reload_t = 0
+        hud.set_reload(0)
+    end
+    -- not ready: between two shots, reloading, or the gun still held low from a sprint. The pull is remembered for a moment
+    if reload_t > 0 or fire_cd > 0 or run_a > 0.35 then return end
+    want_shot = 0
     if mag <= 0 then
         audio.play(26, 0.5, 0.55, 1.0)
         start_reload()
@@ -1199,9 +1277,9 @@ function fire()
     audio.play(0, 0.82, 0.90, 0.97 + math.random() * 0.06)
     clack_t = 0.03
     mag = mag - 1
-    fire_cd = 0.115
+    fire_cd = 0.090
     if running == 0 then running = 1 end
-    fps.trigger_muzzle(0.050)
+    fps.trigger_muzzle(0.070)
     if mag == 0 then
         fps.play_action(6, 0.46)
     else
@@ -1214,9 +1292,10 @@ function fire()
     local yaw, pitch = fps.get_look()
     local sy = math.sin(yaw)
     local cy = math.cos(yaw)
-    local spread = (0.0095 + math.sqrt(mvx * mvx + mvz * mvz) * 0.0025) * (1 - ads) + 0.0012
-    local a = rnd() * spread
-    local b = rnd() * spread
+    -- evenly over a disc of the size the crosshair shows
+    local a = math.random() * 6.2831853
+    local b = spread * math.sqrt(math.random())
+    a, b = b * math.cos(a), b * math.sin(a)
     local dx = fx_ + cy * a
     local dy = fy_ + b
     local dz = fz_ - sy * a
@@ -1228,19 +1307,34 @@ function fire()
     shot_y = dy
     shot_z = dz
 
-    kick_t = kick_t + 0.021 - ads * 0.006
-    gun_z = gun_z - 0.030
-    gun_p = gun_p + 0.055 - ads * 0.028
-    gun_r = gun_r + rnd() * 0.03
+    -- the view climbs, a little to either side but more to the right; a fifth of it stays and is the shooter's to pull back
+    local hold = 1 - 0.22 * fps.is_key_down(11)
+    local up = (0.0235 - ads * 0.0065) * hold * (0.90 + math.random() * 0.20)
+    local rt = (rnd() * 0.0052 + 0.0016) * (1 - ads * 0.35) * hold
+    kick_t = kick_t + up
+    kick_s = kick_s + up * 0.20
+    kyaw_t = kyaw_t + rt
+    kyaw_s = kyaw_s + rt * 0.35
+    bloom = math.min(0.014, bloom + 0.0042 * hold)
+    -- the hands: half of the blow at once, the rest as speed for the springs
+    gun_z = gun_z - 0.016
+    gun_zv = gun_zv - 0.75
+    gun_p = gun_p + 0.026 - ads * 0.013
+    gun_pv = gun_pv + 1.55 - ads * 0.85
+    gun_rv = gun_rv + rnd() * 0.75 + 0.20
 
     -- muzzle smoke and the ejected case
     local side = 0.155 * (1 - ads)
-    local mx = ox + fx_ * 0.95 + cy * side
     local my = oy + fy_ * 0.95 - 0.14 * (1 - ads) - 0.02
-    local mz = oz + fz_ * 0.95 - sy * side
-    local i = part(2, mx, my, mz, 0.55, 0.045)
-    pvel(i, fx_ * 1.2, 0.3, fz_ * 1.2)
-    pcol(i, 0.42, 0.42, 0.42)
+    muzzle(0.95)
+    for j = 0, 2 do
+        local i = part(10, rx, ry, rz, 0.45 + j * 0.15, 0.080 - j * 0.012)
+        local v = 4.6 - j * 1.7
+        pvel(i, fx_ * v + rnd() * 0.35 + mvx, fy_ * v + 0.15 + rnd() * 0.25, fz_ * v + rnd() * 0.35 + mvz)
+        pcol(i, 0.60, 0.58, 0.55)
+    end
+    heat = math.min(6, heat + 1)
+    wisp_t = 0.16
     -- the spent case leaves the port to the right and a little back, spinning; from here on it is an ordinary rigid body
     local q = 1.7 + math.random() * 0.8
     local c = piece(48, ox + fx_ * 0.56 + cy * (side + 0.03), my + 0.04, oz + fz_ * 0.56 - sy * (side + 0.03), cy * q - fx_ * 0.5 + mvx, 1.9 + math.random() * 0.7, 0 - sy * q - fz_ * 0.5 + mvz, 34)
@@ -1432,22 +1526,49 @@ function step_bullets(dt)
 end
 
 ------------------------------------------------------------------------------------------------ player, weapon feel
+-- damped spring towards 0, or towards a target, in steps of at most 1/240 s: w = how fast (rad/s), z = damping (1 = no overshoot)
+function springs(dt, tx, ty)
+    local n = math.max(1, math.floor(dt * 240 + 0.999))
+    local h = dt / n
+    for i = 1, n do
+        gun_zv = gun_zv - (gun_z * 784 + gun_zv * 44.8) * h
+        gun_z = gun_z + gun_zv * h
+        gun_pv = gun_pv - (gun_p * 625 + gun_pv * 31.0) * h
+        gun_p = gun_p + gun_pv * h
+        gun_rv = gun_rv - (gun_r * 400 + gun_rv * 20.0) * h
+        gun_r = gun_r + gun_rv * h
+        gun_yv = gun_yv - (gun_y * 196 + gun_yv * 16.0) * h
+        gun_y = gun_y + gun_yv * h
+        sway_xv = sway_xv + ((tx - sway_x) * 225 - sway_xv * 21.0) * h
+        sway_x = sway_x + sway_xv * h
+        sway_yv = sway_yv + ((ty - sway_y) * 225 - sway_yv * 21.0) * h
+        sway_y = sway_y + sway_yv * h
+    end
+end
+
 function update_player(dt)
     local yaw, pitch = fps.get_look()
-    -- finer mouse control while aiming
-    local k = 1 - ads * 0.42
-    local dyaw = yaw - last_yaw
-    local dpitch = pitch - last_pitch
+    -- the shake of the last frame was never part of the aim
+    yaw = yaw - shk_x
+    pitch = pitch - shk_y
+    -- aiming: the mouse moves the view as far as the magnified picture asks for, and a little finer
+    local k = 1 - ads * 0.36
+    local dyaw = (yaw - last_yaw) * mouse_k
+    local dpitch = (pitch - last_pitch) * mouse_k
     yaw = last_yaw + dyaw * k
     pitch = last_pitch + dpitch * k
     yaw = yaw + (fps.is_key_down(13) - fps.is_key_down(12)) * 2.1 * dt * k
     pitch = pitch + (fps.is_key_down(15) - fps.is_key_down(14)) * 1.5 * dt * k
 
     -- recoil climbs fast and settles most of the way back
-    kick_t = kick_t * math.max(0, 1 - dt * 9)
-    local o = approach(kick_o, kick_t, dt * 34)
+    kick_t = approach(kick_t, kick_s, dt * 8.5)
+    kyaw_t = approach(kyaw_t, kyaw_s, dt * 8.5)
+    local o = approach(kick_o, kick_t, dt * 42)
     pitch = pitch - (o - kick_o)
     kick_o = o
+    o = approach(kyaw_o, kyaw_t, dt * 42)
+    yaw = yaw + (o - kyaw_o)
+    kyaw_o = o
     pitch = clamp(pitch, -1.25, 1.25)
 
     local fwd = fps.is_key_down(2) - fps.is_key_down(3)
@@ -1461,13 +1582,17 @@ function update_player(dt)
         spd = 5.9
     end
     spd = spd * (1 - ads * 0.45)
+    if fwd < 0 then spd = spd * 0.88 end
     if fwd ~= 0 and strafe ~= 0 then spd = spd * 0.7071 end
+    if want_shot > 0 or fire_cd > 0 then sprint = 0 end
     local sy = math.sin(yaw)
     local cy = math.cos(yaw)
     local tx = (fwd * sy + strafe * cy) * spd
     local tz = (fwd * cy - strafe * sy) * spd
-    local r = dt * 13
-    if fps.is_grounded() == 0 then r = dt * 3 end
+    -- off at once, a little longer to a stop; hardly any say in the air
+    local r = dt * 14
+    if fwd == 0 and strafe == 0 then r = dt * 11 end
+    if fps.is_grounded() == 0 then r = dt * 2.5 end
     mvx = approach(mvx, tx, r)
     mvz = approach(mvz, tz, r)
     local ax, ay, az = fps.get_pos()
@@ -1477,16 +1602,31 @@ function update_player(dt)
     local real = math.sqrt((x - ax) * (x - ax) + (z - az) * (z - az)) / math.max(dt, 0.001)
     local g = fps.is_grounded()
     if g == 1 and was_ground == 0 then
-        land = 1
-        if time_now > 1 then audio.play(11, 0.48, 0.48, 1.0) end
+        -- the harder the landing, the deeper the arms dip
+        local hard = clamp(fall_v / 4.4, 0.15, 1.6)
+        gun_yv = gun_yv - 0.95 * hard
+        gun_pv = gun_pv - 0.90 * hard
+        if time_now > 1 then audio.play(11, 0.30 + 0.20 * hard, 0.30 + 0.20 * hard, 1.06 - 0.06 * hard) end
     end
     was_ground = g
-    land = land * math.max(0, 1 - dt * 7)
+    if g == 1 then
+        fall_v = 0
+    else
+        fall_v = approach(fall_v, (ay - y) / math.max(dt, 0.001), dt * 30)
+    end
+    -- a jump asked for just before touching down counts
+    want_jump = math.max(0, want_jump - dt)
+    if want_jump > 0 and g == 1 then
+        want_jump = 0
+        fps.jump(4.4 + 0.2 * moon)
+        gun_yv = gun_yv - 0.35
+    end
 
     local moving = clamp(real / 3.3, 0, 1.8)
     if g == 0 then moving = 0 end
     local foot = math.floor(bob / 3.14159265)
-    bob = bob + dt * (6.2 + moving * 2.4)
+    -- steps get longer and quicker with speed: 1.05 m at a walk, 1.45 m at a sprint
+    bob = bob + dt * (6.3 + moving * 3.6)
     if moving > 0.15 and math.floor(bob / 3.14159265) ~= foot then
         -- a boot comes down twice per sway of the gun, left and right in turn; softer when crouched
         local v = 0.10 + 0.13 * moving
@@ -1497,33 +1637,38 @@ function update_player(dt)
     if bob > 628.3185 then bob = bob - 628.3185 end
     bob_a = approach(bob_a, moving, dt * 8)
     local running_now = 0
-    if spd > 4 and real > 4 and fire_cd <= 0 then running_now = 1 end
-    run_a = approach(run_a, running_now, dt * 9)
+    if spd > 4 and real > 4 and sprint == 1 then running_now = 1 end
+    run_a = approach(run_a, running_now, dt * (17 - 8 * running_now))
 
     local want = ads_key
-    if reload_t > 0 or run_a > 0.5 then want = 0 end
-    ads = approach(ads, want, dt * 15)
-    if want == 0 and ads < 0.002 then ads = 0 end
-    if want == 1 and ads > 0.998 then ads = 1 end
+    if reload_t > 0.12 or run_a > 0.5 then want = 0 end
+    -- up in 0.19 s, down in 0.15 s, starting and ending softly
+    if want == 1 then
+        ads_t = math.min(1, ads_t + dt / 0.19)
+    else
+        ads_t = math.max(0, ads_t - dt / 0.15)
+    end
+    ads = ads_t * ads_t * (3 - 2 * ads_t)
 
-    sway_x = approach(sway_x, clamp(dyaw * 1.1, -0.05, 0.05), dt * 11)
-    sway_y = approach(sway_y, clamp(dpitch * 1.1, -0.05, 0.05), dt * 11)
-    gun_z = gun_z * math.max(0, 1 - dt * 13)
-    gun_p = gun_p * math.max(0, 1 - dt * 12)
-    gun_r = gun_r * math.max(0, 1 - dt * 12)
+    -- the gun lags behind the view by its turning speed (rad/s), tilts into a sidestep and floats in a fall
+    local per = 0.0183 / math.max(dt, 0.001)
+    springs(dt, clamp(dyaw * k * per, -0.05, 0.05), clamp(dpitch * k * per, -0.05, 0.05))
+    lean = approach(lean, clamp((mvx * cy - mvz * sy) / 3.3, -1, 1), dt * 8)
+    local float_ = clamp(fall_v, -4, 5) * 0.0042
 
     -- viewmodel: hip pose blended to the measured iron-sight pose, then bob, sway, recoil, sprint
     local h = 1 - ads
     local loose = h * 0.9 + 0.10
     local s1 = math.sin(bob)
-    local s2 = math.sin(bob * 2)
-    local breathe = math.sin(time_now * 1.7)
-    local vx_ = -0.12205 * ads + s1 * 0.011 * bob_a * loose - sway_x * 0.45 * loose - run_a * 0.05
-    local vy_ = 0.14275 * ads + s2 * 0.007 * bob_a * loose + sway_y * 0.35 * loose + breathe * 0.0032 * h - land * 0.035 - run_a * 0.075
+    local s2 = math.cos(bob * 2)
+    local breathe = math.sin(time_now * 1.7) + 0.35 * math.sin(time_now * 0.73 + 1)
+    -- the gun is lowest when a boot comes down
+    local vx_ = -0.12205 * ads + s1 * 0.011 * bob_a * loose - sway_x * 0.45 * loose - run_a * 0.05 - lean * 0.006 * h
+    local vy_ = 0.14275 * ads - s2 * 0.007 * bob_a * loose + sway_y * 0.35 * loose + breathe * 0.0030 * h + gun_y * (0.35 + 0.65 * h) + float_ * h - run_a * 0.075
     local vz_ = -0.10 * ads + gun_z * (0.6 + 0.4 * h)
-    local vp = -0.00168 * ads + breathe * 0.004 * h - gun_p + sway_y * 0.7 * loose - run_a * 0.16 + land * 0.05
+    local vp = -0.00168 * ads + breathe * 0.0036 * h - gun_p + sway_y * 0.7 * loose - run_a * 0.16
     local vw = 0.00166 * ads + sway_x * 0.8 * loose - run_a * 0.42
-    local vr = -0.17463 * ads + sway_x * 1.6 * loose + s1 * 0.012 * bob_a * loose + gun_r * h + run_a * 0.26
+    local vr = -0.17463 * ads + sway_x * 1.6 * loose + s1 * 0.012 * bob_a * loose + gun_r * (0.25 + 0.75 * h) + run_a * 0.26 - lean * 0.040 * h
     fps.set_viewmodel(vx_, vy_, vz_, vp, vw, vr)
     fps.set_zoom(1 + ads * 0.38)
     -- aiming: focus follows whatever the sights rest on, hands and rear sight go soft
@@ -1540,39 +1685,50 @@ function update_player(dt)
 
     last_yaw = yaw
     last_pitch = pitch
+    -- a blast shakes the view about the aim and leaves it where it was
+    shk_x = 0
+    shk_y = 0
     if shake > 0.01 then
-        shake = shake * math.max(0, 1 - dt * 6)
-        yaw = yaw + math.sin(time_now * 71) * 0.012 * shake
-        pitch = pitch + math.sin(time_now * 83 + 1) * 0.012 * shake
+        shake = shake * fade(dt * 6)
+        shk_x = (math.sin(time_now * 71) + 0.5 * math.sin(time_now * 39)) * 0.010 * shake
+        shk_y = (math.sin(time_now * 83 + 1) + 0.5 * math.sin(time_now * 47 + 2)) * 0.010 * shake
     end
-    fps.set_look(yaw, pitch)
-    last_yaw = yaw
-    last_pitch = pitch
+    fps.set_look(yaw + shk_x, pitch + shk_y)
 
-    local gap = 5 + bob_a * 5 + math.min(10, kick_t * 260)
+    -- where a bullet may go (rad), and the crosshair that says so (468 px per rad at 720p)
+    bloom = bloom * fade(dt * 5.5)
+    spread = (0.0075 + math.sqrt(mvx * mvx + mvz * mvz) * 0.0026 + (1 - g) * 0.018 + bloom) * (1 - ads) + 0.0010 + bloom * 0.12
+    if crouch == 1 then spread = spread * 0.72 end
+    local gap = 1.5 + spread * 468
     hud.crosshair((1 - ads) * (1 - run_a) * 0.92, gap)
 end
 
 function update_weapon(dt)
-    if fire_cd > 0 then fire_cd = math.max(0, fire_cd - dt) end
+    fire_cd = math.max(0, fire_cd - dt)
+    if want_shot > 0 then
+        want_shot = want_shot - dt
+        if want_shot > 0 then fire() end
+    end
     if reload_t > 0 then
         reload_t = reload_t - dt
         local p = 1 - reload_t / reload_len
         hud.set_reload(clamp(p, 0.001, 1))
-        if p > 0.72 and reload_done == 0 then
+        local t = reload_len - reload_t
+        -- the rounds count once the magazine is seated, in an empty gun once the slide has gone home
+        if t > 1.37 + 0.45 * rel_empty and reload_done == 0 then
             reload_done = 1
             local need = math.min(15 - mag, reserve)
             mag = mag + need
             reserve = reserve - need
         end
-        -- hands: magazine out, magazine in, slide racked (times read off the animation)
-        if rel_stage == 0 and p > 0.13 then
+        -- hands: magazine out, magazine in, slide racked (seconds into the clip at which the parts move)
+        if rel_stage == 0 and t > 0.45 then
             rel_stage = 1
             audio.play(5, 0.55, 0.50, 1.0)
-        elseif rel_stage == 1 and p > 0.50 then
+        elseif rel_stage == 1 and t > 1.31 then
             rel_stage = 2
             audio.play(12, 0.66, 0.60, 1.0)
-        elseif rel_stage == 2 and p > 0.64 then
+        elseif rel_stage == 2 and t > 1.77 and rel_empty == 1 then
             rel_stage = 3
             audio.play(6, 0.62, 0.72, 1.0)
         end
@@ -2041,7 +2197,13 @@ function reset_run()
     hit_a = 0
     shake = 0
     kick_t = 0
+    kick_s = 0
     kick_o = 0
+    kyaw_t = 0
+    kyaw_s = 0
+    kyaw_o = 0
+    bloom = 0
+    want_shot = 0
     wheel_v = 0.7
     cloth.mend()
     for i = 0, 255 do
@@ -2087,6 +2249,7 @@ function on_init()
     phys.set_gravity(-9.81)
     for i = 200, 247 do bl[i] = 0 end
     clack_t = 0
+    heat = 0
     audio.mode(1, 1, 1)
     moon = 0
     hud.set_mode(0)
@@ -2199,6 +2362,7 @@ function on_update(dt)
     step_blasts(dt)
     step_bullets(dt)
     step_cloth()
+    step_barrel(dt)
     update_sound(dt)
     step_particles(dt)
     draw_decals()
@@ -2217,7 +2381,11 @@ end
 function on_mouse_btn(btn, down)
     if btn == 272 then
         trigger = down
-        if down == 1 then fire() end
+        if down == 1 then
+            want_shot = 0.16
+            if run_a > 0.35 then want_shot = 0.28 end
+            fire()
+        end
     elseif btn == 273 then
         ads_key = down
     end
@@ -2225,13 +2393,7 @@ end
 
 function on_key(key)
     if key == 57 then
-        if fps.is_grounded() == 1 then
-            if moon == 1 then
-                fps.jump(4.6)
-            else
-                fps.jump(4.4)
-            end
-        end
+        want_jump = 0.12
     elseif key == 19 then
         start_reload()
     elseif key == 47 then
@@ -2255,6 +2417,14 @@ function on_key(key)
             blast(x + a * 2.2, y - 0.6, z + c * 2.2, 4.0, 45)
             audio.play(29, 1.0, 1.0, 0.8)
         end
+    elseif key == 26 or key == 27 then
+        -- [ slower, ] faster, in steps of a tenth
+        if key == 26 then
+            mouse_k = math.max(0.25, mouse_k / 1.1)
+        else
+            mouse_k = math.min(4, mouse_k * 1.1)
+        end
+        audio.play(26, 0.25, 0.25, 0.8 + 0.3 * mouse_k)
     elseif key == 50 then
         music_on = 1 - music_on
     elseif key == 37 then
