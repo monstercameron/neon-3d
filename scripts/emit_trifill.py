@@ -30,10 +30,13 @@ def emit_corners(b, e, no_pos):
         if hi and hi[1] is not None: b.vzip2_4s(hi[1], 13, 14)
         for v in (*lo, *hi):
             if v is not None: b.vfmul_el(v, v, 9, 0)
-    load("OFF_XFORM"); turn((), (None, 0)); store(b, 0, T["TC_U0"])
-    load("OFF_WNORM"); turn((1, 2), (3, 0))
+    def over_z():
+        if e["IS_N1X"]: return       # there they come divided
+        for k, v in enumerate((10, 11, 12)): b.vfmul_el(v, v, 15, k)
+    load("OFF_XFORM"); turn((), (None, 0)); store(b, 0, T["TC_U0"]); e["IS_N1X"] or b.vzip1_4s(15, 13, 14)       # v15 = 1/z of the corners: normals and light space come undivided
+    load("OFF_WNORM"); over_z(); turn((1, 2), (3, 0))
     for v, o in ((0, "TC_V0"), (1, "TC_NX0"), (2, "TC_NY0"), (3, "TC_NZ0")): store(b, v, T[o])
-    load("OFF_SM_P"); turn((0, 1), (2, None))
+    load("OFF_SM_P" if e["IS_N1X"] else "OFF_SM_VTX"); over_z(); turn((0, 1), (2, None))
     for v, o in ((0, "TC_SMX0"), (1, "TC_SMY0"), (2, "TC_SMZ0")): store(b, v, T[o])
     b.str_u(5, 24, T["TC_OBJID"], w=True)
     load("OFF_PREV_XY"); turn((0, 1), (2, None)); store(b, 0, T["TC_PX0"]); store(b, 1, T["TC_PY0"]); store(b, 2, T["TC_PZ0"])

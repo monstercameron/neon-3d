@@ -2326,3 +2326,39 @@ Every phase ends with cores waiting for the last job. At 720p that was `~370 µs
 
 - **Checks:** all 145 play-through checks pass, 60 pictures are the same to the bit as in section 81, the showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
 - **Sizes:** Oryon `218,104 B` (it was `217,720`), N1X byte for byte the same.
+
+## 83. Vertices: Four at a Time, and Fewer Bytes
+
+**First, shading is as well spread as it gets.** Read out of the running game at 720p: the 240 tiles take `2,071 µs` on 17 cores if nobody ever waits, the phase takes `2,178`. A perfect order, simulated with the measured times, needs `2,088`; the order from the frame before, which the engine uses, `2,109`. From here on only less work helps, not better sharing.
+
+**The vertex phase** (`~193 µs`) went through 117,676 vertices one by one, loaded the camera again for each and asked each time what kind it was. Now four go at once (`scripts/emit_vtx4.py`): 86,300 of them belong to the hall (39.6 k), to bodies at rest (17.9 k), to moving bodies (8.4 k) or to the banners (20.4 k), and in 99.5 % of the groups of four all are of one kind. Same operations in the same order, so the same bits. The 31,373 of the gun and the arms stay as they were, their bones differ.
+
+**That alone brought only `~20 µs`.** Each vertex read and wrote about 112 bytes, 13 MB per frame: memory was the limit, not arithmetic. A piece of the gun takes 7 µs while few cores are up and 22 µs when all of them run. Two of the arrays were only another one times `1/z`:
+
+- **Light space times `1/z`** is gone. The triangle that gets drawn takes the undivided value and multiplies.
+- **Normals are kept undivided.** For the hall and everything at rest they never change then, so those vertices no longer touch normals and light space at all.
+
+| 720p | before | four at a time | and fewer bytes |
+| :-- | :-- | :-- | :-- |
+| vertex phase | 191 to 199 µs | 171 to 176 | **133 to 138** |
+
+| against section 82 | pairs, median | mean | the same old build a second time (pairs / mean) |
+| :-- | :-- | :-- | :-- |
+| 720p, 60 Hz, still, two runs | `-3.8 %`, `-1.6 %` | `-1.5 %`, `-1.9 %` | `+0.3`, `+1.4 %` / `+1.0`, `+2.0 %` |
+| 720p, 60 Hz, walking | `-2.5 %` | `-4.2 %` | `-0.7 %` / `-2.0 %` |
+| 720p, 60 Hz, slow turn | `-2.2 %` | `-3.9 %` | `-0.5 %` / `-0.9 %` |
+| 720p, slow turn, 2 programs in bursts | `-0.9 %` | `+1.6 %` | `+0.7 %` / `+2.9 %`: too noisy to tell |
+| 720p, no frame limit, still / slow turn | `-1.7 %` / `-1.1 %` | | `-0.5 %` / `-0.1 %` |
+| 1080p, still / slow turn | `-0.5 %` / `-1.5 %` | | `+0.1 %` / `-1.1 %` |
+| 4K, slow turn | `-0.2 %` | | `-0.4 %` |
+
+A win at 720p, nothing that can be measured at 1080p and 4K, where the vertices are a small part. The slowest 1 % go both ways (`-31` to `+25 %`), and so does the old build against itself (`-25` to `+18 %`).
+
+**Tried and dropped:**
+
+- **`DC ZVA`** on lines that get overwritten as a whole, to save fetching them: the phase got `~13 µs` slower.
+- **Dearest first** for the vertex chunks as in section 82: `~19 µs` slower. How long a chunk takes depends on when it runs, not on what is in it.
+- **Calculated only:** letting the cloth solver write positions and normals where the frame needs them saves 80 bytes per cloth vertex, about 10 µs or 0.25 %. Not worth touching three places.
+- **What is left** of the 135 µs: about 70 is work, the rest is mostly cores waking up for the first phase of the frame (section 79).
+- **Checks:** all 145 play-through checks pass and 80 pictures are the same to the bit as in section 82. In a second comparison with shots and grenades, two runs of the old build already differ (at most 346 pixels, by up to 12 of 255); the new one differs from it no more than that (326, by up to 5). The showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `221,112 B` (it was `218,104`), N1X byte for byte the same.

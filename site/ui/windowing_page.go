@@ -122,7 +122,7 @@ var windowHookRows = []WindowHookRow{
 		Hyprland:  "wl_seat.get_keyboard(17) -> native Linux evdev keycodes via wl_keyboard.key(op=3) + leave(op=2)",
 		Windows:   "WM_KEYDOWN/KEYUP (filtering bit-30 repeat) -> vk_to_evdev() -> queue_wl_key; WM_KILLFOCUS -> leave",
 		Mechanism: "EVDEV MAP",
-		Note:      "Translates WASD, Shift/Ctrl, Space, Esc, 1-6, F5, Arrows into exact Linux evdev codes expected by the 213.0 KiB engine.",
+		Note:      "Translates WASD, Shift/Ctrl, Space, Esc, 1-6, F5, Arrows into exact Linux evdev codes expected by the 215.9 KiB engine.",
 	},
 	{
 		ID:        "wh12",
@@ -172,11 +172,11 @@ func windowingArchSVG() h.Node {
 			h.Attr("aria-label", "Hyprland Wayland vs Windows 11 Win32 Windowing Hook Architecture"),
 
 			// Title bar
-			svgMono(16, 22, "HOW ONE 213.0 KiB AARCH64 ENGINE BINARY HOOKS INTO BOTH HYPRLAND (WAYLAND) AND WINDOWS 11 (WIN32)", "var(--fw-muted)", 11, "start"),
+			svgMono(16, 22, "HOW ONE 215.9 KiB AARCH64 ENGINE BINARY HOOKS INTO BOTH HYPRLAND (WAYLAND) AND WINDOWS 11 (WIN32)", "var(--fw-muted)", 11, "start"),
 
 			// Top shared Engine Box
 			svgBox(260, 38, 640, 62, "var(--fw-surface-elev)", "var(--fw-blue)", 8),
-			svgTxt(580, 63, "Shared 213.0 KiB Bare-Metal AArch64 Engine Core (Wayland Wire Emitter)", "var(--fw-fg)", 14, svgBold, "middle"),
+			svgTxt(580, 63, "Shared 215.9 KiB Bare-Metal AArch64 Engine Core (Wayland Wire Emitter)", "var(--fw-fg)", 14, svgBold, "middle"),
 			svgMono(580, 84, "wl_init() · wl_present_frame() · wl_recv_dispatch() · XRGB8888 Triple-Buffer Ring · 0 C/UI Libraries", "var(--fw-blue)", 10, "middle"),
 
 			// Branch arrows down to Left (Hyprland) and Right (Windows)
@@ -346,7 +346,7 @@ func windowingHeaderSection(ctx context.Context) h.Node {
 		pageTopStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Title:        kit.Lit("Hooking Bare AArch64 Machine Code into a Window: Hyprland vs Windows 11"),
-			Lead:         kit.Lit("NEON-3D ships zero third-party windowing libraries — no SDL, no GLFW, no winit, and no libwayland-client — and zero C code on either OS. On Linux/Hyprland, the 213.0 KiB pure-zerolang ELF64 binary talks binary Wayland wire packets straight over an AF_UNIX socket. On Windows 11 ARM64, scripts/emit_win32_pe.py emits a standalone 231.5 KiB pure-.hex PE32+ executable (static 6-DLL Import Table + 100% x18-TEB-pure AArch64 800-byte Win32RegFrame trampoline, VEH crash logger, Per-Monitor V2 DPI, Raw Input, DWM, and winmm waveOut audio — zero Clang, zero assembler, zero linker)."),
+			Lead:         kit.Lit("NEON-3D ships zero third-party windowing libraries — no SDL, no GLFW, no winit, and no libwayland-client — and zero C code on either OS. On Linux/Hyprland, the 215.9 KiB pure-zerolang ELF64 binary talks binary Wayland wire packets straight over an AF_UNIX socket. On Windows 11 ARM64, scripts/emit_win32_pe.py emits a standalone 231.5 KiB pure-.hex PE32+ executable (static 6-DLL Import Table + 100% x18-TEB-pure AArch64 800-byte Win32RegFrame trampoline, VEH crash logger, Per-Monitor V2 DPI, Raw Input, DWM, and winmm waveOut audio — zero Clang, zero assembler, zero linker)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "win-to-arch", Label: kit.Lit("Engine uArch Infographic"), Href: "/architecture", Variant: kit.Primary},
@@ -610,7 +610,7 @@ func windowingWarStoriesSection(ctx context.Context) h.Node {
 								Title: kit.Lit("Why Translate Wayland Wire Packets Instead of Writing a Second Engine Display Backend?"),
 								Badge: kit.Lit("0 Engine Branches"),
 								Body: func(_ context.Context) h.Node {
-									return prose("Because Wayland's binary wire format is extraordinarily compact (an 8-byte header [u32 obj_id, u16 size, u16 opcode] followed by 32-bit aligned args), parsing the 6 opcodes NEON-3D emits takes < 75 lines of C in win32/neon3d_win32.c (and pure AArch64 in scripts/emit_win32_pe.py). That meant ZERO Windows-specific windowing branches inside the 213.0 KiB AArch64 engine core, 100% shared triple-buffer/resize/FPS-camera logic across Linux and Windows, and a clean seam if we ever swap StretchDIBits for a DirectComposition or Vulkan WSI present path.")
+									return prose("Because Wayland's binary wire format is extraordinarily compact (an 8-byte header [u32 obj_id, u16 size, u16 opcode] followed by 32-bit aligned args), parsing the 6 opcodes NEON-3D emits takes < 75 lines of C in win32/neon3d_win32.c (and pure AArch64 in scripts/emit_win32_pe.py). That meant ZERO Windows-specific windowing branches inside the 215.9 KiB AArch64 engine core, 100% shared triple-buffer/resize/FPS-camera logic across Linux and Windows, and a clean seam if we ever swap StretchDIBits for a DirectComposition or Vulkan WSI present path.")
 								},
 							},
 							{
