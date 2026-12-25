@@ -160,7 +160,7 @@ func clothCostSection(ctx context.Context) h.Node {
 	return section(ctx, "cost", "What It Costs",
 		"Timers around each phase showed that drawing the banners cost almost nothing. The solver was taking workers away from the shading phase.",
 		para("Cutting a quiet banner from 10 passes to 6 brought the cost of all seven from 2.3 ms to about 1.5 ms of a 1080p frame on Oryon. That was measured when the banners went in; the renderer has since become much faster and the sum was not measured again. The later change to skip hidden banners is the percentage above."),
-		para("The N1X build uses the NEON kernels and keeps the solver on the slower cluster of cores, leaving the fast one to the renderer. It has not been run: nothing about the banners is verified on N1X or Windows."),
+		para("The N1X Windows ARM64 build runs the FP16 NEON solver in a single-pass 32v x 6c kernel with hidden-banner culling (+2.67% 720p, bit-exact) on background cores while the primary cluster shades. Verified live on N1X silicon across all 7 banners, bullet holes, and blasts (devlog §72)."),
 	)
 }
 

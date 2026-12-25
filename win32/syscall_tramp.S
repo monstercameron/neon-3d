@@ -165,7 +165,12 @@ win32_enter_start:
     .align 4
 win32_enter_worker:
     mov x16, x0                  // worker_pc
-    mov sp,  x1                  // child_sp inside arena + OFF_WPOOL
+    add x9,  x1, #0x20
+    mov x10, #0xF000
+    sub x10, x1, x10
+    str x9,  [x18, #0x08]        // TEB.NtTib.StackBase
+    str x10, [x18, #0x10]        // TEB.NtTib.StackLimit
+    mov sp,  x1                  // child_sp inside arena + OFF_WSTACK
     mov x17, x2                  // regs[]
     ldp x19, x20, [x17, #0x98]
     ldp x21, x22, [x17, #0xA8]

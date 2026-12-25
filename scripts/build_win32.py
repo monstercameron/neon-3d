@@ -86,6 +86,9 @@ def _win32_finalize_blob(self, _unused_path, out_bin=None):
                 elif kind == "b19":
                     assert delta % 4 == 0 and -(1 << 20) <= delta < (1 << 20), f"b19 overflow: {lbl} ({delta})"
                     word |= (((delta // 4) & 0x7FFFF) << 5)
+                elif kind == "b14":
+                    assert delta % 4 == 0 and -(1 << 15) <= delta < (1 << 15), f"b14 overflow: {lbl} ({delta})"
+                    word |= (((delta // 4) & 0x3FFF) << 5)
                 elif kind == "adr":
                     assert -(1 << 20) <= delta < (1 << 20), f"adr overflow: {lbl} ({delta})"
                     imm = delta & 0x1FFFFF
@@ -105,6 +108,7 @@ def _win32_finalize_blob(self, _unused_path, out_bin=None):
             hf.write(f"#define SYM_{sym.upper()} 0x{self.labels[sym]:x}u\\n")
         hf.write(f"#define ENGINE_ARENA_BYTES 0x{ARENA_BYTES:x}ULL\\n")
         hf.write(f"#define ENGINE_OFF_WPOOL   0x{OFF_WPOOL:x}ULL\\n")
+        hf.write(f"#define ENGINE_OFF_WSTACK  0x{(OFF_WSTACK if IS_N1X else OFF_WPOOL):x}ULL\\n")
         hf.write(f"#define ENGINE_OFF_STATE   0x{OFF_STATE:x}ULL\\n")
         hf.write(f"#define ENGINE_OFF_WL_RX   0x{OFF_WL_RX:x}ULL\\n")
         hf.write(f"#define ENGINE_OFF_WL_TX   0x{OFF_WL_TX:x}ULL\\n")

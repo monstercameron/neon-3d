@@ -494,9 +494,8 @@ def emit_win32_pe_runtime(b, ns):
     b.ldr_u(19, 0, 0)  # ExceptionRecord*
     b.ldr_u(20, 0, 8)  # ContextRecord*
     b.ldr_u(21, 19, 0, w=True) # ExceptionCode
-    # Only log genuine fatal crashes (AV=0xC0000005, ILL=0xC000001D, STK=0xC00000FD, ALIGN=0xC00000AA, DIV0=0xC0000094)
-    for fc in (0xC0000005, 0xC000001D, 0xC00000FD, 0xC00000AA, 0xC0000094):
-        b.mov_imm32(1, fc); b.cmp_reg(21, 1, w=True); b.bcc("eq", "veh_log")
+    # Only log genuine fatal crashes (any NTSTATUS 0xCxxxxxxx fatal exception, e.g. AV, ILL, STK, ALIGN, DIV0, FASTFAIL)
+    b.lsr_imm(1, 21, 28, w=True); b.cmp_imm(1, 0xC, w=True); b.bcc("eq", "veh_log")
     b.b("veh_ret")
 
     b.label("veh_log")
@@ -1099,12 +1098,12 @@ def emit_win32_pe_runtime(b, ns):
     b.movz(0, 272, w=True); b.movz(1, 0, w=True); b.bl("queue_wl_button")
     b.movz(0, 0); b.b("wp_ret")
 
-    # WM_RBUTTONDOWN (0x0204) / WM_RBUTTONUP (0x0205)
+    # WM_RBUTTONDOWN (0x0204) / WM_RBUTTONUP (0x0205) — RMB is Aim Down Sights (ADS), never unlock mouse!
     b.label("wp_c_rbtn")
     b.cmp_imm(20, 0x0204, w=True); b.bcc("ne", "wp_c_rbtnu")
     load_g32(0, "g_fps_mode"); b.cbz(0, "wp_rb_q", w=True)
-    load_g32(0, "g_mouse_locked"); b.movz(1, 1, w=True); b.eor_reg(0, 0, 1, w=True)
-    b.bl("set_mouse_lock")
+    load_g32(0, "g_mouse_locked"); b.cbnz(0, "wp_rb_q", w=True)
+    b.movz(0, 1, w=True); b.bl("set_mouse_lock")
     b.label("wp_rb_q")
     b.movz(0, 273, w=True); b.movz(1, 1, w=True); b.bl("queue_wl_button")
     b.movz(0, 0); b.b("wp_ret")
@@ -1782,7 +1781,7 @@ def emit_win32_pe_runtime(b, ns):
 
     # --- 64: write(fd, buf, count) ---
     b.label("sc_64")
-    b.cmp_imm(20, 64); b.bcc("ne", "sc_94")
+    b.cmp_imm(20, 64); b.bcc("ne", "sc_67")
     b.ldr_u(0, 19, 0, w=True)
     b.cmp_imm(0, 1, w=True); b.bcc("ne", "sc64_e2")
     b.movn(0, 10, w=True); call_iat("GetStdHandle"); b.mov(21, 0); b.b("sc64_chk") # -11 stdout
@@ -1811,6 +1810,39 @@ def emit_win32_pe_runtime(b, ns):
     b.add_reg(24, 24, 0); b.b("sc64_lp")
     b.label("sc64_dn")
     b.add_imm(31, 31, 16)
+    b.mov(0, 24); b.b("wsc_ret")
+
+    # --- 67: pread64(fd, buf, count, offset) -> thread-safe OVERLAPPED ReadFile ---
+    b.label("sc_67")
+    b.cmp_imm(20, 67); b.bcc("ne", "sc_94")
+    b.ldr_u(0, 19, 0, w=True) # fd
+    b.cmp_imm(0, 3, w=True); b.bcc("lo", "sc_ebadf")
+    b.cmp_imm(0, 240, w=True); b.bcc("hs", "sc_ebadf")
+    lea_data(1, "g_fds"); ldr_x_lsl3(21, 1, 0)
+    b.movn(1, 0); b.cmp_reg(21, 1); b.bcc("eq", "sc_ebadf")
+    b.ldr_u(22, 19, 8)  # dst
+    b.ldr_u(23, 19, 16) # want
+    b.movz(24, 0)       # total
+    b.sub_imm(31, 31, 64) # [sp+0]=got(4B), [sp+8]=cur_off(8B), [sp+16..47]=OVERLAPPED(32B)
+    b.ldr_u(0, 19, 24); b.str_u(0, 31, 8)
+    b.label("sc67_lp")
+    b.cmp_reg(24, 23); b.bcc("hs", "sc67_dn")
+    b.sub_reg(2, 23, 24)
+    b.mov_imm32(3, 0x4000000); b.cmp_reg(2, 3); b.csel(2, 3, 2, 8)
+    b.str_u(31, 31, 0, w=True)
+    # Zero OVERLAPPED at [sp+16..47], set Offset (+16 = +32) & OffsetHigh (+20 = +36)
+    b.stp(31, 31, 31, 16); b.stp(31, 31, 31, 32)
+    b.ldr_u(4, 31, 8); b.add_reg(4, 4, 24)
+    b.str_u(4, 31, 32, w=True)        # ov.Offset = (u32)(off + total)
+    b.lsr_imm(5, 4, 32)
+    b.str_u(5, 31, 36, w=True)        # ov.OffsetHigh = (u32)((off + total) >> 32)
+    b.mov(0, 21); b.add_reg(1, 22, 24); b.add_imm(3, 31, 0); b.add_imm(4, 31, 16)
+    call_iat("ReadFile")
+    b.cbz(0, "sc67_dn", w=True)
+    b.ldr_u(0, 31, 0, w=True); b.cbz(0, "sc67_dn", w=True)
+    b.add_reg(24, 24, 0); b.b("sc67_lp")
+    b.label("sc67_dn")
+    b.add_imm(31, 31, 64)
     b.mov(0, 24); b.b("wsc_ret")
 
     b.label("sc_ebadf")
@@ -2194,7 +2226,7 @@ A64HexBuilder.finalize_hex = _pe_finalize_capture
             word = item
             if fixup:
                 kind, lbl = fixup
-                if kind in ("b26", "b19", "adr"):
+                if kind in ("b26", "b19", "b14", "adr"):
                     target = b.labels[lbl]
                     delta = target - rva
                     if kind == "b26":
@@ -2203,6 +2235,9 @@ A64HexBuilder.finalize_hex = _pe_finalize_capture
                     elif kind == "b19":
                         assert delta % 4 == 0 and -(1 << 20) <= delta < (1 << 20), f"b19 overflow: {lbl} ({delta})"
                         word |= (((delta // 4) & 0x7FFFF) << 5)
+                    elif kind == "b14":
+                        assert delta % 4 == 0 and -(1 << 15) <= delta < (1 << 15), f"b14 overflow: {lbl} ({delta})"
+                        word |= (((delta // 4) & 0x3FFF) << 5)
                     elif kind == "adr":
                         assert -(1 << 20) <= delta < (1 << 20), f"adr overflow: {lbl} ({delta})"
                         imm = delta & 0x1FFFFF

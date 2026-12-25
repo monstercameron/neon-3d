@@ -151,7 +151,9 @@ def emit_march(b, e):
     ld = lambda v, n, h: b.ldr_q(v, 31, T[n] + 16 * h); st = lambda v, n, h: b.str_q(v, 31, T[n] + 16 * h)
     hdup = lambda d, n, i: u(0x4E020400 | i << 18 | n << 5 | d, f"dup v{d}.8h, v{n}.h[{i}]")
     b.label("p11_march"); b.mov_imm64(12, e["OFF_VOL"]); b.add_reg(12, 19, 12); b.ldr_u(13, 12, 0, w=True); b.cbnz(13, "p11m_go"); b.ret()
-    b.label("p11m_go"); b.sub_imm(31, 31, FR); b.ldr_u(14, 12, 4, w=True); b.ldr_u(15, 12, 8, w=True); b.ldr_u(16, 12, 12, w=True)                      # stride, plane size, log2 cell
+    b.label("p11m_go"); b.sub_imm(31, 31, FR)
+    if e["IS_N1X"]: b.sve_ptrue_s(0)
+    b.ldr_u(14, 12, 4, w=True); b.ldr_u(15, 12, 8, w=True); b.ldr_u(16, 12, 12, w=True)                      # stride, plane size, log2 cell
     lsrv(b, 10, 28, 16)                                                      # w10 = cell row
     b.label("p11m_y"); lslv(b, 0, 10, 16); b.cmp_reg(0, 25, w=True); b.bcc("gt", "p11m_ret"); b.movz(2, 1, w=True); lslv(b, 2, 2, 16); b.lsr_imm(2, 2, 1, w=True); b.add_reg(0, 0, 2, w=True)
     b.sub_imm(1, 23, 1, w=True); b.cmp_reg(0, 1, w=True); b.csel(0, 0, 1, 9, w=True)
@@ -164,8 +166,11 @@ def emit_march(b, e):
     for h, o in ((0, 4), (1, 5)):
         b.vadd_4s(o, o, 3); b.vsmin_4s(o, o, 6); b.vscvtf_4s(1, o); K(2, 0.5); b.vfadd(1, 1, 2); b.vfsub(1, 1, 8); b.vfmul_el(1, 1, 9, 0)                  # Xd
         b.vadd_4s(o, o, 7)
-        for d in (0, 1): b.umov_d(0, o, d); b.lsr_imm(1, 0, 32); [u(0xBC605800 | r << 16 | 21 << 5 | t, f"ldr s{t}, [x21, w{r}, uxtw #2]") for r, t in ((0, 24 + 2 * d), (1, 25 + 2 * d))]
-        b.vzip1_4s(24, 24, 25); b.vzip1_4s(26, 26, 27); b.vtrn1_2d(24, 24, 26); K(2, 40.0); b.vfmin(24, 24, 2); st(24, "Z", h); cvt(20, 24, h)                  # depth of the surface
+        if e["IS_N1X"]: b.sve_ld1w_uxtw_lsl2(24, 0, 21, o)
+        else:
+            for d in (0, 1): b.umov_d(0, o, d); b.lsr_imm(1, 0, 32); [u(0xBC605800 | r << 16 | 21 << 5 | t, f"ldr s{t}, [x21, w{r}, uxtw #2]") for r, t in ((0, 24 + 2 * d), (1, 25 + 2 * d))]
+            b.vzip1_4s(24, 24, 25); b.vzip1_4s(26, 26, 27); b.vtrn1_2d(24, 24, 26)
+        K(2, 40.0); b.vfmin(24, 24, 2); st(24, "Z", h); cvt(20, 24, h)                  # depth of the surface
         b.vfmul_el(16, 1, 11, 0); b.vfmla_el(16, 15, 10, 0); b.vfmul_el(18, 15, 11, 0); b.vfmls_el(18, 1, 10, 0); st(16, "DX", h); st(18, "DZ", h)               # direction per unit of depth
         b.vfmul(19, 16, 16); b.vfmla(19, 21, 21); b.vfmla(19, 18, 18); b.vfrsqrte(25, 19); b.vfmul(0, 25, 25); b.vfrsqrts(0, 0, 19); b.vfmul(25, 25, 0); st(25, "ID", h); b.vfmul(0, 25, 25); st(0, "I2", h); b.vfmul(0, 19, 25); st(0, "DL", h)
         for i in range(3): b.vfmul_el(0, 16, 12, i); b.vfmla_el(0, 21, 13, i); b.vfmla_el(0, 18, 14, i); st(0, f"S{i}", h)
@@ -213,8 +218,11 @@ def emit_march(b, e):
         (b.vfcvtl2_4s if h else b.vfcvtl_4s)(1, 5); ld(2, "T0", h); b.vfadd(1, 1, 2); b.ldr_q(6, 12, 16)
         for i, v in enumerate((2, 3, 4)): b.dup_4s_el(v, 6, i); ld(31, f"S{i}", h); b.vfmla(v, 31, 1)
         b.vfcvtms_4s(2, 2); b.vfcvtms_4s(3, 3); KI(6, 1023); movi0(31); b.vsmax_4s(2, 2, 31); b.vsmin_4s(2, 2, 6); b.vsmax_4s(3, 3, 31); b.vsmin_4s(3, 3, 6); b.vshl_4s(3, 3, 10); b.vorr(2, 2, 3)
-        for d, t in ((0, 3), (1, 31)): b.umov_d(0, 2, d); b.lsr_imm(6, 0, 32); [u(0xBC605800 | r << 16 | 5 << 5 | v, f"ldr s{v}, [x5, w{r}, uxtw #2]") for r, v in ((0, t), (6, 6))]; b.vzip1_4s(t, t, 6)
-        b.vtrn1_2d(3, 3, 31); K(6, 0.05); b.vfadd(4, 4, 6); b.vfcmge(M, 4, 3)
+        if e["IS_N1X"]: b.sve_ld1w_uxtw_lsl2(3, 0, 5, 2)
+        else:
+            for d, t in ((0, 3), (1, 31)): b.umov_d(0, 2, d); b.lsr_imm(6, 0, 32); [u(0xBC605800 | r << 16 | 5 << 5 | v, f"ldr s{v}, [x5, w{r}, uxtw #2]") for r, v in ((0, t), (6, 6))]; b.vzip1_4s(t, t, 6)
+            b.vtrn1_2d(3, 3, 31)
+        K(6, 0.05); b.vfadd(4, 4, 6); b.vfcmge(M, 4, 3)
     b._v3(0x4E401800, "uzp1.8h", 1, 13, 10); b.vand(0, 0, 1)
     b.label("p11m_lit"); add(11, 11, 0); b.sub_imm(3, 3, 1, w=True); b.cbnz(3, "p11m_step", w=True)
     mul(11, 11, 15)

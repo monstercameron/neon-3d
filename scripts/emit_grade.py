@@ -77,8 +77,9 @@ def emit_tile(b, e, F, DST):
     b.sub_imm(0, 29, 1, w=True); b.mul(16, 0, 13); b.add_reg(16, 16, 26, lsl=2); b.add_reg(16, 16, 20)                                                         # x16 = the row above
     b.cmp_imm(26, 0, w=True); b.movz(5, 16, w=True); b.csel(5, 5, 31, 0, w=True)                                                                              # w5 = first column in the tile
     b.add_imm(0, 26, 64, w=True); b.cmp_reg(0, 14, w=True); b.movz(6, 64, w=True); b.movz(0, 48, w=True); b.csel(6, 0, 6, 2, w=True); b.sub_reg(6, 6, 5, w=True)  # w6 = columns
-    b.add_reg(22, 28, 12, w=True); b.sub_imm(0, 15, 1, w=True); b.cmp_reg(22, 0, w=True); b.csel(22, 0, 22, 8, w=True)                                         # w22 = end of the rows
-    b.cmp_reg(29, 22, w=True); b.bcc("hs", "p7f_end")
+    END = 25 if e["IS_N1X"] else 22
+    b.add_reg(END, 28, 12, w=True); b.sub_imm(0, 15, 1, w=True); b.cmp_reg(END, 0, w=True); b.csel(END, 0, END, 8, w=True)                                         # w(END) = end of the rows
+    b.cmp_reg(29, END, w=True); b.bcc("hs", "p7f_end")
     for i in range(3): b.add_imm(1 + i, 31, F + U_RING + 16 + i * ROWB); b.add_reg(1 + i, 1 + i, 5)
     st_ldr(0, e["ST_TAA_FRAME"], w=True); b.str_u(0, 31, F + EXT - 12, w=True)
 
@@ -147,5 +148,6 @@ def emit_tile(b, e, F, DST):
     b.sub_imm(4, 4, 1, w=True); b.cbnz(4, "p7f_x", w=True)
     for r in (1, 2, 3): b.sub_reg(r, r, 6)
     b.mov(0, 1); b.mov(1, 2); b.mov(2, 3); b.mov(3, 0)
-    b.add_imm(29, 29, 1, w=True); b.cmp_reg(29, 22, w=True); b.bcc("lo", "p7f_y")
+    b.add_imm(29, 29, 1, w=True); b.cmp_reg(29, END, w=True); b.bcc("lo", "p7f_y")
     b.label("p7f_end")
+    if e["IS_N1X"]: b.movz(25, 0, w=True)

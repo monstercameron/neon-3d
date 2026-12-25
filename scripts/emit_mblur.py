@@ -66,10 +66,14 @@ def emit_blur(b, e, TAPS, P_N, P_REC, P_PAD):
     b.label("p6m_tn"); b.add_imm(3, 3, 1, w=True); b.cmp_reg(3, 2, w=True); b.bcc("le", "p6m_t"); b.str_u(31, 4, 8, w=True)
     b.adr(17, "p4q_pool"); K(28, 1.0); b.sub_imm(14, 14, 16, w=True); b.sub_imm(15, 15, 1, w=True); st_ldr(30, e["ST_TAA_ON"], w=True)      # w14, w15 = last block column, last row
     b.movz(7, 0, w=True)
+    def dst_addr():
+        if e["IS_N1X"]: st_ldr(0, e["ST_FB_PTR"]); b.add_reg(0, 0, 5)
+        else: b.add_reg(0, 18, 5)
+
     # ---- rows, blocks
     b.label("p6m_y"); b.add_reg(8, 28, 7, w=True); b.mul(16, 8, 13); b.add_reg(16, 16, 26, lsl=2); b.movz(9, 0, w=True)
     b.label("p6m_b"); b.add_reg(6, 26, 9, w=True); b.add_reg(5, 16, 9, lsl=2)
-    b.add_reg(0, 20, 5); b.ldp_q(16, 17, 0, 0); b.ldp_q(18, 19, 0, 32); b.cbnz(30, "p6m_c", w=True); b.add_reg(0, 18, 5); b.stp_q(16, 17, 0, 0); b.stp_q(18, 19, 0, 32); b.label("p6m_c")
+    b.add_reg(0, 20, 5); b.ldp_q(16, 17, 0, 0); b.ldp_q(18, 19, 0, 32); b.cbnz(30, "p6m_c", w=True); dst_addr(); b.stp_q(16, 17, 0, 0); b.stp_q(18, 19, 0, 32); b.label("p6m_c")
     b.cbz(23, "p6m_nn"); b.add_reg(0, 23, 5); b.ldp_q(20, 21, 0, 0); b.ldp_q(22, 23, 0, 32); [b.vfcmgt(20 + k, 28, 20 + k) for k in range(4)]; b.label("p6m_nn")      # v20..23 = viewmodel
     b.movn(29, 0); b.movz(10, 7)
 
@@ -97,7 +101,7 @@ def emit_blur(b, e, TAPS, P_N, P_REC, P_PAD):
             b.vshl_8h_8(12, 4 + k); b.vsub_8h(k, k, 12)
             if n_left: cnt = n_left[k]; b.vsub_8h(cnt, 31, cnt); b.vand(12, 16 + k, 30); b.vmla_8h(k, 12, cnt); b.vushr_8h_8(12, 16 + k); b.vmla_8h(4 + k, 12, cnt)
             mulh(k, k, 29); mulh(4 + k, 4 + k, 29); trn1b(k, k, 4 + k)
-        b.add_reg(0, 18, 5); b.ldp_q(8, 9, 0, 0); b.ldp_q(10, 11, 0, 32); [b.vbit(8 + k, k, 24 + k) for k in range(4)]; b.stp_q(8, 9, 0, 0); b.stp_q(10, 11, 0, 32)
+        dst_addr(); b.ldp_q(8, 9, 0, 0); b.ldp_q(10, 11, 0, 32); [b.vbit(8 + k, k, 24 + k) for k in range(4)]; b.stp_q(8, 9, 0, 0); b.stp_q(10, 11, 0, 32)
 
     def done():
         uzp1h(12, 24, 25); uzp1h(13, 26, 27); uzp1b(12, 12, 13); u(0x0F0C8400 | 12 << 5 | 12, "shrn v12.8b, v12.8h, #4"); b.fmov_x_d(0, 12); u(0x8A200000 | 29 << 5 | 29, "bic x29, x29, x0")

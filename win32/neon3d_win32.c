@@ -1054,22 +1054,24 @@ static void win32_pump_messages(void) {
 // -----------------------------------------------------------------------------
 // Linux AArch64 Syscall Dispatcher -> Native Windows APIs
 // -----------------------------------------------------------------------------
-static uint64_t g_prof_ns[16] = {0};
-static uint64_t g_prof_cnt[16] = {0};
+static uint64_t g_prof_ns[24] = {0};
+static uint64_t g_prof_cnt[24] = {0};
 
 static void dump_prof_if_any(void) {
     int any = 0;
-    for (int i = 0; i < 16; i++) if (g_prof_cnt[i]) any = 1;
+    for (int i = 0; i < 24; i++) if (g_prof_cnt[i]) any = 1;
     if (!any) return;
-    const char *names[16] = {
+    const char *names[24] = {
         "P0_setup", "P1_vtx", "P2_bin", "P3_shad", "P4_pbr",
         "P5_taa", "P6_mblur", "P7_grade", "P8_dof", "P9_gtao",
-        "P10_b0", "P10_b1", "P10_b2", "P10_b3", "P10_b4", "P15_other"
+        "P10_b0", "P10_b1", "P10_b2", "P10_b3", "P10_b4",
+        "P11_fx0", "P11_fx1", "P11_fx2", "P12_cloth", "P19_other",
+        "P20_other", "P21_other", "P22_other", "P23_other"
     };
     double tot = 0;
-    for (int i = 0; i < 16; i++) if (g_prof_cnt[i]) tot += (double)g_prof_ns[i] / (double)g_prof_cnt[i];
+    for (int i = 0; i < 24; i++) if (g_prof_cnt[i]) tot += (double)g_prof_ns[i] / (double)g_prof_cnt[i];
     fprintf(stderr, "=== PHASE PROFILE (avg us/frame, sum=%.1f us) ===\n", tot / 1000.0);
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 24; i++) {
         if (g_prof_cnt[i]) {
             double avg = (double)g_prof_ns[i] / (double)g_prof_cnt[i] / 1000.0;
             fprintf(stderr, "  %-10s : %7.1f us (%4.1f%%)  [n=%llu]\n",
@@ -1180,6 +1182,31 @@ void win32_syscall_dispatch(Win32RegFrame *f) {
                     DWORD put = 0;
                     if (!WriteFile(h, src + total, chunk, &put, NULL) || put == 0) break;
                     total += put;
+                }
+                ret = (int64_t)total;
+            }
+            break;
+        }
+        case 67: { // pread64(fd, buf, count, offset) -> thread-safe OVERLAPPED ReadFile
+            int fd = (int)f->x[0];
+            uint8_t *dst = (uint8_t *)(uintptr_t)f->x[1];
+            size_t want = (size_t)f->x[2];
+            uint64_t off = f->x[3];
+            HANDLE h = (fd >= 3 && fd < 240) ? g_fds[fd] : INVALID_HANDLE_VALUE;
+            if (h == INVALID_HANDLE_VALUE) {
+                ret = -9; // -EBADF
+            } else {
+                size_t total = 0;
+                while (total < want) {
+                    DWORD chunk = (want - total > 0x4000000u) ? 0x4000000u : (DWORD)(want - total);
+                    DWORD got = 0;
+                    OVERLAPPED ov;
+                    memset(&ov, 0, sizeof(ov));
+                    uint64_t cur = off + total;
+                    ov.Offset = (DWORD)(cur & 0xFFFFFFFFULL);
+                    ov.OffsetHigh = (DWORD)(cur >> 32);
+                    if (!ReadFile(h, dst + total, chunk, &got, &ov) || got == 0) break;
+                    total += got;
                 }
                 ret = (int64_t)total;
             }
@@ -1332,7 +1359,7 @@ void win32_syscall_dispatch(Win32RegFrame *f) {
                 if (len == (size_t)ENGINE_ARENA_BYTES && g_arena_base == NULL) {
                     g_arena_base = (uint8_t *)p;
                     g_state_base = g_arena_base + ENGINE_OFF_STATE;
-                    g_wpool_base = (uint64_t)(uintptr_t)(g_arena_base + ENGINE_OFF_WPOOL);
+                    g_wpool_base = (uint64_t)(uintptr_t)(g_arena_base + ENGINE_OFF_WSTACK);
                 }
                 if (fd == FD_WL_MEMFD) {
                     g_shm_base = (uint8_t *)p;
@@ -1361,9 +1388,9 @@ void win32_syscall_dispatch(Win32RegFrame *f) {
             ret = 0;
             break;
         }
-        case 905: { // Optional phase profiler: x0 = phase_slot (0..15), x1 = delta_ns
+        case 905: { // Optional phase profiler: x0 = phase_slot (0..23), x1 = delta_ns
             uint64_t slot = f->x[0];
-            if (slot < 16) {
+            if (slot < 24) {
                 g_prof_ns[slot] += f->x[1];
                 g_prof_cnt[slot]++;
             }

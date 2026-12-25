@@ -380,7 +380,7 @@ func archHeaderSection(ctx context.Context) h.Node {
 		pageTopStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Title:        kit.Lit("Inside the 214,760-Byte Machine-Code Engine"),
-			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (and a standalone 202.5 KiB pure-.hex PE32+ Win32 runtime on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — rebuilding byte for byte from source via vercel-labs/zerolang — into CPU rendering with zero GPU and zero C/Clang/libc on both OSes: 506–515 FPS at 720p and 67–72 FPS at native 4K on the previous range scene; the rebuilt, far heavier range takes 4.15 ms a frame at 720p and 32.05 ms at 4K (Oryon, 17 threads, still camera)."),
+			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (and a standalone 230.0 KiB pure-.hex PE32+ Win32 runtime on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — rebuilding byte for byte from source via vercel-labs/zerolang — into CPU rendering with zero GPU and zero C/Clang/libc on both OSes: on the rebuilt, far heavier shooting range, Oryon takes 4.15 ms at 720p and 32.05 ms at 4K (17 threads), while N1X Wave 12 takes 7.84 ms (127 FPS) at 720p, 9.88 ms (101 FPS) at 1080p, and 25.73 ms (38 FPS, 2.15× over baseline) at 4K UHD (20 threads)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "to-uarch", Label: kit.Lit("Explore Oryon CPU uArch"), Href: "/uarch", Variant: kit.Primary},
@@ -395,7 +395,7 @@ func archHeaderSection(ctx context.Context) h.Node {
 
 func archStatStrip(ctx context.Context) h.Node {
 	return statStrip(ctx, "Core engine architecture invariants", []widgets.StatItem{
-		{Kind: kit.Lit("Footprint"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("214,760"), Unit: kit.Lit("bytes"), Note: kit.Lit("209.7 KiB Oryon ELF64 · 189,480 B N1X hex · 202.5 KiB Win64 PE")},
+		{Kind: kit.Lit("Footprint"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("214,760"), Unit: kit.Lit("bytes"), Note: kit.Lit("209.7 KiB Oryon ELF64 · 217,784 B N1X hex · 230.0 KiB Win64 PE")},
 		{Kind: kit.Lit("Pipeline"), Label: kit.Lit("Tile-Based Deferred (TBDR)"), Value: kit.Lit("64x64"), Unit: kit.Lit("px tiles"), Note: kit.Lit("32 KiB tile V-Buffer + Z · 100% L1d-resident per core")},
 		{Kind: kit.Lit("Cache hit"), Label: kit.Lit("16-Slot L1d Triangle Cache"), Value: kit.Lit("75.1%"), Unit: kit.Lit("hit rate"), Note: kit.Lit("Caches plane eqns (Ax+By+C) · skips 40+ reloads/quad")},
 		{Kind: kit.Lit("JIT core"), Label: kit.Lit("Embedded AArch64 Lua JIT"), Value: kit.Lit("1.1"), Unit: kit.Lit("KiB"), Note: kit.Lit("24 live FP regs (s8..s31) · 3.08 ns/particle · 100% exact")},

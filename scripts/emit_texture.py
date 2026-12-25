@@ -119,7 +119,10 @@ def emit_fetch(b, e):
         b.vand(X, X, 31); b.vand(Y, Y, 31); b.vshl_4s(vd, X, 3); b.vmla_4s(vd, Y, 30); b.vushr_4s(X, X, 8); b.vmla_4s(vd, X, 29); b.vushr_4s(Y, Y, 8); b.vmla_4s(vd, Y, 27)
     def height(vd, u, v):
         """vd = height 0..255 at texel (u, v); clobbers v2..v5, x0..x3"""
-        b.vfcvtms_4s(2, u); b.vfcvtms_4s(3, v); address(4, 2, 3); split(4, 0); bytes4(vd, 12, 0, (2, 3, 5)); b.vucvtf_4s(vd, vd)
+        b.vfcvtms_4s(2, u); b.vfcvtms_4s(3, v); address(4, 2, 3)
+        if e["IS_N1X"]: b.sve_ld1b_uxtw(vd, 0, 12, 4)
+        else: split(4, 0); bytes4(vd, 12, 0, (2, 3, 5))
+        b.vucvtf_4s(vd, vd)
     def height_bl(vd, u, v):
         """the same, bilinear; also clobbers v24, v25. In the last row and column of a tile it stops at the edge"""
         K(2, 0.5); b.vfsub(24, u, 2); b.vfsub(25, v, 2); b.vfcvtms_4s(2, 24); b.vfcvtms_4s(3, 25); b.vscvtf_4s(4, 2); b.vscvtf_4s(5, 3); b.vfsub(24, 24, 4); b.vfsub(25, 25, 5)
@@ -188,7 +191,7 @@ def emit_fetch(b, e):
         address(4, 2, 3); split(4, 0)
         if tap == 0: b.str_q(4, 31, T["SP_DALB_R"])
         for l, (p, q) in enumerate(L): b.ldr_q_uxtw(p, 5, l); b.ldr_q_uxtw(q, 14, l)
-        ahead(b, 5, 14)
+        if not e["IS_N1X"]: ahead(b, 5, 14)
         b.label(f"p4q_tap_join{tap}")
         if tap == 0: [b.emit(0x6F00E400 | v, f"movi v{v}.2d, #0") for v in range(8, 16)]
         for l, (p, q) in enumerate(L): b.vzip1_16b(4, p, q); b.vzip2_16b(p, p, q); b.vzip1_8h(q, 4, p); b.vzip2_8h(p, 4, p); b.udot_el(8 + l, q, 6, l); b.udot_el(12 + l, p, 6, l)
@@ -213,7 +216,9 @@ def emit_fetch(b, e):
             if d[i] is not None: f(d[i], p, q); b.vucvtf_4s(d[i], d[i]); b.vfmul(d[i], d[i], 26)
     soa(8, (20, 21, 22, 24)); soa(12, (8, 9, 23, None))
     # material number: never blended, from the corner texel of the first tap. It lies 2048 + x behind the start of the row, the texel at 8 x
-    b.ldr_q(4, 31, T["SP_DALB_R"]); b.ldr_q(5, 31, T["SP_DALB_G"]); KI(2, 7); b.vmul_4s(5, 5, 2); b.vsub_4s(4, 4, 5); split(4, 0); b.add_imm(12, 5, 2048); bytes4(25, 12, 0, (2, 3, 4)); ahead(b, 12)
+    b.ldr_q(4, 31, T["SP_DALB_R"]); b.ldr_q(5, 31, T["SP_DALB_G"]); KI(2, 7); b.vmul_4s(5, 5, 2); b.vsub_4s(4, 4, 5)
+    if e["IS_N1X"]: b.add_imm(12, 5, 2048); b.sve_ld1b_uxtw(25, 0, 12, 4)
+    else: split(4, 0); b.add_imm(12, 5, 2048); bytes4(25, 12, 0, (2, 3, 4)); ahead(b, 12)
     b.ldr_q(28, 31, T["SP_ODEL_G"])
     # ---- detail layer: a second tile at 4x density (grain, fibre, scratches, weave) for surfaces within arm's reach. Its number sits in the low three bits
     # of the metal channel, texels are (tone, normal x, normal y), 128 = neutral.
@@ -231,8 +236,9 @@ def emit_fetch(b, e):
     b.adr(2, "tex_levels"); b.add_reg(2, 2, 1, lsl=4); b.ldr_s(2, 2, 0); K(3, 2048.0 * e["DETAIL_X"]); b.fdiv(2, 3, 2)
     b.vfmul_el(0, 0, 2, 0); b.vfmul_el(1, 1, 2, 0); b.vfcvtms_4s(0, 0); b.vfcvtms_4s(1, 1); KI(2, 255); b.vand(0, 0, 2); b.vand(1, 1, 2)
     KI(2, 1); b.vsub_4s(3, 6, 2); KI(4, 0); b.vsmax_4s(3, 3, 4); b.vand(4, 3, 2); b.vushr_4s(5, 3, 1); b.vshl_4s(5, 5, 3); b.vadd_4s(4, 4, 5); KI(5, 36); b.vadd_4s(4, 4, 5)   # tiles 36, 37, 44, 45 of the 2048 level
-    KI(5, TILE); b.vmul_4s(4, 4, 5); KI(5, ROW); b.vmla_4s(4, 1, 5); b.vshl_4s(0, 0, 3); b.vadd_4s(4, 4, 0); split(4, 0); st_ldr(12, T["ST_MIPB"] + 16)
-    b.ldr_s_uxtw(7, 12, 0); b.ldr_s_uxtw(2, 12, 1); b.ldr_s_uxtw(3, 12, 2); b.ldr_s_uxtw(4, 12, 3); ahead(b, 12); b.vzip1_4s(7, 7, 2); b.vzip1_4s(3, 3, 4); b.vtrn1_2d(7, 7, 3)
+    KI(5, TILE); b.vmul_4s(4, 4, 5); KI(5, ROW); b.vmla_4s(4, 1, 5); b.vshl_4s(0, 0, 3); b.vadd_4s(4, 4, 0)
+    if e["IS_N1X"]: st_ldr(12, T["ST_MIPB"] + 16); b.sve_ld1w_uxtw(7, 0, 12, 4)
+    else: split(4, 0); st_ldr(12, T["ST_MIPB"] + 16); b.ldr_s_uxtw(7, 12, 0); b.ldr_s_uxtw(2, 12, 1); b.ldr_s_uxtw(3, 12, 2); b.ldr_s_uxtw(4, 12, 3); ahead(b, 12); b.vzip1_4s(7, 7, 2); b.vzip1_4s(3, 3, 4); b.vtrn1_2d(7, 7, 3)
     KI(4, 0xFF); K(5, 128.0); KI(3, 0); b.vcmhi_4s(6, 6, 3); b.vand(12, 12, 6)
     b.vand(13, 7, 4); b.vushr_4s(14, 7, 8); b.vand(14, 14, 4); b.vushr_4s(15, 7, 16); b.vand(15, 15, 4)
     for v in (13, 14, 15): b.vucvtf_4s(v, v); b.vfsub(v, v, 5); b.vfmul(v, v, 12)

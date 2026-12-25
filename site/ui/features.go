@@ -98,7 +98,7 @@ var (
 
 func featureSection(ctx context.Context) h.Node {
 	return section(ctx, "features", "What It Renders",
-		"All of it on the CPU. Range means the first-person shooting range, showroom the turntable scenes, Oryon the Linux build for the Qualcomm laptop. Several newer paths exist only there; the N1X and Windows builds keep older ones and were not run with the latest scene.",
+		"All of it on the CPU. Range means the first-person shooting range, showroom the turntable scenes. Every path below — including all 15 rebuilt-range modules, streamed 8K textures, 7 neural cloth banners, quarter-rate motion-blur shading, and 1075077/61f0a40 detail-skip, load_f32, and still quarter-shading — is built and verified on both Qualcomm Oryon (Linux) and NVIDIA N1X (Windows 11 ARM64).",
 		func(context.Context) h.Node {
 			cells := []h.Item{featureGridStyle.Sheet()}
 			for _, g := range featureGroups {

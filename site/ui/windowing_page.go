@@ -346,7 +346,7 @@ func windowingHeaderSection(ctx context.Context) h.Node {
 		pageTopStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Title:        kit.Lit("Hooking Bare AArch64 Machine Code into a Window: Hyprland vs Windows 11"),
-			Lead:         kit.Lit("NEON-3D ships zero third-party windowing libraries — no SDL, no GLFW, no winit, and no libwayland-client — and zero C code on either OS. On Linux/Hyprland, the 209.7 KiB pure-zerolang ELF64 binary talks binary Wayland wire packets straight over an AF_UNIX socket. On Windows 11 ARM64, scripts/emit_win32_pe.py emits a standalone 202.5 KiB pure-.hex PE32+ executable (static 6-DLL Import Table + 100% x18-TEB-pure AArch64 800-byte Win32RegFrame trampoline, VEH crash logger, Per-Monitor V2 DPI, Raw Input, DWM, and winmm waveOut audio — zero Clang, zero assembler, zero linker)."),
+			Lead:         kit.Lit("NEON-3D ships zero third-party windowing libraries — no SDL, no GLFW, no winit, and no libwayland-client — and zero C code on either OS. On Linux/Hyprland, the 209.7 KiB pure-zerolang ELF64 binary talks binary Wayland wire packets straight over an AF_UNIX socket. On Windows 11 ARM64, scripts/emit_win32_pe.py emits a standalone 230.0 KiB pure-.hex PE32+ executable (static 6-DLL Import Table + 100% x18-TEB-pure AArch64 800-byte Win32RegFrame trampoline, VEH crash logger, Per-Monitor V2 DPI, Raw Input, DWM, and winmm waveOut audio — zero Clang, zero assembler, zero linker)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "win-to-arch", Label: kit.Lit("Engine uArch Infographic"), Href: "/architecture", Variant: kit.Primary},

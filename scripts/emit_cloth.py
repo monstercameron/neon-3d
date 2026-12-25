@@ -177,21 +177,48 @@ def emit_cloth(b, is_n1x, sme=True):
         _E(0xD503467F, "smstop"); b.ret()
 
     b.align(64); b.label("cloth_mm_neon")
-    b.lsl_imm(6, 5, 7); b.lsl_imm(5, 5, 5, w=True)                                            # x6 = row stride, w5 = outputs
-    b.label("cl_mn_blk")
-    for half in (0, 1):
-        b.ldp_q(0, 1, 3, 0); b.ldr_q(2, 3, 32); b.vfcvtn_4h(0, 0); b.vfcvtn2_8h(0, 1); b.vfcvtn_4h(1, 2)
-        for c in range(12): b.emit(0x4E000400 | (((c & 7) << 2 | 2) << 16) | ((c >> 3) << 5) | (8 + 2 * c), "dup .8h"); b.vorr(9 + 2 * c, 8 + 2 * c, 8 + 2 * c)
-        b.add_imm(7, 0, 32 * half); b.mov(8, 1); b.mov(9, 2, w=True)
+    if is_n1x:
+        # N1X X925 single-pass 32-vertex x 6-channel GEMM (24 accumulators v8..v31):
+        # reads weight matrix ONCE instead of TWICE (2x less W3/W4 traffic), uses 64B sequential LDP Q / STP Q!
+        b.lsl_imm(6, 5, 7); b.lsl_imm(5, 5, 5, w=True)                                        # x6 = row stride, w5 = outputs (96 or 384)
+        b.label("cl_mn_blk")
+        b.ldr_q(0, 3, 0); b.emit(0xFD400800 | (3 << 5) | 1, "ldr d1, [x3, #16]")              # 6x f32 biases
+        b.vfcvtn_4h(0, 0); b.vfcvtn2_8h(0, 1)                                                 # v0.8h[0..5] = 6x f16 biases
+        for c in range(6):
+            r0 = 8 + 4 * c
+            b.emit(0x4E000400 | ((c << 2 | 2) << 16) | r0, "dup .8h")
+            b.vorr(r0 + 1, r0, r0); b.vorr(r0 + 2, r0, r0); b.vorr(r0 + 3, r0, r0)
+        b.mov(7, 0); b.mov(8, 1); b.mov(9, 2, w=True)
         lp = lab("mn_k"); b.label(lp)
-        b.ldr_q(4, 7, 0); b.ldr_q(5, 7, 16); b.ldr_q(6, 7, 64); b.ldr_q(7, 7, 80); b.ldp_q(0, 1, 8, 0); b.ldr_q(2, 8, 32)
-        for odd in (0, 1):
-            for c in range(12):
-                for h in (0, 1): b.vfmla_el_8h(8 + 2 * c + h, 4 + 2 * odd + h, c >> 2, (c & 3) * 2 + odd)
+        b.ldr_q(0, 8, 0); b.emit(0xFD400800 | (8 << 5) | 1, "ldr d1, [x8, #16]")              # 6 channels x 2 k-weights (24B)
+        b.ldp_q(4, 5, 7, 0); b.ldp_q(6, 7, 7, 32)                                             # in[k][0..31] (64B sequential)
+        for c in range(6):
+            for h in range(4): b.vfmla_el_8h(8 + 4 * c + h, 4 + h, c >> 2, (c & 3) * 2)
+        b.ldp_q(4, 5, 7, 64); b.ldp_q(6, 7, 7, 96)                                            # in[k+1][0..31] (64B sequential)
+        for c in range(6):
+            for h in range(4): b.vfmla_el_8h(8 + 4 * c + h, 4 + h, c >> 2, (c & 3) * 2 + 1)
         b.add_imm(7, 7, 128); b.add_reg(8, 8, 6); b.sub_imm(9, 9, 1, w=True); b.cbnz(9, lp, w=True)
-        for c in range(12): b.stp_q(8 + 2 * c, 9 + 2 * c, 4, 64 * c + 32 * half)
-    b.add_imm(4, 4, 768); b.add_imm(3, 3, 48); b.add_imm(1, 1, 48); b.sub_imm(5, 5, 12, w=True); b.cbnz(5, "cl_mn_blk", w=True)
-    b.ret()
+        for c in range(6):
+            b.stp_q(8 + 4 * c, 9 + 4 * c, 4, 64 * c)
+            b.stp_q(10 + 4 * c, 11 + 4 * c, 4, 64 * c + 32)
+        b.add_imm(4, 4, 384); b.add_imm(3, 3, 24); b.add_imm(1, 1, 24); b.sub_imm(5, 5, 6, w=True); b.cbnz(5, "cl_mn_blk", w=True)
+        b.ret()
+    else:
+        b.lsl_imm(6, 5, 7); b.lsl_imm(5, 5, 5, w=True)                                        # x6 = row stride, w5 = outputs
+        b.label("cl_mn_blk")
+        for half in (0, 1):
+            b.ldp_q(0, 1, 3, 0); b.ldr_q(2, 3, 32); b.vfcvtn_4h(0, 0); b.vfcvtn2_8h(0, 1); b.vfcvtn_4h(1, 2)
+            for c in range(12): b.emit(0x4E000400 | (((c & 7) << 2 | 2) << 16) | ((c >> 3) << 5) | (8 + 2 * c), "dup .8h"); b.vorr(9 + 2 * c, 8 + 2 * c, 8 + 2 * c)
+            b.add_imm(7, 0, 32 * half); b.mov(8, 1); b.mov(9, 2, w=True)
+            lp = lab("mn_k"); b.label(lp)
+            b.ldr_q(4, 7, 0); b.ldr_q(5, 7, 16); b.ldr_q(6, 7, 64); b.ldr_q(7, 7, 80); b.ldp_q(0, 1, 8, 0); b.ldr_q(2, 8, 32)
+            for odd in (0, 1):
+                for c in range(12):
+                    for h in (0, 1): b.vfmla_el_8h(8 + 2 * c + h, 4 + 2 * odd + h, c >> 2, (c & 3) * 2 + odd)
+            b.add_imm(7, 7, 128); b.add_reg(8, 8, 6); b.sub_imm(9, 9, 1, w=True); b.cbnz(9, lp, w=True)
+            for c in range(12): b.stp_q(8 + 2 * c, 9 + 2 * c, 4, 64 * c + 32 * half)
+        b.add_imm(4, 4, 768); b.add_imm(3, 3, 48); b.add_imm(1, 1, 48); b.sub_imm(5, 5, 12, w=True); b.cbnz(5, "cl_mn_blk", w=True)
+        b.ret()
 
     # ---------------------------------------------------------------- activations, in place: x0 = data, w1 = channels.  x * sigmoid(x) or, as GELU, x * sigmoid(1.596 x + 0.0714 x^3)
     for name, gelu in (("cloth_silu", 0), ("cloth_gelu", 1)):
@@ -591,12 +618,12 @@ def emit_cloth_engine(b, is_n1x, g):
     b.label("clf_s"); b.ldr_s(0, 21, HDR["phase"]); b.ldr_s(1, 21, HDR["idt"]); b.fadd(2, 0, 4); b.fmul(2, 2, 1); b.fcvtzs_w_s(3, 2); b.cmp_imm(3, 0, w=True); b.bcc("le", "clf_n")
     b.movz(5, 4, w=True); b.cmp_reg(3, 5, w=True); b.csel(3, 3, 5, 13, w=True); b.str_u(3, 21, HDR["tick"], w=True)
     b.ldr_s(2, 21, HDR["dt"]); b.scvtf_s_w(3, 3); b.fmsub(0, 2, 3, 0); b.str_s(0, 21, HDR["phase"])
-    if not is_n1x:              # out of sight and not struck: it waits. (A sphere of 2 m around the middle of the cloth against the two side planes of the view)
-        b.ldr_s(2, 21, HDR["speed"]); b.load_f32(3, 1.0, tmp_w=5); b.fcmp(2, 3); b.bcc("gt", "clf_see")
-        b.ldr_s(2, 21, HDR["ox"]); st_ldr_s(3, g["ST_PLR_X"]); b.fsub(2, 2, 3); b.ldr_s(3, 21, HDR["oz"]); st_ldr_s(5, g["ST_PLR_Z"]); b.fsub(3, 3, 5); st_ldr_s(5, g["ST_COSY"]); st_ldr_s(6, g["ST_SINY"])
-        b.fmul(7, 2, 5); b.fmsub(7, 3, 6, 7); b.fmul(16, 2, 6); b.fmadd(16, 3, 5, 16); b.fabs(7, 7)                                                   # s7 = sideways, s16 = ahead
-        st_ldr(5, g["ST_RENDER_W"], w=True); b.scvtf_s_w(5, 5); st_ldr_s(6, g["ST_FOCAL_X"]); b.fadd(6, 6, 6); b.fdiv(5, 5, 6); b.fmsub(7, 16, 5, 7)              # s5 = tangent of half the view
-        b.load_f32(6, 1.0, tmp_w=5); b.fmadd(6, 5, 5, 6); b.fsqrt(6, 6); b.load_f32(3, 2.0, tmp_w=5); b.fmul(6, 6, 3); b.fcmp(7, 6); b.bcc("le", "clf_see"); b.ldr_s(2, 21, HDR["dt"]); b.str_s(2, 21, HDR["phase"]); b.b("clf_n"); b.label("clf_see")
+    # out of sight and not struck: it waits. (A sphere of 2 m around the middle of the cloth against the two side planes of the view)
+    b.ldr_s(2, 21, HDR["speed"]); b.load_f32(3, 1.0, tmp_w=5); b.fcmp(2, 3); b.bcc("gt", "clf_see")
+    b.ldr_s(2, 21, HDR["ox"]); st_ldr_s(3, g["ST_PLR_X"]); b.fsub(2, 2, 3); b.ldr_s(3, 21, HDR["oz"]); st_ldr_s(5, g["ST_PLR_Z"]); b.fsub(3, 3, 5); st_ldr_s(5, g["ST_COSY"]); st_ldr_s(6, g["ST_SINY"])
+    b.fmul(7, 2, 5); b.fmsub(7, 3, 6, 7); b.fmul(16, 2, 6); b.fmadd(16, 3, 5, 16); b.fabs(7, 7)                                                   # s7 = sideways, s16 = ahead
+    st_ldr(5, g["ST_RENDER_W"], w=True); b.scvtf_s_w(5, 5); st_ldr_s(6, g["ST_FOCAL_X"]); b.fadd(6, 6, 6); b.fdiv(5, 5, 6); b.fmsub(7, 16, 5, 7)              # s5 = tangent of half the view
+    b.load_f32(6, 1.0, tmp_w=5); b.fmadd(6, 5, 5, 6); b.fsqrt(6, 6); b.load_f32(3, 2.0, tmp_w=5); b.fmul(6, 6, 3); b.fcmp(7, 6); b.bcc("le", "clf_see"); b.ldr_s(2, 21, HDR["dt"]); b.str_s(2, 21, HDR["phase"]); b.b("clf_n"); b.label("clf_see")
     b.add_reg(6, 20, 1, lsl=2); b.str_u(2, 6, CC_LIST, w=True); b.add_imm(1, 1, 1, w=True)
     b.label("clf_n"); b.add_imm(21, 21, CL_STRIDE >> 12, shift12=1); b.add_imm(2, 2, 1, w=True); b.cmp_reg(2, 24, w=True); b.bcc("lo", "clf_s")
     b.add_imm(9, 20, CC_LEFT); b.stlr(1, 9); b.add_imm(9, 20, CC_PEND); b.stlr(1, 9)

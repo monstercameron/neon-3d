@@ -185,7 +185,7 @@ func heroSection(ctx context.Context) h.Node {
 		widgets.Hero(ctx, widgets.HeroOpts{
 			Layout: widgets.HeroVisualEnd,
 			Title:  kit.Lit("Are We Ready to Ditch Programming Languages?"),
-			Lead:   kit.Lit("NEON-3D is a 214,760-byte (209.7 KiB) Linux AArch64 ELF64 & 207,360-byte (202.5 KiB) Windows 11 ARM64 PE32+ AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, zero CRT, and zero GPU on BOTH Linux and Windows."),
+			Lead:   kit.Lit("NEON-3D is a 214,760-byte (209.7 KiB) Linux AArch64 ELF64 & 235,520-byte (230.0 KiB) Windows 11 ARM64 PE32+ AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, live neural cloth, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, zero CRT, and zero GPU on BOTH Linux and Windows."),
 			Copy: func(ctx context.Context) h.Node {
 				return widgets.Stack(ctx, widgets.StackOpts{
 					Row:  true,
@@ -727,7 +727,7 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 			deepDiveCard(ctx, "windowing", widgets.CardOpts{
 				Eyebrow: kit.Lit("OS hooks and audio"),
 				Title:   kit.Lit("Hyprland vs Win32"),
-				Text:    kit.Lit("Zero-libc Wayland IPC vs standalone 202.5 KiB pure-.hex Win32 PE32+ runtime (zero C/Clang), x18 TEB trampoline, and Windows waveOut audio."),
+				Text:    kit.Lit("Zero-libc Wayland IPC vs standalone 230.0 KiB pure-.hex Win32 PE32+ runtime (zero C/Clang), x18 TEB trampoline, and Windows waveOut audio."),
 			}),
 			deepDiveCard(ctx, "architecture", widgets.CardOpts{
 				Eyebrow: kit.Lit("Engine blueprints"),
@@ -834,7 +834,7 @@ func warStoriesSection(ctx context.Context) h.Node {
 
 func reproSection(ctx context.Context) h.Node {
 	cmds := strings.Join([]string{
-		"# 1. Rebuild Oryon .hex + Linux ELF64 (214,760 B), N1X .hex (189,480 B) & pure-.hex Windows PE32+ (207,360 B)",
+		"# 1. Rebuild Oryon .hex + Linux ELF64 (214,760 B), N1X .hex (217,784 B) & pure-.hex Windows PE32+ (235,520 B)",
 		"python3 scripts/emit_m1_hex.py --target oryon   # writes src/aarch64/neon3d_m1_obj.hex + build/neon3d_m1_obj",
 		"python3 scripts/emit_m1_hex.py --target n1x     # writes src/aarch64/neon3d_n1x.hex",
 		"python3 scripts/emit_win32_pe.py                # writes src/aarch64/neon3d_n1x_pe.hex + build/neon3d_n1x.exe (zero C!)",
@@ -869,11 +869,11 @@ func reproSection(ctx context.Context) h.Node {
 func footerSection(ctx context.Context) h.Node {
 	return widgets.Footer(ctx, widgets.FooterOpts{
 		Label: kit.Lit("NEON-3D Project Metadata"),
-		Note:  kit.Lit("Both Linux ELF64 (214,760 B) and Windows 11 ARM64 PE32+ (207,360 B) rebuild byte for byte from source with zero C compiler, zero assembler, and zero linker (3 leaf-kernel SMT-LIB2 VCs emitted via zero prove with solver: none, checked by zero verify-leaf + oracle tests; MIT code license, see ASSETS_LICENSES.md for third-party models/audio). Note: this interactive Go/Wasm report site itself is ~4.6 MiB gzipped — completely separate from the 153.7–202.5 KiB engine."),
+		Note:  kit.Lit("Both Linux ELF64 (214,760 B) and Windows 11 ARM64 PE32+ (235,520 B) rebuild byte for byte from source with zero C compiler, zero assembler, and zero linker (3 leaf-kernel SMT-LIB2 VCs emitted via zero prove with solver: none, checked by zero verify-leaf + oracle tests; MIT code license, see ASSETS_LICENSES.md for third-party models/audio). Note: this interactive Go/Wasm report site itself is ~4.6 MiB gzipped — completely separate from the 208.2–230.0 KiB engine."),
 		Cells: []widgets.FooterCell{
 			{
 				Label: kit.Lit("Pure-.hex binaries"),
-				Value: kit.Lit("214,760 B Linux ELF64 · 207,360 B Win64 PE32+"),
+				Value: kit.Lit("214,760 B Linux ELF64 · 235,520 B Win64 PE32+"),
 				Wide:  true,
 			},
 			{

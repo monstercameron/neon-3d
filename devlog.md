@@ -2010,3 +2010,42 @@ The second one is worth remembering. The cores wait for 9 % of all cycles at 720
 - **Checks:** all 145 play-through checks pass. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K, three walks through the range at 1080p end without a crash, and the offsets check is clean. With things moving in front of a still camera, and while shooting, none of the 8,640 blocks per view is noticeably worse than before.
 - **Options:** odd sizes, 1440p, `--no-half`, `--upscale`, `--no-taa` and `--shutter 0` are at least 68 dB from the old program after a few frames and equally bright.
 - **Sizes:** Oryon `214,760 B` (it was `213,224`), N1X byte for byte what it was. **Not verified:** nothing was run on N1X / Windows, none of this is in them.
+
+---
+
+## Section 72: Wave 12 — Full N1X Port of All 15 Rebuilt-Range Modules, 6 N1X Silicon Wins & `1075077`/`61f0a40` Sync (`2.15×` 4K on Real Silicon)
+
+Ported and verified the entire rebuilt-range pipeline from Oryon (`0edcacf → 295142f → 016ace9 → 1075077 → 61f0a40`) onto **`--target n1x`** (`x18`-TEB-pure Windows 11 ARM64 Pure-PE `build/neon3d_n1x.exe` and Linux ELF `src/aarch64/neon3d_n1x.hex`), keeping **`src/aarch64/neon3d_m1_obj.hex` and `build/neon3d_m1_obj` 100% byte-identical (`0`-byte diff, `214,760 B`, `sha256=eb602237...`)** to `61f0a40`.
+
+### 1. All 15 Sibling Modules + `1075077` + `61f0a40` Live on N1X (`0` writes to `x18`)
+- Enabled every Oryon rebuilt-range module on N1X: `TEX`, `S8`, `PK`, `HALF` (including `61f0a40` standing-still quarter-shading `HALF.emit_calm` with `USDOT` 1-cycle accum on X925), `TAA`, `MB`, `GRD`, `CON`, `FLOOR`, `AIR`, `SCH`, worker-side `vt_stream` (`pread64` via `win32_pread64`), `MO` (`emit_motion.py`), `RAS` (`emit_raster.py`), `FILL` (`emit_trifill.py`), quarter-rate shading behind `180°` motion blur, `1075077` invisible-grain distance skip (`p4q_det_done`), and single-instruction `load_f32` (`movi d{sd}, #0` / `fmov s{sd}, #imm8`).
+- **Two N1X bugs caught & fixed during multi-scene and live-play verification:**
+  1. `p4q16_fps_fp16` and `p4q8_proc_fp16` in `scripts/emit_m1_hex.py` still read the stale `x21 + 16384` 16-slot `TRI_CACHE` pointer instead of the new 64-slot `[sp + PK.SP_TC]` slab (causing `0xC0000005` on Ferrari 458 and Soldier). Fixed to use `PK.SLOTS - 1` + `[sp + PK.SP_TC]`.
+  2. `scripts/emit_win32_pe.py` `WM_RBUTTONDOWN` previously released mouse capture during Right-Click ADS, and `win32_veh_handler` now logs all `0xCxxxxxxx` fatal exceptions cleanly.
+
+### 2. Six Verified N1X-Specific Silicon Optimizations Kept (1 Neutral Reverted)
+| Experiment | Target / Change | Verified N1X Delta | Visual / Determinism | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **Exp A** (`emit_cloth.py`) | Single-pass `32v × 6c` FP16 NEON `cloth_mm_neon` + `clf_see` hidden-banner culling | `+2.67%` 720p | Bit-exact | **Kept** |
+| **Exp B** (`emit_texture.py`, `emit_shade8.py`) | `FDIV/FSQRT → FRECPE/FRSQRTE` inside texture/shade8 | `-0.31% .. +0.33%` (noise) | — | **Reverted** |
+| **Exp C** (`emit_texture.py`, `emit_floor.py`, `emit_air.py`, `emit_m1_hex.py`) | SVE2 `LD1W` / `LD1B` / `LD1W uxtw #2` hardware gathers on X925 | `+4.05%` 4K | Bit-exact | **Kept** |
+| **Exp D1** (`emit_m1_hex.py`) | Lowered Mode 3 (20-core) tile cutoff `512 → 200` | `+0.67%` 720p / `+0.83%` 1080p / `+0.94%` 4K | Bit-exact | **Kept** |
+| **Exp E1** (`emit_texture.py`) | Dropped Oryon's manual `ahead()` PRFM + redundant `split(4, 0)` on N1X | `+1.09%` 720p / `+1.44%` 4K | Bit-exact | **Kept** |
+| **Exp F** (`emit_m1_hex.py`) | Hardware monitor `LDAXR + WFE` idle sleep in `wl_spin` & `dp_wait` on N1X | `+0.72%` 720p / `+0.54%` 1080p / `+0.52%` 4K (eliminated thermal drift) | Bit-exact | **Kept** |
+| **Exp G** (`emit_motion.py`) | Replaced `FDIV.4S` (`0.25/c`) with `FRECPE + 1-NR` (`2.0/c`) in `MO.emit_tile` | `+1.07%` 720p / `+0.55%` 1080p / `+0.60%` 4K moving | `89.06 dB` PSNR (`±1` LSB on `0.039%` px) | **Kept** |
+
+### 3. Final N1X Benchmarks (`0edcacf` Baseline → `1075077 + N1X` 4-Round ABBA → `61f0a40 + N1X` Final)
+Measured natively on **Windows 11 ARM64 (NVIDIA RTX Spark N1X, `-j 20 --fx-ultra --bench`)**:
+
+| Rebuilt Shoothouse Mode | `0edcacf` N1X Baseline | `1075077 + N1X` (4-Round ABBA) | `61f0a40 + N1X` Final (Still Quarter) | Total Gain vs `0edcacf` |
+| :--- | :---: | :---: | :---: | :---: |
+| **720p (`1280×720`, default)** | `11.19 ms` (`89.4 FPS`) | `8.22 ms` (`121.7 FPS`) | **`7.84 ms` (`127 FPS`)** | **`+42.7%` (`1.43×`)** |
+| **720p (`--cam-spin 2.0` moving)** | `11.13 ms` (`89.8 FPS`) | `8.28 ms` (`120.8 FPS`) | **`8.07 ms` (`123 FPS`)** | **`+37.9%` (`1.38×`)** |
+| **1080p (`1920×1080`, default)** | `18.98 ms` (`52.7 FPS`) | `10.69 ms` (`93.5 FPS`) | **`9.88 ms` (`101 FPS`)** | **`+92.1%` (`1.92×`)** |
+| **1440p (`2560×1440`, default)** | — | `15.41 ms` (`64 FPS`) | **`13.72 ms` (`72 FPS`)** | — |
+| **4K UHD (`3840×2160`, default)** | `55.41 ms` (`18.0 FPS`) | `28.50 ms` (`35.1 FPS`) | **`25.73 ms` (`38 FPS`)** | **`+115.4%` (`2.15×`)** |
+
+- **Full 6-Resolution Sweep (`61f0a40 + N1X`, `--fx-ultra -j 20`):** `360p` `132 FPS` (`7.51 ms`) · `720p` `127 FPS` (`7.84 ms`) · `900p` `117 FPS` (`8.53 ms`) · `1080p` `101 FPS` (`9.88 ms`) · `1440p` `72 FPS` (`13.72 ms`) · `4K UHD` `38 FPS` (`25.73 ms`, `--upscale 1.5` `42 FPS` / `23.45 ms`).
+- **Secondary Scenes & Physics (all `exit=0`):** Ferrari 458 `179 FPS` 720p (`5.57 ms`) / `48 FPS` 4K (`20.47 ms`), Soldier `--anim` `458 FPS` (`2.17 ms`), Camaro Fleet (10 cars) `343 FPS` (`2.91 ms`), Lua JIT + Jolt Physics `--phys-sim 2.0` `1700 PTS x10` (`CRC32C=0x1ce85099`).
+- **Determinism & Purity:** `-j 20` and `-j 1` match bit-for-bit (`CRC32C=0x4111e658`); `0` `x18` writes across both `neon3d_n1x.hex` and `neon3d_n1x_pe.hex`.
+- **Binary Sizes:** Oryon Linux ELF64 `214,760 B` (`209.7 KiB`, `0`-byte diff vs `61f0a40`), N1X Linux ELF `.hex` `217,784 B` (`212.7 KiB`), N1X Windows ARM64 Pure-PE `build/neon3d_n1x.exe` **`235,520 B` (`230.0 KiB`)**.

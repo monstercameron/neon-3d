@@ -20,6 +20,7 @@ def emit_rays(b, e, c):
     K, KI, KV, st_ldr, st_ldr_s = (e[n] for n in "K KI KV st_ldr st_ldr_s".split()); T = "" if c == 1 else c; N = 1 << c; sh = 2 - c
     umaxp = lambda d, n, m: b.emit(0x6EA0A400 | m << 16 | n << 5 | d, "umaxp .4s")
     b.label(f"p11{T}_floor")
+    if e["IS_N1X"]: b.sve_ptrue_s(0)
     st_ldr_s(0, e["ST_FOCAL_X"]); st_ldr_s(1, e["ST_FOCAL_Y"]); st_ldr_s(2, e["ST_CX"]); st_ldr_s(3, e["ST_CY"])
     b.ins_s(26, 0, 0); b.ins_s(26, 1, 1); b.ins_s(26, 2, 2); b.ins_s(26, 3, 3)  # v26 = (FX, FY, CX, CY)
     row0(b, e, c)
@@ -79,8 +80,11 @@ def emit_rays(b, e, c):
     b.vorr(6, 17, 17); b.vfmla(6, 21, 18); b.vfmul(6, 6, 3); b.vfmul_el(6, 6, 26, 1); b.dup_4s_el(5, 26, 3); b.vfsub(5, 5, 6) # sy
     b.vfcvtms_4s(4, 4); b.vfcvtms_4s(5, 5)
     b.dup_4s(6, 22); b.dup_4s(7, 23); b.vcmhi_4s(8, 6, 4); b.vcmhi_4s(9, 7, 5); b.vand(8, 8, 9); b.vand(8, 8, 25)
-    b.vmul_4s(9, 5, 6); b.vadd_4s(9, 9, 4); b.vand(9, 9, 8); b.vshl_4s(9, 9, 2)
-    for lane in range(4): b.umov_s(0, 9, lane); b.ldr_reg(2, 21, 0, w=True); b.ins_s_w(10, lane, 2)
+    b.vmul_4s(9, 5, 6); b.vadd_4s(9, 9, 4); b.vand(9, 9, 8)
+    if e["IS_N1X"]: b.sve_ld1w_uxtw_lsl2(10, 0, 21, 9)
+    else:
+        b.vshl_4s(9, 9, 2)
+        for lane in range(4): b.umov_s(0, 9, lane); b.ldr_reg(2, 21, 0, w=True); b.ins_s_w(10, lane, 2)
     b.vfmul(11, 20, 2); b.vfsub(11, 11, 10)                                     # delta = ray z - scene z
     b.vfcmgt_z(12, 11); b.vand(12, 12, 8); K(0, 0.98); b.vfcmgt(0, 10, 0); b.vand(12, 12, 0); b.vbic(12, 12, 22)
     K(0, 0.50); K(3, 0.02); b.vfmla(3, 21, 0); b.vfmul(3, 3, 20); b.vfcmgt(3, 3, 11); b.vand(12, 12, 3)         # thickness
@@ -117,8 +121,11 @@ def emit_rays(b, e, c):
     b.vand(1, 1, 22); b.vfmul(14, 13, 1)                                        # v14 = weight (0 = miss)
     b.vfcvtms_4s(4, 4); b.vfcvtms_4s(5, 5); KI(2, 0); b.vsmax_4s(4, 4, 2); b.vsmax_4s(5, 5, 2)
     b.sub_imm(0, 22, 1, w=True); b.dup_4s(2, 0); b.vsmin_4s(4, 4, 2); b.sub_imm(0, 23, 1, w=True); b.dup_4s(2, 0); b.vsmin_4s(5, 5, 2)
-    b.dup_4s(2, 22); b.vmul_4s(5, 5, 2); b.vadd_4s(5, 5, 4); b.vshl_4s(5, 5, 2)
-    for lane in range(4): b.umov_s(0, 5, lane); b.ldr_reg(2, 20, 0, w=True); b.ins_s_w(4, lane, 2)
+    b.dup_4s(2, 22); b.vmul_4s(5, 5, 2); b.vadd_4s(5, 5, 4)
+    if e["IS_N1X"]: b.sve_ld1w_uxtw_lsl2(4, 0, 20, 5)
+    else:
+        b.vshl_4s(5, 5, 2)
+        for lane in range(4): b.umov_s(0, 5, lane); b.ldr_reg(2, 20, 0, w=True); b.ins_s_w(4, lane, 2)
     KI(2, 0xFF); K(3, 1.0 / 255.0)
     b.vushr_4s(5, 4, 16); b.vand(5, 5, 2); b.vushr_4s(6, 4, 8); b.vand(6, 6, 2); b.vand(7, 4, 2)
     for c in (5, 6, 7): b.vucvtf_4s(c, c); b.vfmul(c, c, 3); b.vfmul(c, c, c)
