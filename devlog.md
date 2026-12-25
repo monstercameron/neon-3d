@@ -2271,6 +2271,28 @@ The median frame gains 0 to 4 %. The rest is stalls that no longer happen, so th
 
 **Lessons:** look at the mean and the slow frames, not only at the median of pairs; that is how this stayed hidden. And a change that helps on a quiet machine has to be tried next to a busy one.
 
-- **Known gap:** nobody watches the main thread during the game logic, when all workers sleep. That is probably why several bursty programs at once still make the slowest frames slower.
+- **Known gap:** several bursty programs at once still make the slowest frames slower. Closed in section 81.
 - **Checks:** 144 of 145 play-through checks pass. The one that failed wants an empty case to bounce, and that is luck: the build before fails it in 4 of 10 tries, this one in 3 of 10. 80 pictures are the same to the bit as before and 60 the same as in a second run, the showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
 - **Sizes:** Oryon `217,192 B` (it was `215,976`), N1X byte for byte the same. Only Oryon has this. **Not verified:** nothing was run on N1X / Windows.
+
+## 81. The Way Out, for Everybody
+
+With two or more programs busy in bursts, section 80 made the mean better and the slowest 1 % worse. The guess was that nobody watches the main thread during the game logic. That was wrong: the logic took 0.1 ms in every slow frame but one. A list of who waited in each frame over 9 ms showed three other gaps:
+
+- **Banner steps** are solved in the pause between two frames. A worker that lost its core halfway through one made the next frame wait 10 ms, outside of every phase. That wait now looks after the worker like any other.
+- **The watcher sat out itself.** Worker 1 watches the main thread, but it can lose its core like anyone else. Worker 12, on the slower cluster, now watches as well.
+- **The main thread went to sleep too early,** after 64 short waits, and those can pass before the three looks are done. It now counts looks, 30 of them.
+
+| 720p, 60 Hz, slow turn | section 79 | section 80 | now |
+| :-- | :-- | :-- | :-- |
+| 2 programs in bursts, mean | 5.49 ms | 4.66 | **4.47**, `-19 %` |
+| 2 programs in bursts, slowest 1 % | 11.8 ms | 12.0 | **8.1**, `-31 %` |
+| 5 programs in bursts, mean | 6.15 ms | 5 to 10 % below section 79 | **5.20**, `-16 %` (other runs `-10` to `-17 %`) |
+| 5 programs in bursts, slowest 1 % | 13.1 ms | worse, about `+60 %` in two runs | 12.2, `-7 %`; other runs from `-17` to `+16 %`, no clear change |
+| 1080p, 2 programs in bursts, slowest 1 % | 17.7 ms | 21.4 | **16.4**, `-8 %` |
+| no other programs, mean | 5.37 ms | 4.26 | 4.20, `-22 %` |
+
+- **4K had a small loss,** `+1.0` to `+2.5 %` in the mean in five comparisons, all of it in the slowest frames. One burst of a browser on five or six cores made five workers sit out for three whole frames, over 100 ms, long after the browser was done. Above 1440p a worker now goes home on its own after 20 ms: `+0.2` and `-0.7 %`, which is noise. At 720p that limit made things worse with five bursty programs (`-8` instead of `-14 %`), so it does not apply there.
+- **What is left:** core 0 can be taken too, and then the worker on it waits like before. Seen in about 1 of 700 frames with five such programs.
+- **Checks:** all 145 play-through checks pass, 80 pictures are the same to the bit as in section 80, the showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `217,720 B` (it was `217,192`), N1X byte for byte the same.

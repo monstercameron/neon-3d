@@ -618,7 +618,9 @@ def emit_cloth_engine(b, is_n1x, g):
         b.ldr_u(1, 20, CC_HOLD, w=True); b.cmp_imm(1, 0, w=True); b.sub_imm(2, 1, 1, w=True); b.csel(1, 2, 31, 1, w=True)
         b.ldr_u(3, 20, CC_DEFER, w=True); b.cbz(3, "clf_hold", w=True); b.add_imm(9, 20, CC_LEFT); b.ldar(0, 9); b.cbz(0, "clf_hold"); b.movz(1, 20, w=True); b.ldr_u(3, 20, CC_LATE, w=True); b.add_imm(3, 3, 1, w=True); b.str_u(3, 20, CC_LATE, w=True)
         b.label("clf_hold"); b.str_u(1, 20, CC_HOLD, w=True)
-    b.label("clf_wait"); b.add_imm(9, 20, CC_LEFT); b.ldar(0, 9); b.cbz(0, "clf_idle"); b.bl("cloth_run"); b.yield_i(); b.b("clf_wait")     # normally long done
+    b.label("clf_wait"); b.add_imm(9, 20, CC_LEFT); b.ldar(0, 9); b.cbz(0, "clf_idle"); b.bl("cloth_run")
+    if not is_n1x: b.bl("rescue_poll")
+    b.yield_i(); b.b("clf_wait")     # normally long done
     b.label("clf_idle")
     st_ldr_s(0, g["ST_ELAPSED_F32"]); b.ldr_s(1, 20, CC_LAST); b.str_s(0, 20, CC_LAST); b.fsub(0, 0, 1)
     b.load_f32(1, 0.0, tmp_w=0); b.fmax(0, 0, 1); b.load_f32(1, 0.07, tmp_w=0); b.fmin(0, 0, 1); b.str_s(0, 20, CC_DT)

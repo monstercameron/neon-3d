@@ -1987,7 +1987,7 @@ WL_HOT = 300
 if not IS_N1X: RSC.emit_watch_main(b, globals())
 b.cmp_imm(6, WL_HOT, w=True); b.bcc("lo", "wl_hot"); b.emit(0xD503205F, "wfe"); b.label("wl_hot")
 b.add_imm(6, 6, 1, w=True); b.mov_imm32(3, WL_HOT + 40); b.cmp_reg(6, 3, w=True); b.bcc("lt", "wl_spin")
-if not IS_N1X: b.b("wl_go_sleep"); b.label("wl_idle"); b.mov(0, 25, w=True); b.movz(1, 0, w=True); b.movz(2, 0, w=True); b.bl("run_phase_work")    # the frame is out: phase 0 = only the banner ticks that were put off
+if not IS_N1X: b.b("wl_go_sleep"); b.label("wl_idle"); b.mov(0, 25, w=True); b.movz(1, 0, w=True); b.movz(2, 0, w=True); RSC.emit_busy(b, globals(), True); b.bl("run_phase_work"); RSC.emit_busy(b, globals(), False, 1)    # the frame is out: phase 0 = only the banner ticks that were put off
 b.label("wl_go_sleep")
 # Register as sleeper BEFORE re-checking ST_EPOCH (proves zero lost wakeups!)
 b.add_imm(7, 27, ST_SLEEPERS)
@@ -2011,9 +2011,9 @@ b.mov(25, 1, w=True)        # w25 = my_epoch
 b.mov(0, 1, w=True)         # arg0: w0 = my_epoch
 b.lsr_imm(2, 1, 56)         # arg2: w2 = phase_id
 b.lsr_imm(1, 1, 32); b.lsl_imm(1, 1, 8, w=True); b.lsr_imm(1, 1, 8, w=True) # arg1: w1 = total_items (24-bit)
-if not IS_N1X: RSC.emit_busy(b, True)
+if not IS_N1X: RSC.emit_busy(b, globals(), True)
 b.bl("run_phase_work")
-if not IS_N1X: RSC.emit_busy(b, False)
+if not IS_N1X: RSC.emit_busy(b, globals(), False)
 b.movz(6, 0, w=True)
 b.b("wl_spin")
 
@@ -2226,7 +2226,7 @@ b.emit(0x885FFC00 | 5 << 5 | 3, "ldaxr w3, [x5]")   # every finished item wakes 
 b.cmp_reg(3, 4, w=True); b.bcc("hs", "dp_done")
 b.emit(0xD503205F, "wfe")
 if not IS_N1X:   # a worker that lost its core to another program is moved (scripts/emit_rescue.py)
-    b.mrs_cntvct(11); b.sub_reg(12, 11, 9); b.cmp_imm(12, RSC.LOOK); b.bcc("lo", "dp_calm"); b.bl("rescue_scan"); b.mov(9, 11); b.movz(10, 1, w=True); b.label("dp_calm")
+    b.mrs_cntvct(11); b.sub_reg(12, 11, 9); b.cmp_imm(12, RSC.LOOK); b.bcc("lo", "dp_calm"); b.bl("rescue_scan"); b.mov(9, 11); b.add_imm(10, 10, 1, w=True); b.label("dp_calm"); b.cmp_imm(10, 30, w=True); b.bcc("lo", "dp_wait")   # 30 looks before it goes to sleep, 1.5 ms and more
 b.add_imm(6, 6, 1, w=True); b.mov_imm32(7, 64); b.cmp_reg(6, 7, w=True); b.bcc("lt", "dp_wait")
 # Worker stalled >30 us: park main thread via FUTEX_WAIT_PRIVATE; last worker wakes us instantly!
 b.add_imm(7, 27, ST_MAIN_WAIT); b.movz(0, 1, w=True); b.stlr(0, 7, w=True)
