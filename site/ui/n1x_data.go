@@ -336,6 +336,12 @@ var n1xTaskRows = []N1XTaskRow{
 	{ID: "tf", Task: "Task F: XRGB Unpack (16px)", Baseline: "USHR+AND (3.08c X)", Candidate: "1-reg TBL (0.90c) vs LD4 (1.22c)", X925Gain: "3.44x (LD4 2.53x)", A725Gain: "5.03x (LD4 2.49x)", Verdict: "ADOPTED — 1-reg TBL wins; ST4 (0.19/c) TRAP"},
 	{ID: "tg", Task: "Task G: Recip / Rsqrt", Baseline: "FDIV (3.56c) / FSQRT+FDIV (7.18c)", Candidate: "FRECPE-1NR (0.69c) / FRSQRTE-1NR (0.86c)", X925Gain: "5.15x / 8.35x", A725Gain: "1.75x / 3.21x", Verdict: "ADOPTED — opposite of Oryon!"},
 	{ID: "th", Task: "Task H: Film Grain (16B)", Baseline: "Wang hash (17.53c X)", Candidate: "AESE+AESMC (0.45c 1rd / 1.79c 2rd)", X925Gain: "38.6x / 9.80x", A725Gain: "35.7x / 8.91x", Verdict: "ADOPTED — full 128-bit avalanche"},
+	{ID: "aa", Task: "Audio A: Blast Noise (512s)", Baseline: "Scalar LCG (390.3 ns X)", Candidate: "AESE+AESMC 4-way CTR (8.3 ns X!)", X925Gain: "46.82x", A725Gain: "21.79x", Verdict: "ADOPTED — Crypto AES as 0.064 c/samp audio noise!"},
+	{ID: "ab", Task: "Audio B: 8-Partial Modal Osc", Baseline: "Scalar sinf() x8 (8183 ns X)", Candidate: "FCMLA 4x Time-Interl (383.5 ns X)", X925Gain: "21.34x", A725Gain: "33.74x", Verdict: "ADOPTED — 5G Complex FMA damped steel/brass synth!"},
+	{ID: "ac", Task: "Audio C: 16-Voice Stereo Mix", Baseline: "Scalar FP32 (1076 ns X)", Candidate: "FMLA.8H (155.7 ns) vs RDM (201 ns)", X925Gain: "6.91x (RDM 5.34x)", A725Gain: "4.04x", Verdict: "ADOPTED — 1.20 c/frame for all 16 stereo voices"},
+	{ID: "ad", Task: "Audio D: 8-Tap Room FIR", Baseline: "NEON FMLA.4S (92.9 ns X)", Candidate: "FMLA.8H (46.0 ns) / SDOT (57.4 ns)", X925Gain: "2.02x (SDOT 1.62x)", A725Gain: "2.34x (SDOT 2.09x)", Verdict: "ADOPTED — FP16 wins; AI SDOT beats FP32 2.09x on A725"},
+	{ID: "ae", Task: "Audio E: Soft-Clip + int16", Baseline: "FDIV.4S + FCVTZS (271.0 ns X)", Candidate: "FRECPE.8H + FCVTZS + ZIP (72.6 ns)", X925Gain: "3.73x", A725Gain: "1.06x", Verdict: "ADOPTED — 16-voice hyperbolic limiter in 0.56 c/frm"},
+	{ID: "af", Task: "Audio F: Pitch Resample", Baseline: "Scalar Linear (393.2 ns X)", Candidate: "SVE2 LD1SH Gather (163.6 ns X)", X925Gain: "2.40x", A725Gain: "1.51x", Verdict: "ADOPTED — Hardware sign-extending 16b SVE2 gather"},
 }
 
 // Full 20 x 20 Core-to-Core Cache-Line Bounce Latency Matrix (ns/hop) measured on silicon.

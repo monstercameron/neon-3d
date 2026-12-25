@@ -185,6 +185,9 @@ class A64HexBuilder:
     def ldrb_u(self, rt, rn, off=0): self.emit(0x39400000 | (off << 10) | (rn << 5) | rt, f"ldrb w{rt}, [x{rn}, #{off}]")
     def strb_u(self, rt, rn, off=0): self.emit(0x39000000 | (off << 10) | (rn << 5) | rt, f"strb w{rt}, [x{rn}, #{off}]")
     def strh_u(self, rt, rn, off=0): assert off % 2 == 0; self.emit(0x79000000 | ((off // 2) << 10) | (rn << 5) | rt, f"strh w{rt}, [x{rn}, #{off}]")
+    def ldrh_u(self, rt, rn, off=0): assert off % 2 == 0; self.emit(0x79400000 | ((off // 2) << 10) | (rn << 5) | rt, f"ldrh w{rt}, [x{rn}, #{off}]")
+    def ldrsh_u(self, rt, rn, off=0): assert off % 2 == 0; self.emit(0x79C00000 | ((off // 2) << 10) | (rn << 5) | rt, f"ldrsh w{rt}, [x{rn}, #{off}]")
+    def ldrsh_reg_lsl1(self, rt, rn, rm): self.emit(0x78E07800 | (rm << 16) | (rn << 5) | rt, f"ldrsh w{rt}, [x{rn}, x{rm}, lsl #1]")
     def ldrb_reg(self, rt, rn, rm): self.emit(0x38606800 | (rm << 16) | (rn << 5) | rt, f"ldrb w{rt}, [x{rn}, x{rm}]")
     def strb_reg(self, rt, rn, rm): self.emit(0x38206800 | (rm << 16) | (rn << 5) | rt, f"strb w{rt}, [x{rn}, x{rm}]")
     def ldr_reg(self, rt, rn, rm, w=False): self.emit((0xB8606800 if w else 0xF8606800) | (rm << 16) | (rn << 5) | rt, f"ldr {'w' if w else 'x'}{rt}, [x{rn}, x{rm}]")
@@ -323,6 +326,15 @@ class A64HexBuilder:
     def vfcvtzs_8h(self, vd, vn):      self.emit(0x4EF9B800 | (vn << 5) | vd, f"fcvtzs v{vd}.8h, v{vn}.8h")
     def vfcvtzu_8h(self, vd, vn):      self.emit(0x6EF9B800 | (vn << 5) | vd, f"fcvtzu v{vd}.8h, v{vn}.8h")
     def vucvtf_8h(self, vd, vn):       self.emit(0x6E79D800 | (vn << 5) | vd, f"ucvtf v{vd}.8h, v{vn}.8h")
+    def vscvtf_8h(self, vd, vn):       self.emit(0x4E79D800 | (vn << 5) | vd, f"scvtf v{vd}.8h, v{vn}.8h")
+    def vfabs_8h(self, vd, vn):        self.emit(0x4EF8F800 | (vn << 5) | vd, f"fabs v{vd}.8h, v{vn}.8h")
+    def vzip1_8h(self, vd, vn, vm):    self._v3(0x4E403800, "zip1.8h", vd, vn, vm)
+    def vzip2_8h(self, vd, vn, vm):    self._v3(0x4E407800, "zip2.8h", vd, vn, vm)
+    def vdup_8h_h0(self, vd, vn):      self.emit(0x4E020400 | (vn << 5) | vd, f"dup v{vd}.8h, v{vn}.h[0]")
+    def vld2_8h_post32(self, vt, rn):  self.emit(0x4CDF8400 | (rn << 5) | vt, f"ld2 {{v{vt}.8h, v{(vt+1)&31}.8h}}, [x{rn}], #32")
+    def vfcmla_4s(self, vd, vn, vm, rot=0):
+        assert rot in (0, 1, 2, 3)
+        self.emit(0x6E80C400 | (rot << 11) | (vm << 16) | (vn << 5) | vd, f"fcmla v{vd}.4s, v{vn}.4s, v{vm}.4s, #{rot*90}")
     def vfcvtn_4h(self, vd, vn):       self.emit(0x0E216800 | (vn << 5) | vd, f"fcvtn v{vd}.4h, v{vn}.4s")
     def vfcvtn2_8h(self, vd, vn):      self.emit(0x4E216800 | (vn << 5) | vd, f"fcvtn2 v{vd}.8h, v{vn}.4s")
     def vfcvtl_4s(self, vd, vn):       self.emit(0x0E217800 | (vn << 5) | vd, f"fcvtl v{vd}.4s, v{vn}.4h")
@@ -9920,6 +9932,24 @@ GLYPHS = [
     [0x00,0x00,0x11,0x0A,0x04,0x0A,0x11], # x (19)
 ]
 b.data(bytes(byte for g in GLYPHS for byte in g), "5x7 HUD glyph table")
+
+# Pure-zerolang AArch64 16-Voice Polyphonic Sound Engine (AESE+AESMC, FCMLA.4S, FMLA.8H, FRECPE.8H)
+from emit_audio_engine import emit_audio_engine as _emit_audio_engine
+_emit_audio_engine(b, {
+    "ST_MUZZLE_SEED": ST_MUZZLE_SEED,
+    "ST_HUD_SCORE":   ST_HUD_SCORE,
+    "ST_HUD_COMBO":   ST_HUD_COMBO,
+    "ST_ACTION_CLIP": ST_ACTION_CLIP,
+    "ST_HIT_SPARK_T": ST_HIT_SPARK_T,
+    "ST_HIT_X":       ST_HIT_X,
+    "ST_HIT_Z":       ST_HIT_Z,
+    "ST_PLR_X":       ST_PLR_X,
+    "ST_PLR_Z":       ST_PLR_Z,
+    "ST_CAM_YAW":     ST_CAM_YAW,
+    "ST_SKEL_CLIP":   ST_SKEL_CLIP,
+    "ST_PLR_GND":     ST_PLR_GND,
+})
+
 b.align(8)
 _out_hex = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

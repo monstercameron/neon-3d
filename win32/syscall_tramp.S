@@ -174,3 +174,46 @@ win32_enter_worker:
     ldp x27, x28, [x17, #0xD8]
     mov x0,  #0
     br  x16
+
+// -----------------------------------------------------------------------------
+// void win32_call_audio_mix(void *fn, void *arena, void *state, int16_t *pcm, uint32_t frames)
+// Preserves Windows ARM64 callee-saved FP/SIMD regs d8..d15 and x29/x30 (x18 untouched).
+// -----------------------------------------------------------------------------
+    .globl win32_call_audio_mix
+    .align 4
+win32_call_audio_mix:
+    stp x29, x30, [sp, #-80]!
+    mov x29, sp
+    stp d8,  d9,  [sp, #16]
+    stp d10, d11, [sp, #32]
+    stp d12, d13, [sp, #48]
+    stp d14, d15, [sp, #64]
+    mov x16, x0
+    mov x0,  x1
+    mov x1,  x2
+    mov x2,  x3
+    mov w3,  w4
+    blr x16
+    ldp d8,  d9,  [sp, #16]
+    ldp d10, d11, [sp, #32]
+    ldp d12, d13, [sp, #48]
+    ldp d14, d15, [sp, #64]
+    ldp x29, x30, [sp], #80
+    ret
+
+// -----------------------------------------------------------------------------
+// void win32_call_audio_trigger(void *fn, void *arena, uint32_t preset, uint32_t delay, float gL, float gR)
+// s0=gL, s1=gR already in place per AAPCS64!
+// -----------------------------------------------------------------------------
+    .globl win32_call_audio_trigger
+    .align 4
+win32_call_audio_trigger:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    mov x16, x0
+    mov x0,  x1
+    mov w1,  w2
+    mov w2,  w3
+    blr x16
+    ldp x29, x30, [sp], #16
+    ret

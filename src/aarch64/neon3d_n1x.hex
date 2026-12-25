@@ -1,5 +1,5 @@
 ; neon3d_m1_obj — Pure-zerolang 18-Core TBDR V-Buffer + NEON SIMD + HDRI + PBR + Shadows + Wayland
-; Static PIE ELF64 (Linux AArch64), W^X, zero libc/libpthread/libwayland/SDL | Total: 98640 bytes (0x18150)
+; Static PIE ELF64 (Linux AArch64), W^X, zero libc/libpthread/libwayland/SDL | Total: 102848 bytes (0x191c0)
 
 ; === ELF64 Header + Program Headers (176 bytes, 0x0000..0x00af) ===
 0000: 7f 45 4c 46 02 01 01 00 00 00 00 00 00 00 00 00
@@ -8,7 +8,7 @@
 0030: 00 00 00 00 40 00 38 00 02 00 00 00 00 00 00 00
 0040: 01 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00
 0050: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
-0060: 50 81 01 00 00 00 00 00 50 81 01 00 00 00 00 00
+0060: c0 91 01 00 00 00 00 00 c0 91 01 00 00 00 00 00
 0070: 00 00 01 00 00 00 00 00 51 e5 74 64 06 00 00 00
 0080: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
 0090: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
@@ -25430,3 +25430,919 @@ fffc: c6 08 29 1e  ; fmul s6, s6, s9
 18124: 11 11 00 00 0f 10 0e 01 1e 00 00 00 00 00 00 00
 18134: 00 00 00 00 00 0c 0c 04 04 04 04 04 04 04 1f 04
 18144: 04 04 04 04 04 00 00 11 0a 04 0a 11
+; audio_trigger_voice:
+18150: 03 00 82 d2  ; movz x3, #0x1000
+18154: 03 2e ab f2  ; movk x3, #0x5970, lsl #16
+18158: 03 00 03 8b  ; add x3, x0, x3
+1815c: 04 2e ab d2  ; movz x4, #0x5970
+18160: 04 00 04 8b  ; add x4, x0, x4
+18164: 05 00 80 52  ; movz w5, #0x0
+; atv_find_free:
+18168: a6 e0 79 d3  ; lsl x6, x5, #7
+1816c: 67 00 06 8b  ; add x7, x3, x6
+18170: e8 00 40 b9  ; ldr w8, [x7, #0]
+18174: c8 02 00 b4  ; cbz x8, atv_got_slot
+18178: a5 04 00 11  ; add w5, w5, #0x1
+1817c: bf 40 00 71  ; subs w31, w5, #0x10
+18180: 43 ff ff 54  ; b.lo atv_find_free
+18184: 85 24 40 b9  ; ldr w5, [x4, #36]
+18188: 0a 02 80 52  ; movz w10, #0x10
+; atv_steal_lp:
+1818c: a6 e0 79 d3  ; lsl x6, x5, #7
+18190: 67 00 06 8b  ; add x7, x3, x6
+18194: a8 04 00 11  ; add w8, w5, #0x1
+18198: e9 01 80 52  ; movz w9, #0xf
+1819c: 08 01 09 0a  ; and w8, w8, w9
+181a0: 88 24 00 b9  ; str w8, [x4, #36]
+181a4: e9 00 40 b9  ; ldr w9, [x7, #0]
+181a8: 3f 09 00 71  ; subs w31, w9, #0x2
+181ac: 01 01 00 54  ; b.ne atv_got_slot
+181b0: e9 0c 40 b9  ; ldr w9, [x7, #12]
+181b4: 2b 00 80 52  ; movz w11, #0x1
+181b8: 29 01 0b 0a  ; and w9, w9, w11
+181bc: 89 00 00 b4  ; cbz x9, atv_got_slot
+181c0: e5 03 08 2a  ; mov w5, w8
+181c4: 4a 05 00 51  ; sub w10, w10, #0x1
+181c8: 2a fe ff b5  ; cbnz x10, atv_steal_lp
+; atv_got_slot:
+181cc: 3f 40 00 71  ; subs w31, w1, #0x10
+181d0: 22 03 00 54  ; b.hs atv_try_proc
+181d4: 48 2e ab d2  ; movz x8, #0x5972
+181d8: 08 00 08 8b  ; add x8, x0, x8
+181dc: 29 e8 7b d3  ; lsl x9, x1, #5
+181e0: 08 01 09 8b  ; add x8, x8, x9
+181e4: 09 01 40 f9  ; ldr x9, [x8, #0]
+181e8: 69 02 00 b4  ; cbz x9, atv_try_proc
+181ec: 4a 00 80 52  ; movz w10, #0x2
+181f0: ea 00 00 b9  ; str w10, [x7, #0]
+181f4: 0a 09 40 b9  ; ldr w10, [x8, #8]
+181f8: ea 04 00 b9  ; str w10, [x7, #4]
+181fc: e2 08 00 b9  ; str w2, [x7, #8]
+18200: 0a 0d 40 b9  ; ldr w10, [x8, #12]
+18204: ea 0c 00 b9  ; str w10, [x7, #12]
+18208: 02 11 40 bd  ; ldr s2, [x8, #16]
+1820c: 03 08 22 1e  ; fmul s3, s0, s2
+18210: e3 10 00 bd  ; str s3, [x7, #16]
+18214: 24 08 22 1e  ; fmul s4, s1, s2
+18218: e4 14 00 bd  ; str s4, [x7, #20]
+1821c: ff 0c 00 f9  ; str x31, [x7, #24]
+18220: 0a 15 40 b9  ; ldr w10, [x8, #20]
+18224: ea 20 00 b9  ; str w10, [x7, #32]
+18228: 09 00 09 8b  ; add x9, x0, x9
+1822c: e9 14 00 f9  ; str x9, [x7, #40]
+18230: c0 03 5f d6  ; ret
+; atv_try_proc:
+18234: 3f 34 00 71  ; subs w31, w1, #0xd
+18238: 43 00 00 54  ; b.lo atv_pid_ok
+1823c: c0 03 5f d6  ; ret
+; atv_pid_ok:
+18240: 08 62 00 10  ; adr x8, audio_preset_table
+18244: 29 e4 7a d3  ; lsl x9, x1, #6
+18248: 08 01 09 8b  ; add x8, x8, x9
+1824c: 29 00 80 52  ; movz w9, #0x1
+18250: e9 00 00 b9  ; str w9, [x7, #0]
+18254: 09 01 40 b9  ; ldr w9, [x8, #0]
+18258: e9 04 00 b9  ; str w9, [x7, #4]
+1825c: e2 08 00 b9  ; str w2, [x7, #8]
+18260: 02 05 40 bd  ; ldr s2, [x8, #4]
+18264: e2 0c 00 bd  ; str s2, [x7, #12]
+18268: e0 10 00 bd  ; str s0, [x7, #16]
+1826c: e1 14 00 bd  ; str s1, [x7, #20]
+18270: 09 00 80 52  ; movz w9, #0x0
+18274: 09 f0 a7 72  ; movk w9, #0x3f80, lsl #16
+18278: 22 01 27 1e  ; fmov s2, w9
+1827c: e2 18 00 bd  ; str s2, [x7, #24]
+18280: 02 09 40 bd  ; ldr s2, [x8, #8]
+18284: e2 1c 00 bd  ; str s2, [x7, #28]
+18288: 09 00 80 52  ; movz w9, #0x0
+1828c: 22 01 27 1e  ; fmov s2, w9
+18290: e2 20 00 bd  ; str s2, [x7, #32]
+18294: 02 0d 40 bd  ; ldr s2, [x8, #12]
+18298: e2 24 00 bd  ; str s2, [x7, #36]
+1829c: 02 11 40 bd  ; ldr s2, [x8, #16]
+182a0: e2 28 00 bd  ; str s2, [x7, #40]
+182a4: 69 5c 00 10  ; adr x9, audio_init_z
+182a8: 22 0d 40 ad  ; ldp q2, q3, [x9, #0]
+182ac: 04 15 41 ad  ; ldp q4, q5, [x8, #32]
+182b0: e2 0c 80 3d  ; str q2, [x7, #48]
+182b4: e4 10 80 3d  ; str q4, [x7, #64]
+182b8: e3 14 80 3d  ; str q3, [x7, #80]
+182bc: e5 18 80 3d  ; str q5, [x7, #96]
+182c0: c0 03 5f d6  ; ret
+182c4: 00 00 00 00 00 00 00 00 00 00 00 00  ; align 16
+; audio_mix_block:
+182d0: fd 7b bf a9  ; stp x29, x30, [x31, #-16]!
+182d4: f3 53 bf a9  ; stp x19, x20, [x31, #-16]!
+182d8: f5 5b bf a9  ; stp x21, x22, [x31, #-16]!
+182dc: f7 63 bf a9  ; stp x23, x24, [x31, #-16]!
+182e0: f9 6b bf a9  ; stp x25, x26, [x31, #-16]!
+182e4: fb 73 bf a9  ; stp x27, x28, [x31, #-16]!
+182e8: f3 03 00 aa  ; mov x19, x0
+182ec: fb 03 01 aa  ; mov x27, x1
+182f0: f4 03 02 aa  ; mov x20, x2
+182f4: f5 03 03 2a  ; mov w21, w3
+182f8: 16 2e ab d2  ; movz x22, #0x5970
+182fc: 76 02 16 8b  ; add x22, x19, x22
+18300: 17 00 82 d2  ; movz x23, #0x1000
+18304: 17 2e ab f2  ; movk x23, #0x5970, lsl #16
+18308: 77 02 17 8b  ; add x23, x19, x23
+1830c: 18 00 84 d2  ; movz x24, #0x2000
+18310: 38 2e ab f2  ; movk x24, #0x5971, lsl #16
+18314: 78 02 18 8b  ; add x24, x19, x24
+18318: 19 00 84 d2  ; movz x25, #0x2000
+1831c: 19 2e ab f2  ; movk x25, #0x5970, lsl #16
+18320: 79 02 19 8b  ; add x25, x19, x25
+18324: c0 02 40 b9  ; ldr w0, [x22, #0]
+18328: a0 03 00 b5  ; cbnz x0, am_inited
+1832c: 20 00 80 52  ; movz w0, #0x1
+18330: c0 02 00 b9  ; str w0, [x22, #0]
+18334: e0 55 00 10  ; adr x0, audio_aes_seed
+18338: 00 04 40 ad  ; ldp q0, q1, [x0, #0]
+1833c: c0 0e 80 3d  ; str q0, [x22, #48]
+18340: c1 12 80 3d  ; str q1, [x22, #64]
+18344: e0 03 13 aa  ; mov x0, x19
+18348: a1 01 80 52  ; movz w1, #0xd
+1834c: 02 00 80 52  ; movz w2, #0x0
+18350: 4c 33 93 52  ; movz w12, #0x999a
+18354: 2c eb a7 72  ; movk w12, #0x3f59, lsl #16
+18358: 80 01 27 1e  ; fmov s0, w12
+1835c: 4c 33 93 52  ; movz w12, #0x999a
+18360: 2c eb a7 72  ; movk w12, #0x3f59, lsl #16
+18364: 81 01 27 1e  ; fmov s1, w12
+18368: 7a ff ff 97  ; bl 18150 (audio_trigger_voice)
+1836c: 9b 01 00 b4  ; cbz x27, am_inited
+18370: 60 53 47 b9  ; ldr w0, [x27, #1872]
+18374: c0 06 00 b9  ; str w0, [x22, #4]
+18378: 60 7f 46 b9  ; ldr w0, [x27, #1660]
+1837c: c0 0a 00 b9  ; str w0, [x22, #8]
+18380: 60 bf 43 b9  ; ldr w0, [x27, #956]
+18384: c0 0e 00 b9  ; str w0, [x22, #12]
+18388: 60 57 46 b9  ; ldr w0, [x27, #1620]
+1838c: c0 16 00 b9  ; str w0, [x22, #20]
+18390: 00 00 80 52  ; movz w0, #0x0
+18394: 00 00 27 1e  ; fmov s0, w0
+18398: c0 12 00 bd  ; str s0, [x22, #16]
+; am_inited:
+1839c: 9b 16 00 b4  ; cbz x27, am_triggers_done
+183a0: 6a 53 47 b9  ; ldr w10, [x27, #1872]
+183a4: cb 06 40 b9  ; ldr w11, [x22, #4]
+183a8: 5f 01 0b 6b  ; subs w31, w10, w11
+183ac: e0 05 00 54  ; b.eq am_chk_score
+183b0: ca 06 00 b9  ; str w10, [x22, #4]
+183b4: e0 03 13 aa  ; mov x0, x19
+183b8: 01 00 80 52  ; movz w1, #0x0
+183bc: 02 00 80 52  ; movz w2, #0x0
+183c0: ac 70 9d 52  ; movz w12, #0xeb85
+183c4: 2c ea a7 72  ; movk w12, #0x3f51, lsl #16
+183c8: 80 01 27 1e  ; fmov s0, w12
+183cc: cc cc 8c 52  ; movz w12, #0x6666
+183d0: cc ec a7 72  ; movk w12, #0x3f66, lsl #16
+183d4: 81 01 27 1e  ; fmov s1, w12
+183d8: 5e ff ff 97  ; bl 18150 (audio_trigger_voice)
+183dc: e0 03 13 aa  ; mov x0, x19
+183e0: 21 00 80 52  ; movz w1, #0x1
+183e4: 02 84 80 52  ; movz w2, #0x420
+183e8: 4c 33 93 52  ; movz w12, #0x999a
+183ec: 2c d3 a7 72  ; movk w12, #0x3e99, lsl #16
+183f0: 80 01 27 1e  ; fmov s0, w12
+183f4: 8c eb 91 52  ; movz w12, #0x8f5c
+183f8: 4c d8 a7 72  ; movk w12, #0x3ec2, lsl #16
+183fc: 81 01 27 1e  ; fmov s1, w12
+18400: 54 ff ff 97  ; bl 18150 (audio_trigger_voice)
+18404: e0 03 13 aa  ; mov x0, x19
+18408: 41 00 80 52  ; movz w1, #0x2
+1840c: 02 18 86 52  ; movz w2, #0x30c0
+18410: 4c e1 9a 52  ; movz w12, #0xd70a
+18414: 6c c4 a7 72  ; movk w12, #0x3e23, lsl #16
+18418: 80 01 27 1e  ; fmov s0, w12
+1841c: 6c 8f 82 52  ; movz w12, #0x147b
+18420: cc d5 a7 72  ; movk w12, #0x3eae, lsl #16
+18424: 81 01 27 1e  ; fmov s1, w12
+18428: 4a ff ff 97  ; bl 18150 (audio_trigger_voice)
+1842c: 0a 08 80 d2  ; movz x10, #0x40
+18430: 4a 2e ab f2  ; movk x10, #0x5972, lsl #16
+18434: 6a 02 0a 8b  ; add x10, x19, x10
+18438: 4a 01 40 f9  ; ldr x10, [x10, #0]
+1843c: 6a 01 00 b5  ; cbnz x10, am_chk_score
+18440: e0 03 13 aa  ; mov x0, x19
+18444: 41 01 80 52  ; movz w1, #0xa
+18448: 02 06 89 52  ; movz w2, #0x4830
+1844c: ac 99 99 52  ; movz w12, #0xcccd
+18450: 8c b9 a7 72  ; movk w12, #0x3dcc, lsl #16
+18454: 80 01 27 1e  ; fmov s0, w12
+18458: ec 51 98 52  ; movz w12, #0xc28f
+1845c: ac ce a7 72  ; movk w12, #0x3e75, lsl #16
+18460: 81 01 27 1e  ; fmov s1, w12
+18464: 3b ff ff 97  ; bl 18150 (audio_trigger_voice)
+; am_chk_score:
+18468: 6a 7f 46 b9  ; ldr w10, [x27, #1660]
+1846c: cb 0a 40 b9  ; ldr w11, [x22, #8]
+18470: 5f 01 0b 6b  ; subs w31, w10, w11
+18474: 29 02 00 54  ; b.ls am_chk_spark
+18478: ca 0a 00 b9  ; str w10, [x22, #8]
+1847c: 2b 02 00 94  ; bl 18d28 (audio_calc_hit_pan)
+18480: 6c 83 46 b9  ; ldr w12, [x27, #1664]
+18484: 61 00 80 52  ; movz w1, #0x3
+18488: 9f 09 00 71  ; subs w31, w12, #0x2
+1848c: a3 00 00 54  ; b.lo am_fire_ding
+18490: 01 01 80 52  ; movz w1, #0x8
+18494: 9f 0d 00 71  ; subs w31, w12, #0x3
+18498: 43 00 00 54  ; b.lo am_fire_ding
+1849c: 21 01 80 52  ; movz w1, #0x9
+; am_fire_ding:
+184a0: e0 03 13 aa  ; mov x0, x19
+184a4: 02 3c 80 52  ; movz w2, #0x1e0
+184a8: 2a ff ff 97  ; bl 18150 (audio_trigger_voice)
+184ac: 62 5f 46 bd  ; ldr s2, [x27, #1628]
+184b0: c2 12 00 bd  ; str s2, [x22, #16]
+184b4: 14 00 00 14  ; b 18504 (am_chk_reload)
+; am_chk_spark:
+184b8: 62 5f 46 bd  ; ldr s2, [x27, #1628]
+184bc: c3 12 40 bd  ; ldr s3, [x22, #16]
+184c0: c2 12 00 bd  ; str s2, [x22, #16]
+184c4: 4c e1 9a 52  ; movz w12, #0xd70a
+184c8: 6c 94 a7 72  ; movk w12, #0x3ca3, lsl #16
+184cc: 84 01 27 1e  ; fmov s4, w12
+184d0: 63 28 24 1e  ; fadd s3, s3, s4
+184d4: 40 20 23 1e  ; fcmp s2, s3
+184d8: 6d 01 00 54  ; b.le am_chk_reload
+184dc: 13 02 00 94  ; bl 18d28 (audio_calc_hit_pan)
+184e0: 8c 3d 8a 52  ; movz w12, #0x51ec
+184e4: 0c e7 a7 72  ; movk w12, #0x3f38, lsl #16
+184e8: 84 01 27 1e  ; fmov s4, w12
+184ec: 00 08 24 1e  ; fmul s0, s0, s4
+184f0: 21 08 24 1e  ; fmul s1, s1, s4
+184f4: e0 03 13 aa  ; mov x0, x19
+184f8: 81 00 80 52  ; movz w1, #0x4
+184fc: 02 2d 80 52  ; movz w2, #0x168
+18500: 14 ff ff 97  ; bl 18150 (audio_trigger_voice)
+; am_chk_reload:
+18504: 6a bf 43 b9  ; ldr w10, [x27, #956]
+18508: cb 0e 40 b9  ; ldr w11, [x22, #12]
+1850c: ca 0e 00 b9  ; str w10, [x22, #12]
+18510: 5f 11 00 71  ; subs w31, w10, #0x4
+18514: 41 04 00 54  ; b.ne am_chk_gnd
+18518: 7f 11 00 71  ; subs w31, w11, #0x4
+1851c: 00 04 00 54  ; b.eq am_chk_gnd
+18520: e0 03 13 aa  ; mov x0, x19
+18524: a1 00 80 52  ; movz w1, #0x5
+18528: 02 00 80 52  ; movz w2, #0x0
+1852c: 0c 00 80 52  ; movz w12, #0x0
+18530: 0c e0 a7 72  ; movk w12, #0x3f00, lsl #16
+18534: 80 01 27 1e  ; fmov s0, w12
+18538: ac 99 99 52  ; movz w12, #0xcccd
+1853c: 8c e1 a7 72  ; movk w12, #0x3f0c, lsl #16
+18540: 81 01 27 1e  ; fmov s1, w12
+18544: 03 ff ff 97  ; bl 18150 (audio_trigger_voice)
+18548: e0 03 13 aa  ; mov x0, x19
+1854c: 81 01 80 52  ; movz w1, #0xc
+18550: 02 c8 99 52  ; movz w2, #0xce40
+18554: 4c 33 93 52  ; movz w12, #0x999a
+18558: 2c e3 a7 72  ; movk w12, #0x3f19, lsl #16
+1855c: 80 01 27 1e  ; fmov s0, w12
+18560: 4c 33 93 52  ; movz w12, #0x999a
+18564: 2c e3 a7 72  ; movk w12, #0x3f19, lsl #16
+18568: 81 01 27 1e  ; fmov s1, w12
+1856c: f9 fe ff 97  ; bl 18150 (audio_trigger_voice)
+18570: e0 03 13 aa  ; mov x0, x19
+18574: c1 00 80 52  ; movz w1, #0x6
+18578: 02 0c 90 52  ; movz w2, #0x8060
+1857c: 22 00 a0 72  ; movk w2, #0x1, lsl #16
+18580: cc cc 8c 52  ; movz w12, #0x6666
+18584: cc e4 a7 72  ; movk w12, #0x3f26, lsl #16
+18588: 80 01 27 1e  ; fmov s0, w12
+1858c: 8c 3d 8a 52  ; movz w12, #0x51ec
+18590: 0c e7 a7 72  ; movk w12, #0x3f38, lsl #16
+18594: 81 01 27 1e  ; fmov s1, w12
+18598: ee fe ff 97  ; bl 18150 (audio_trigger_voice)
+; am_chk_gnd:
+1859c: 6a 57 46 b9  ; ldr w10, [x27, #1620]
+185a0: cb 16 40 b9  ; ldr w11, [x22, #20]
+185a4: ca 16 00 b9  ; str w10, [x22, #20]
+185a8: 8a 01 00 b4  ; cbz x10, am_chk_step
+185ac: 6b 01 00 b5  ; cbnz x11, am_chk_step
+185b0: e0 03 13 aa  ; mov x0, x19
+185b4: 61 01 80 52  ; movz w1, #0xb
+185b8: 02 00 80 52  ; movz w2, #0x0
+185bc: ec 51 98 52  ; movz w12, #0xc28f
+185c0: ac de a7 72  ; movk w12, #0x3ef5, lsl #16
+185c4: 80 01 27 1e  ; fmov s0, w12
+185c8: ec 51 98 52  ; movz w12, #0xc28f
+185cc: ac de a7 72  ; movk w12, #0x3ef5, lsl #16
+185d0: 81 01 27 1e  ; fmov s1, w12
+185d4: df fe ff 97  ; bl 18150 (audio_trigger_voice)
+; am_chk_step:
+185d8: cc 1a 40 b9  ; ldr w12, [x22, #24]
+185dc: 9f 01 15 6b  ; subs w31, w12, w21
+185e0: 89 00 00 54  ; b.ls am_step_zero
+185e4: 8c 01 15 4b  ; sub w12, w12, w21
+185e8: cc 1a 00 b9  ; str w12, [x22, #24]
+185ec: 20 00 00 14  ; b 1866c (am_triggers_done)
+; am_step_zero:
+185f0: df 1a 00 b9  ; str w31, [x22, #24]
+185f4: 6a 37 43 b9  ; ldr w10, [x27, #820]
+185f8: aa 03 00 b4  ; cbz x10, am_triggers_done
+185fc: 6b 57 46 b9  ; ldr w11, [x27, #1620]
+18600: 6b 03 00 b4  ; cbz x11, am_triggers_done
+18604: 0c d8 89 52  ; movz w12, #0x4ec0
+18608: 5f 09 00 71  ; subs w31, w10, #0x2
+1860c: 41 00 00 54  ; b.ne am_step_fire
+18610: 0c cc 86 52  ; movz w12, #0x3660
+; am_step_fire:
+18614: cc 1a 00 b9  ; str w12, [x22, #24]
+18618: cd 1e 40 b9  ; ldr w13, [x22, #28]
+1861c: 2e 00 80 52  ; movz w14, #0x1
+18620: ad 01 0e 4a  ; eor w13, w13, w14
+18624: cd 1e 00 b9  ; str w13, [x22, #28]
+18628: 2c 85 8b 52  ; movz w12, #0x5c29
+1862c: ec d1 a7 72  ; movk w12, #0x3e8f, lsl #16
+18630: 80 01 27 1e  ; fmov s0, w12
+18634: ac 99 99 52  ; movz w12, #0xcccd
+18638: 8c c9 a7 72  ; movk w12, #0x3e4c, lsl #16
+1863c: 81 01 27 1e  ; fmov s1, w12
+18640: ed 00 00 b4  ; cbz x13, am_step_go
+18644: ac 99 99 52  ; movz w12, #0xcccd
+18648: 8c c9 a7 72  ; movk w12, #0x3e4c, lsl #16
+1864c: 80 01 27 1e  ; fmov s0, w12
+18650: 2c 85 8b 52  ; movz w12, #0x5c29
+18654: ec d1 a7 72  ; movk w12, #0x3e8f, lsl #16
+18658: 81 01 27 1e  ; fmov s1, w12
+; am_step_go:
+1865c: e0 03 13 aa  ; mov x0, x19
+18660: e1 00 80 52  ; movz w1, #0x7
+18664: 02 00 80 52  ; movz w2, #0x0
+18668: ba fe ff 97  ; bl 18150 (audio_trigger_voice)
+; am_triggers_done:
+1866c: c0 0e c0 3d  ; ldr q0, [x22, #48]
+18670: c4 12 c0 3d  ; ldr q4, [x22, #64]
+18674: e5 3c 00 10  ; adr x5, audio_aes_inc
+18678: a5 18 40 ad  ; ldp q5, q6, [x5, #0]
+1867c: 01 84 a5 4e  ; add v1.4s, v0.4s, v5.4s
+18680: 22 84 a5 4e  ; add v2.4s, v1.4s, v5.4s
+18684: 43 84 a5 4e  ; add v3.4s, v2.4s, v5.4s
+18688: 45 3e 00 10  ; adr x5, audio_fp16_consts
+1868c: a7 00 c0 3d  ; ldr q7, [x5, #0]
+18690: e6 03 18 aa  ; mov x6, x24
+18694: 07 02 80 52  ; movz w7, #0x10
+; am_aes_lp:
+18698: 08 1c a0 4e  ; orr v8.16b, v0.16b, v0.16b
+1869c: 88 48 28 4e  ; aese v8.16b, v4.16b
+186a0: 08 69 28 4e  ; aesmc v8.16b, v8.16b
+186a4: 29 1c a1 4e  ; orr v9.16b, v1.16b, v1.16b
+186a8: 89 48 28 4e  ; aese v9.16b, v4.16b
+186ac: 29 69 28 4e  ; aesmc v9.16b, v9.16b
+186b0: 4a 1c a2 4e  ; orr v10.16b, v2.16b, v2.16b
+186b4: 8a 48 28 4e  ; aese v10.16b, v4.16b
+186b8: 4a 69 28 4e  ; aesmc v10.16b, v10.16b
+186bc: 6b 1c a3 4e  ; orr v11.16b, v3.16b, v3.16b
+186c0: 8b 48 28 4e  ; aese v11.16b, v4.16b
+186c4: 6b 69 28 4e  ; aesmc v11.16b, v11.16b
+186c8: 00 84 a6 4e  ; add v0.4s, v0.4s, v6.4s
+186cc: 21 84 a6 4e  ; add v1.4s, v1.4s, v6.4s
+186d0: 42 84 a6 4e  ; add v2.4s, v2.4s, v6.4s
+186d4: 63 84 a6 4e  ; add v3.4s, v3.4s, v6.4s
+186d8: 08 d9 79 4e  ; scvtf v8.8h, v8.8h
+186dc: 08 1d 47 6e  ; fmul.8h v8, v8, v7
+186e0: 29 d9 79 4e  ; scvtf v9.8h, v9.8h
+186e4: 29 1d 47 6e  ; fmul.8h v9, v9, v7
+186e8: 4a d9 79 4e  ; scvtf v10.8h, v10.8h
+186ec: 4a 1d 47 6e  ; fmul.8h v10, v10, v7
+186f0: 6b d9 79 4e  ; scvtf v11.8h, v11.8h
+186f4: 6b 1d 47 6e  ; fmul.8h v11, v11, v7
+186f8: c8 24 00 ad  ; stp q8, q9, [x6, #0]
+186fc: ca 2c 01 ad  ; stp q10, q11, [x6, #32]
+18700: c6 00 01 91  ; add x6, x6, #0x40
+18704: e7 04 00 51  ; sub w7, w7, #0x1
+18708: 87 fc ff b5  ; cbnz x7, am_aes_lp
+1870c: c0 0e 80 3d  ; str q0, [x22, #48]
+18710: 00 1c 20 6e  ; eor v0.16b, v0.16b, v0.16b
+18714: 06 03 20 91  ; add x6, x24, #0x800
+18718: 07 08 80 52  ; movz w7, #0x40
+; am_clr_mix:
+1871c: c0 00 00 ad  ; stp q0, q0, [x6, #0]
+18720: c6 80 00 91  ; add x6, x6, #0x20
+18724: e7 04 00 51  ; sub w7, w7, #0x1
+18728: a7 ff ff b5  ; cbnz x7, am_clr_mix
+1872c: 1a 00 80 52  ; movz w26, #0x0
+; am_vloop:
+18730: 46 e3 79 d3  ; lsl x6, x26, #7
+18734: fc 02 06 8b  ; add x28, x23, x6
+18738: 80 03 40 b9  ; ldr w0, [x28, #0]
+1873c: e0 22 00 b4  ; cbz x0, am_vnext
+18740: 1f 08 00 71  ; subs w31, w0, #0x2
+18744: 60 0c 00 54  ; b.eq am_vpcm
+18748: 88 0b 40 b9  ; ldr w8, [x28, #8]
+1874c: 1f 01 15 6b  ; subs w31, w8, w21
+18750: 83 00 00 54  ; b.lo am_vstart_ok
+18754: 08 01 15 4b  ; sub w8, w8, w21
+18758: 88 0b 00 b9  ; str w8, [x28, #8]
+1875c: 0f 01 00 14  ; b 18b98 (am_vnext)
+; am_vstart_ok:
+18760: 9f 0b 00 b9  ; str w31, [x28, #8]
+18764: a9 02 08 4b  ; sub w9, w21, w8
+18768: 8a 07 40 b9  ; ldr w10, [x28, #4]
+1876c: 3f 01 0a 6b  ; subs w31, w9, w10
+18770: 2b 31 8a 1a  ; csel w11, w9, w10, 3
+18774: 4a 01 0b 4b  ; sub w10, w10, w11
+18778: 8a 07 00 b9  ; str w10, [x28, #4]
+1877c: 4a 00 00 b5  ; cbnz x10, am_vkeep_alive
+18780: 9f 03 00 b9  ; str w31, [x28, #0]
+; am_vkeep_alive:
+18784: ab 20 00 b4  ; cbz x11, am_vnext
+18788: 06 03 10 91  ; add x6, x24, #0x400
+1878c: 7f 01 15 6b  ; subs w31, w11, w21
+18790: e0 00 00 54  ; b.eq am_vsynth
+18794: 00 1c 20 6e  ; eor v0.16b, v0.16b, v0.16b
+18798: 07 04 80 52  ; movz w7, #0x20
+; am_clr_vb:
+1879c: c0 00 00 ad  ; stp q0, q0, [x6, #0]
+187a0: c6 80 00 91  ; add x6, x6, #0x20
+187a4: e7 04 00 51  ; sub w7, w7, #0x1
+187a8: a7 ff ff b5  ; cbnz x7, am_clr_vb
+; am_vsynth:
+187ac: 90 0f c0 3d  ; ldr q16, [x28, #48]
+187b0: 91 13 c0 3d  ; ldr q17, [x28, #64]
+187b4: 92 17 c0 3d  ; ldr q18, [x28, #80]
+187b8: 93 1b c0 3d  ; ldr q19, [x28, #96]
+187bc: 94 1b 40 bd  ; ldr s20, [x28, #24]
+187c0: 95 1f 40 bd  ; ldr s21, [x28, #28]
+187c4: 96 23 40 bd  ; ldr s22, [x28, #32]
+187c8: 97 27 40 bd  ; ldr s23, [x28, #36]
+187cc: 98 0f 40 bd  ; ldr s24, [x28, #12]
+187d0: 99 2b 40 bd  ; ldr s25, [x28, #40]
+187d4: 5a 1f 3a 6e  ; eor v26.16b, v26.16b, v26.16b
+187d8: 06 03 10 91  ; add x6, x24, #0x400
+187dc: c6 04 08 8b  ; add x6, x6, x8
+187e0: 07 07 08 8b  ; add x7, x24, x8
+187e4: ec 03 0b 2a  ; mov w12, w11
+; am_samp_lp:
+187e8: 40 1f ba 4e  ; orr v0.16b, v26.16b, v26.16b
+187ec: 00 c6 91 6e  ; fcmla v0.4s, v16.4s, v17.4s, #0
+187f0: 00 ce 91 6e  ; fcmla v0.4s, v16.4s, v17.4s, #90
+187f4: 10 1c a0 4e  ; orr v16.16b, v0.16b, v0.16b
+187f8: 41 1f ba 4e  ; orr v1.16b, v26.16b, v26.16b
+187fc: 41 c6 93 6e  ; fcmla v1.4s, v18.4s, v19.4s, #0
+18800: 41 ce 93 6e  ; fcmla v1.4s, v18.4s, v19.4s, #90
+18804: 32 1c a1 4e  ; orr v18.16b, v1.16b, v1.16b
+18808: 02 d6 32 4e  ; fadd v2.4s, v16.4s, v18.4s
+1880c: 43 04 0c 5e  ; mov s3, v2.s[1]
+18810: 44 04 1c 5e  ; mov s4, v2.s[3]
+18814: 63 28 24 1e  ; fadd s3, s3, s4
+18818: 63 08 39 1e  ; fmul s3, s3, s25
+1881c: ed 00 40 79  ; ldrh w13, [x7, #0]
+18820: e7 08 00 91  ; add x7, x7, #0x2
+18824: a4 01 27 1e  ; fmov s4, w13
+18828: 84 78 21 0e  ; fcvtl v4.4s, v4.4h
+1882c: 84 38 36 1e  ; fsub s4, s4, s22
+18830: 96 58 17 1f  ; fmadd s22, s4, s23, s22
+18834: c5 0a 34 1e  ; fmul s5, s22, s20
+18838: a5 08 38 1e  ; fmul s5, s5, s24
+1883c: 94 0a 35 1e  ; fmul s20, s20, s21
+18840: 63 28 25 1e  ; fadd s3, s3, s5
+18844: 63 68 21 0e  ; fcvtn v3.4h, v3.4s
+18848: 6d 00 26 1e  ; fmov w13, s3
+1884c: cd 00 00 79  ; strh w13, [x6, #0]
+18850: c6 08 00 91  ; add x6, x6, #0x2
+18854: 8c 05 00 51  ; sub w12, w12, #0x1
+18858: 8c fc ff b5  ; cbnz x12, am_samp_lp
+1885c: 90 0f 80 3d  ; str q16, [x28, #48]
+18860: 92 17 80 3d  ; str q18, [x28, #80]
+18864: 94 1b 00 bd  ; str s20, [x28, #24]
+18868: 96 23 00 bd  ; str s22, [x28, #32]
+1886c: 80 13 40 bd  ; ldr s0, [x28, #16]
+18870: 00 68 21 0e  ; fcvtn v0.4h, v0.4s
+18874: 1c 04 02 4e  ; dup v28.8h, v0.h[0]
+18878: 81 17 40 bd  ; ldr s1, [x28, #20]
+1887c: 21 68 21 0e  ; fcvtn v1.4h, v1.4s
+18880: 3d 04 02 4e  ; dup v29.8h, v1.h[0]
+18884: 06 03 10 91  ; add x6, x24, #0x400
+18888: 07 03 20 91  ; add x7, x24, #0x800
+1888c: 08 03 30 91  ; add x8, x24, #0xc00
+18890: 09 04 80 52  ; movz w9, #0x20
+; am_mix_lp:
+18894: c0 04 40 ad  ; ldp q0, q1, [x6, #0]
+18898: c6 80 00 91  ; add x6, x6, #0x20
+1889c: e2 0c 40 ad  ; ldp q2, q3, [x7, #0]
+188a0: 04 15 40 ad  ; ldp q4, q5, [x8, #0]
+188a4: 02 0c 5c 4e  ; fmla.8h v2, v0, v28
+188a8: 23 0c 5c 4e  ; fmla.8h v3, v1, v28
+188ac: 04 0c 5d 4e  ; fmla.8h v4, v0, v29
+188b0: 25 0c 5d 4e  ; fmla.8h v5, v1, v29
+188b4: e2 0c 00 ad  ; stp q2, q3, [x7, #0]
+188b8: e7 80 00 91  ; add x7, x7, #0x20
+188bc: 04 15 00 ad  ; stp q4, q5, [x8, #0]
+188c0: 08 81 00 91  ; add x8, x8, #0x20
+188c4: 29 05 00 51  ; sub w9, w9, #0x1
+188c8: 69 fe ff b5  ; cbnz x9, am_mix_lp
+188cc: b3 00 00 14  ; b 18b98 (am_vnext)
+; am_vpcm:
+188d0: 88 0b 40 b9  ; ldr w8, [x28, #8]
+188d4: 1f 01 15 6b  ; subs w31, w8, w21
+188d8: 83 00 00 54  ; b.lo am_vpcm_go
+188dc: 08 01 15 4b  ; sub w8, w8, w21
+188e0: 88 0b 00 b9  ; str w8, [x28, #8]
+188e4: ad 00 00 14  ; b 18b98 (am_vnext)
+; am_vpcm_go:
+188e8: 9f 0b 00 b9  ; str w31, [x28, #8]
+188ec: 8f 17 40 f9  ; ldr x15, [x28, #40]
+188f0: 90 0f 40 f9  ; ldr x16, [x28, #24]
+188f4: 91 23 40 b9  ; ldr w17, [x28, #32]
+188f8: 8e 07 40 b9  ; ldr w14, [x28, #4]
+188fc: 8d 0f 40 b9  ; ldr w13, [x28, #12]
+18900: 6e 09 00 b4  ; cbz x14, am_vpcm_kill
+18904: 88 09 00 b5  ; cbnz x8, am_vpcm_resamp
+18908: 0a 00 80 52  ; movz w10, #0x0
+1890c: 2a 00 a0 72  ; movk w10, #0x1, lsl #16
+18910: 3f 02 0a 6b  ; subs w31, w17, w10
+18914: 01 09 00 54  ; b.ne am_vpcm_resamp
+18918: ea ff 9f 52  ; movz w10, #0xffff
+1891c: 0a 02 0a 0a  ; and w10, w16, w10
+18920: aa 08 00 b5  ; cbnz x10, am_vpcm_resamp
+18924: 0a fe 50 d3  ; lsr x10, x16, #16
+18928: 4b 01 08 91  ; add x11, x10, #0x200
+1892c: 7f 01 0e eb  ; subs x31, x11, x14
+18930: 28 08 00 54  ; b.hi am_vpcm_resamp
+18934: e5 28 00 10  ; adr x5, audio_fp16_consts
+18938: be 00 c0 3d  ; ldr q30, [x5, #0]
+1893c: 0c 00 80 52  ; movz w12, #0x0
+18940: 0c e0 a7 72  ; movk w12, #0x3f00, lsl #16
+18944: 82 01 27 1e  ; fmov s2, w12
+18948: 80 13 40 bd  ; ldr s0, [x28, #16]
+1894c: 00 08 22 1e  ; fmul s0, s0, s2
+18950: 00 68 21 0e  ; fcvtn v0.4h, v0.4s
+18954: 1c 04 02 4e  ; dup v28.8h, v0.h[0]
+18958: 81 17 40 bd  ; ldr s1, [x28, #20]
+1895c: 21 08 22 1e  ; fmul s1, s1, s2
+18960: 21 68 21 0e  ; fcvtn v1.4h, v1.4s
+18964: 3d 04 02 4e  ; dup v29.8h, v1.h[0]
+18968: 07 03 20 91  ; add x7, x24, #0x800
+1896c: 08 03 30 91  ; add x8, x24, #0xc00
+18970: 4c 00 80 52  ; movz w12, #0x2
+18974: ac 01 0c 0a  ; and w12, w13, w12
+18978: 6c 02 00 b5  ; cbnz x12, am_vpcm_stereo_fast
+1897c: e6 05 0a 8b  ; add x6, x15, x10
+18980: 09 04 80 52  ; movz w9, #0x20
+; am_vpcm_mono_lp:
+18984: c0 04 c1 ac  ; ldp q0, q1, [x6], #32
+18988: 00 d8 79 4e  ; scvtf v0.8h, v0.8h
+1898c: 00 1c 5e 6e  ; fmul.8h v0, v0, v30
+18990: 21 d8 79 4e  ; scvtf v1.8h, v1.8h
+18994: 21 1c 5e 6e  ; fmul.8h v1, v1, v30
+18998: e2 0c 40 ad  ; ldp q2, q3, [x7, #0]
+1899c: 04 15 40 ad  ; ldp q4, q5, [x8, #0]
+189a0: 02 0c 5c 4e  ; fmla.8h v2, v0, v28
+189a4: 23 0c 5c 4e  ; fmla.8h v3, v1, v28
+189a8: 04 0c 5d 4e  ; fmla.8h v4, v0, v29
+189ac: 25 0c 5d 4e  ; fmla.8h v5, v1, v29
+189b0: e2 0c 81 ac  ; stp q2, q3, [x7], #32
+189b4: 04 15 81 ac  ; stp q4, q5, [x8], #32
+189b8: 29 05 00 51  ; sub w9, w9, #0x1
+189bc: 49 fe ff b5  ; cbnz x9, am_vpcm_mono_lp
+189c0: 12 00 00 14  ; b 18a08 (am_vpcm_fast_done)
+; am_vpcm_stereo_fast:
+189c4: e6 09 0a 8b  ; add x6, x15, x10
+189c8: 09 08 80 52  ; movz w9, #0x40
+; am_vpcm_st_lp:
+189cc: c0 84 df 4c  ; ld2 {v0.8h, v1.8h}, [x6], #32
+189d0: 00 d8 79 4e  ; scvtf v0.8h, v0.8h
+189d4: 00 1c 5e 6e  ; fmul.8h v0, v0, v30
+189d8: 21 d8 79 4e  ; scvtf v1.8h, v1.8h
+189dc: 21 1c 5e 6e  ; fmul.8h v1, v1, v30
+189e0: e2 00 c0 3d  ; ldr q2, [x7, #0]
+189e4: 04 01 c0 3d  ; ldr q4, [x8, #0]
+189e8: 02 0c 5c 4e  ; fmla.8h v2, v0, v28
+189ec: 24 0c 5d 4e  ; fmla.8h v4, v1, v29
+189f0: e2 00 80 3d  ; str q2, [x7, #0]
+189f4: e7 40 00 91  ; add x7, x7, #0x10
+189f8: 04 01 80 3d  ; str q4, [x8, #0]
+189fc: 08 41 00 91  ; add x8, x8, #0x10
+18a00: 29 05 00 51  ; sub w9, w9, #0x1
+18a04: 49 fe ff b5  ; cbnz x9, am_vpcm_st_lp
+; am_vpcm_fast_done:
+18a08: 70 bd 70 d3  ; lsl x16, x11, #16
+18a0c: 7f 01 0e eb  ; subs x31, x11, x14
+18a10: a3 00 00 54  ; b.lo am_vpcm_save
+18a14: 2c 00 80 52  ; movz w12, #0x1
+18a18: ac 01 0c 0a  ; and w12, w13, w12
+18a1c: 8c 00 00 b4  ; cbz x12, am_vpcm_kill
+18a20: 10 00 80 d2  ; movz x16, #0x0
+; am_vpcm_save:
+18a24: 90 0f 00 f9  ; str x16, [x28, #24]
+18a28: 5c 00 00 14  ; b 18b98 (am_vnext)
+; am_vpcm_kill:
+18a2c: 9f 03 00 b9  ; str w31, [x28, #0]
+18a30: 5a 00 00 14  ; b 18b98 (am_vnext)
+; am_vpcm_resamp:
+18a34: 94 13 40 bd  ; ldr s20, [x28, #16]
+18a38: 95 17 40 bd  ; ldr s21, [x28, #20]
+18a3c: 0c 00 80 52  ; movz w12, #0x0
+18a40: 0c 00 a7 72  ; movk w12, #0x3800, lsl #16
+18a44: 96 01 27 1e  ; fmov s22, w12
+18a48: 0c 00 80 52  ; movz w12, #0x0
+18a4c: 0c f0 a6 72  ; movk w12, #0x3780, lsl #16
+18a50: 97 01 27 1e  ; fmov s23, w12
+18a54: 06 03 20 91  ; add x6, x24, #0x800
+18a58: c6 04 08 8b  ; add x6, x6, x8
+18a5c: 07 03 30 91  ; add x7, x24, #0xc00
+18a60: e7 04 08 8b  ; add x7, x7, x8
+18a64: a9 02 08 4b  ; sub w9, w21, w8
+18a68: cc bd 70 d3  ; lsl x12, x14, #16
+18a6c: eb ff 9f 52  ; movz w11, #0xffff
+; am_vpcm_rlp:
+18a70: 0a fe 50 d3  ; lsr x10, x16, #16
+18a74: 5f 01 0e eb  ; subs x31, x10, x14
+18a78: 43 01 00 54  ; b.lo am_vpcm_idx_ok
+18a7c: 24 00 80 52  ; movz w4, #0x1
+18a80: a4 01 04 0a  ; and w4, w13, w4
+18a84: 44 fd ff b4  ; cbz x4, am_vpcm_kill
+18a88: 10 02 0c cb  ; sub x16, x16, x12
+18a8c: 0a fe 50 d3  ; lsr x10, x16, #16
+18a90: 5f 01 0e eb  ; subs x31, x10, x14
+18a94: 63 00 00 54  ; b.lo am_vpcm_idx_ok
+18a98: 10 00 80 d2  ; movz x16, #0x0
+18a9c: 0a 00 80 d2  ; movz x10, #0x0
+; am_vpcm_idx_ok:
+18aa0: 44 05 00 91  ; add x4, x10, #0x1
+18aa4: 9f 00 0e eb  ; subs x31, x4, x14
+18aa8: c3 00 00 54  ; b.lo am_vpcm_idx1_ok
+18aac: 25 00 80 52  ; movz w5, #0x1
+18ab0: a5 01 05 0a  ; and w5, w13, w5
+18ab4: e4 03 0a aa  ; mov x4, x10
+18ab8: 45 00 00 b4  ; cbz x5, am_vpcm_idx1_ok
+18abc: 04 00 80 d2  ; movz x4, #0x0
+; am_vpcm_idx1_ok:
+18ac0: 05 02 0b 0a  ; and w5, w16, w11
+18ac4: a2 00 22 1e  ; scvtf s2, w5
+18ac8: 42 08 37 1e  ; fmul s2, s2, s23
+18acc: 45 00 80 52  ; movz w5, #0x2
+18ad0: a5 01 05 0a  ; and w5, w13, w5
+18ad4: 65 01 00 b5  ; cbnz x5, am_vpcm_rstereo
+18ad8: e0 79 ea 78  ; ldrsh w0, [x15, x10, lsl #1]
+18adc: 00 00 22 1e  ; scvtf s0, w0
+18ae0: e1 79 e4 78  ; ldrsh w1, [x15, x4, lsl #1]
+18ae4: 21 00 22 1e  ; scvtf s1, w1
+18ae8: 21 38 20 1e  ; fsub s1, s1, s0
+18aec: 20 00 02 1f  ; fmadd s0, s1, s2, s0
+18af0: 00 08 36 1e  ; fmul s0, s0, s22
+18af4: 03 08 34 1e  ; fmul s3, s0, s20
+18af8: 04 08 35 1e  ; fmul s4, s0, s21
+18afc: 13 00 00 14  ; b 18b48 (am_vpcm_raccum)
+; am_vpcm_rstereo:
+18b00: e2 09 0a 8b  ; add x2, x15, x10
+18b04: e3 09 04 8b  ; add x3, x15, x4
+18b08: 40 00 c0 79  ; ldrsh w0, [x2, #0]
+18b0c: 00 00 22 1e  ; scvtf s0, w0
+18b10: 61 00 c0 79  ; ldrsh w1, [x3, #0]
+18b14: 21 00 22 1e  ; scvtf s1, w1
+18b18: 21 38 20 1e  ; fsub s1, s1, s0
+18b1c: 23 00 02 1f  ; fmadd s3, s1, s2, s0
+18b20: 63 08 36 1e  ; fmul s3, s3, s22
+18b24: 63 08 34 1e  ; fmul s3, s3, s20
+18b28: 40 04 c0 79  ; ldrsh w0, [x2, #2]
+18b2c: 00 00 22 1e  ; scvtf s0, w0
+18b30: 61 04 c0 79  ; ldrsh w1, [x3, #2]
+18b34: 21 00 22 1e  ; scvtf s1, w1
+18b38: 21 38 20 1e  ; fsub s1, s1, s0
+18b3c: 24 00 02 1f  ; fmadd s4, s1, s2, s0
+18b40: 84 08 36 1e  ; fmul s4, s4, s22
+18b44: 84 08 35 1e  ; fmul s4, s4, s21
+; am_vpcm_raccum:
+18b48: c0 00 40 79  ; ldrh w0, [x6, #0]
+18b4c: 00 00 27 1e  ; fmov s0, w0
+18b50: 00 78 21 0e  ; fcvtl v0.4s, v0.4h
+18b54: 00 28 23 1e  ; fadd s0, s0, s3
+18b58: 00 68 21 0e  ; fcvtn v0.4h, v0.4s
+18b5c: 00 00 26 1e  ; fmov w0, s0
+18b60: c0 00 00 79  ; strh w0, [x6, #0]
+18b64: c6 08 00 91  ; add x6, x6, #0x2
+18b68: e1 00 40 79  ; ldrh w1, [x7, #0]
+18b6c: 21 00 27 1e  ; fmov s1, w1
+18b70: 21 78 21 0e  ; fcvtl v1.4s, v1.4h
+18b74: 21 28 24 1e  ; fadd s1, s1, s4
+18b78: 21 68 21 0e  ; fcvtn v1.4h, v1.4s
+18b7c: 21 00 26 1e  ; fmov w1, s1
+18b80: e1 00 00 79  ; strh w1, [x7, #0]
+18b84: e7 08 00 91  ; add x7, x7, #0x2
+18b88: 10 02 11 8b  ; add x16, x16, x17
+18b8c: 29 05 00 51  ; sub w9, w9, #0x1
+18b90: 09 f7 ff b5  ; cbnz x9, am_vpcm_rlp
+18b94: 90 0f 00 f9  ; str x16, [x28, #24]
+; am_vnext:
+18b98: 5a 07 00 11  ; add w26, w26, #0x1
+18b9c: 5f 43 00 71  ; subs w31, w26, #0x10
+18ba0: 83 dc ff 54  ; b.lo am_vloop
+18ba4: c8 22 40 b9  ; ldr w8, [x22, #32]
+18ba8: 06 03 20 91  ; add x6, x24, #0x800
+18bac: 07 03 30 91  ; add x7, x24, #0xc00
+18bb0: 09 00 80 52  ; movz w9, #0x0
+18bb4: ee ff 83 52  ; movz w14, #0x1fff
+18bb8: 8c 3d 8a 52  ; movz w12, #0x51ec
+18bbc: 0c c7 a7 72  ; movk w12, #0x3e38, lsl #16
+18bc0: 8a 01 27 1e  ; fmov s10, w12
+18bc4: ec 51 98 52  ; movz w12, #0xc28f
+18bc8: ac be a7 72  ; movk w12, #0x3df5, lsl #16
+18bcc: 8b 01 27 1e  ; fmov s11, w12
+18bd0: 2c 85 8b 52  ; movz w12, #0x5c29
+18bd4: ec d1 a7 72  ; movk w12, #0x3e8f, lsl #16
+18bd8: 8c 01 27 1e  ; fmov s12, w12
+; am_rev_lp:
+18bdc: ca 00 40 79  ; ldrh w10, [x6, #0]
+18be0: 40 01 27 1e  ; fmov s0, w10
+18be4: 00 78 21 0e  ; fcvtl v0.4s, v0.4h
+18be8: eb 00 40 79  ; ldrh w11, [x7, #0]
+18bec: 61 01 27 1e  ; fmov s1, w11
+18bf0: 21 78 21 0e  ; fcvtl v1.4s, v1.4h
+18bf4: 0c c1 0c 51  ; sub w12, w8, #0x330
+18bf8: 8c 01 0e 0a  ; and w12, w12, w14
+18bfc: 2d 0f 0c 8b  ; add x13, x25, x12
+18c00: a2 01 40 bd  ; ldr s2, [x13, #0]
+18c04: 0c c1 15 51  ; sub w12, w8, #0x570
+18c08: 8c 01 0e 0a  ; and w12, w12, w14
+18c0c: 2d 0f 0c 8b  ; add x13, x25, x12
+18c10: a3 05 40 bd  ; ldr s3, [x13, #4]
+18c14: 0c 41 23 51  ; sub w12, w8, #0x8d0
+18c18: 8c 01 0e 0a  ; and w12, w12, w14
+18c1c: 2d 0f 0c 8b  ; add x13, x25, x12
+18c20: a4 05 40 bd  ; ldr s4, [x13, #4]
+18c24: 0c 41 35 51  ; sub w12, w8, #0xd50
+18c28: 8c 01 0e 0a  ; and w12, w12, w14
+18c2c: 2d 0f 0c 8b  ; add x13, x25, x12
+18c30: a5 01 40 bd  ; ldr s5, [x13, #0]
+18c34: 46 08 2a 1e  ; fmul s6, s2, s10
+18c38: 86 18 0b 1f  ; fmadd s6, s4, s11, s6
+18c3c: 67 08 2a 1e  ; fmul s7, s3, s10
+18c40: a7 1c 0b 1f  ; fmadd s7, s5, s11, s7
+18c44: c2 00 0c 1f  ; fmadd s2, s6, s12, s0
+18c48: e3 04 0c 1f  ; fmadd s3, s7, s12, s1
+18c4c: 2d 0f 08 8b  ; add x13, x25, x8
+18c50: a2 01 00 bd  ; str s2, [x13, #0]
+18c54: a3 05 00 bd  ; str s3, [x13, #4]
+18c58: 00 28 26 1e  ; fadd s0, s0, s6
+18c5c: 00 68 21 0e  ; fcvtn v0.4h, v0.4s
+18c60: 0a 00 26 1e  ; fmov w10, s0
+18c64: ca 00 00 79  ; strh w10, [x6, #0]
+18c68: c6 08 00 91  ; add x6, x6, #0x2
+18c6c: 21 28 27 1e  ; fadd s1, s1, s7
+18c70: 21 68 21 0e  ; fcvtn v1.4h, v1.4s
+18c74: 2b 00 26 1e  ; fmov w11, s1
+18c78: eb 00 00 79  ; strh w11, [x7, #0]
+18c7c: e7 08 00 91  ; add x7, x7, #0x2
+18c80: 08 05 00 11  ; add w8, w8, #0x1
+18c84: 08 01 0e 0a  ; and w8, w8, w14
+18c88: 29 05 00 11  ; add w9, w9, #0x1
+18c8c: 3f 01 15 6b  ; subs w31, w9, w21
+18c90: 63 fa ff 54  ; b.lo am_rev_lp
+18c94: c8 22 00 b9  ; str w8, [x22, #32]
+18c98: c5 0d 00 10  ; adr x5, audio_fp16_consts
+18c9c: aa 04 c0 3d  ; ldr q10, [x5, #16]
+18ca0: ab 08 c0 3d  ; ldr q11, [x5, #32]
+18ca4: 06 03 20 91  ; add x6, x24, #0x800
+18ca8: 07 03 30 91  ; add x7, x24, #0xc00
+18cac: e8 03 14 aa  ; mov x8, x20
+18cb0: a9 7e 03 53  ; lsr w9, w21, #3
+; am_pack_lp:
+18cb4: c0 00 c0 3d  ; ldr q0, [x6, #0]
+18cb8: c6 40 00 91  ; add x6, x6, #0x10
+18cbc: e1 00 c0 3d  ; ldr q1, [x7, #0]
+18cc0: e7 40 00 91  ; add x7, x7, #0x10
+18cc4: 02 f8 f8 4e  ; fabs v2.8h, v0.8h
+18cc8: 42 14 4a 4e  ; fadd.8h v2, v2, v10
+18ccc: 42 d8 f9 4e  ; frecpe v2.8h, v2.8h
+18cd0: 00 1c 42 6e  ; fmul.8h v0, v0, v2
+18cd4: 00 1c 4b 6e  ; fmul.8h v0, v0, v11
+18cd8: 23 f8 f8 4e  ; fabs v3.8h, v1.8h
+18cdc: 63 14 4a 4e  ; fadd.8h v3, v3, v10
+18ce0: 63 d8 f9 4e  ; frecpe v3.8h, v3.8h
+18ce4: 21 1c 43 6e  ; fmul.8h v1, v1, v3
+18ce8: 21 1c 4b 6e  ; fmul.8h v1, v1, v11
+18cec: 00 b8 f9 4e  ; fcvtzs v0.8h, v0.8h
+18cf0: 21 b8 f9 4e  ; fcvtzs v1.8h, v1.8h
+18cf4: 02 38 41 4e  ; zip1.8h v2, v0, v1
+18cf8: 03 78 41 4e  ; zip2.8h v3, v0, v1
+18cfc: 02 0d 00 ad  ; stp q2, q3, [x8, #0]
+18d00: 08 81 00 91  ; add x8, x8, #0x20
+18d04: 29 05 00 51  ; sub w9, w9, #0x1
+18d08: 69 fd ff b5  ; cbnz x9, am_pack_lp
+18d0c: fb 73 c1 a8  ; ldp x27, x28, [x31], #16
+18d10: f9 6b c1 a8  ; ldp x25, x26, [x31], #16
+18d14: f7 63 c1 a8  ; ldp x23, x24, [x31], #16
+18d18: f5 5b c1 a8  ; ldp x21, x22, [x31], #16
+18d1c: f3 53 c1 a8  ; ldp x19, x20, [x31], #16
+18d20: fd 7b c1 a8  ; ldp x29, x30, [x31], #16
+18d24: c0 03 5f d6  ; ret
+; audio_calc_hit_pan:
+18d28: fd 7b bf a9  ; stp x29, x30, [x31, #-16]!
+18d2c: 60 a3 42 bd  ; ldr s0, [x27, #672]
+18d30: 81 c9 ff 97  ; bl b334 (fast_sincos)
+18d34: 62 63 46 bd  ; ldr s2, [x27, #1632]
+18d38: 63 a3 43 bd  ; ldr s3, [x27, #928]
+18d3c: 42 38 23 1e  ; fsub s2, s2, s3
+18d40: 64 6b 46 bd  ; ldr s4, [x27, #1640]
+18d44: 65 ab 43 bd  ; ldr s5, [x27, #936]
+18d48: 84 38 25 1e  ; fsub s4, s4, s5
+18d4c: 46 08 21 1e  ; fmul s6, s2, s1
+18d50: 86 98 00 1f  ; fmsub s6, s4, s0, s6
+18d54: 47 08 22 1e  ; fmul s7, s2, s2
+18d58: 87 1c 04 1f  ; fmadd s7, s4, s4, s7
+18d5c: 0c 00 80 52  ; movz w12, #0x0
+18d60: 0c 10 a8 72  ; movk w12, #0x4080, lsl #16
+18d64: 88 01 27 1e  ; fmov s8, w12
+18d68: e7 28 28 1e  ; fadd s7, s7, s8
+18d6c: e7 c0 21 1e  ; fsqrt s7, s7
+18d70: c6 18 27 1e  ; fdiv s6, s6, s7
+18d74: 0c 00 80 52  ; movz w12, #0x0
+18d78: 0c 0c a8 72  ; movk w12, #0x4060, lsl #16
+18d7c: 88 01 27 1e  ; fmov s8, w12
+18d80: e7 28 28 1e  ; fadd s7, s7, s8
+18d84: 0c 00 80 52  ; movz w12, #0x0
+18d88: 0c 1a a8 72  ; movk w12, #0x40d0, lsl #16
+18d8c: 88 01 27 1e  ; fmov s8, w12
+18d90: 07 19 27 1e  ; fdiv s7, s8, s7
+18d94: 2c 85 8b 52  ; movz w12, #0x5c29
+18d98: ec d1 a7 72  ; movk w12, #0x3e8f, lsl #16
+18d9c: 88 01 27 1e  ; fmov s8, w12
+18da0: e7 48 28 1e  ; fmax s7, s7, s8
+18da4: 0c 00 80 52  ; movz w12, #0x0
+18da8: 0c f0 a7 72  ; movk w12, #0x3f80, lsl #16
+18dac: 88 01 27 1e  ; fmov s8, w12
+18db0: e7 58 28 1e  ; fmin s7, s7, s8
+18db4: 6c 66 86 52  ; movz w12, #0x3333
+18db8: 6c d6 a7 72  ; movk w12, #0x3eb3, lsl #16
+18dbc: 88 01 27 1e  ; fmov s8, w12
+18dc0: c6 08 28 1e  ; fmul s6, s6, s8
+18dc4: cc cc 8c 52  ; movz w12, #0x6666
+18dc8: cc e4 a7 72  ; movk w12, #0x3f26, lsl #16
+18dcc: 88 01 27 1e  ; fmov s8, w12
+18dd0: 00 39 26 1e  ; fsub s0, s8, s6
+18dd4: 00 08 27 1e  ; fmul s0, s0, s7
+18dd8: 01 29 26 1e  ; fadd s1, s8, s6
+18ddc: 21 08 27 1e  ; fmul s1, s1, s7
+18de0: fd 7b c1 a8  ; ldp x29, x30, [x31], #16
+18de4: c0 03 5f d6  ; ret
+18de8: 00 00 00 00 00 00 00 00  ; align 16
+; audio_aes_seed:
+18df0: df 9b 57 13 e0 ac 68 24 b9 79 37 9e 6b ca eb 85  ; AES audio CTR initial state
+18e00: 6d 47 58 bf b9 e5 e4 1c bb 49 d0 94 eb 11 31 13  ; AES audio noise key
+; audio_aes_inc:
+18e10: 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; AES CTR +1
+18e20: 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ; AES CTR +4
+; audio_init_z:
+18e30: 00 00 80 3f 00 00 00 00 ec 51 38 3f 00 00 00 00  ; FCMLA initial modal z0 [amp0, 0, amp1, 0]
+18e40: 8f c2 f5 3e 00 00 00 00 9a 99 99 3e 00 00 00 00  ; FCMLA initial modal z1 [amp2, 0, amp3, 0]
+; audio_fp16_consts:
+18e50: 00 04 00 04 00 04 00 04 00 04 00 04 00 04 00 04  ; FP16 1/16384.0 (0x0400, normal under FZ16=1)
+18e60: 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c 00 3c  ; FP16 1.0 (0x3C00)
+18e70: b1 77 b1 77 b1 77 b1 77 b1 77 b1 77 b1 77 b1 77  ; FP16 31500.0
+; audio_preset_table:
+18e80: a0 41 00 00 9a 99 39 3f fd d9 7f 3f b8 1e 05 3f  ; audio preset 0
+18e90: 33 33 73 3f 00 00 00 00 00 00 00 00 00 00 00 00
+18ea0: 71 d1 7f 3f e0 07 34 3c 52 a7 7f 3f ed 38 b8 3c
+18eb0: df 3c 7f 3f 9b e8 3d 3d 23 16 7e 3f 34 84 c5 3d
+18ec0: 48 0d 00 00 3d 0a 57 3e d2 6f 7f 3f 5c 8f 42 3f  ; audio preset 1
+18ed0: e1 7a 14 3f 00 00 00 00 00 00 00 00 00 00 00 00
+18ee0: 99 22 79 3f d3 c0 5e 3e cd 6b 6c 3f 54 85 bf 3e
+18ef0: b6 92 55 3f 03 18 0b 3f 6c 4d 2f 3f f0 ba 38 3f
+18f00: e0 15 00 00 0a d7 23 3d db f9 7e 3f cd cc 4c 3f  ; audio preset 2
+18f10: 8f c2 f5 3e 00 00 00 00 00 00 00 00 00 00 00 00
+18f20: a4 8d 66 3f 93 6b dd 3e 0a 1f 47 3f 47 62 20 3f
+18f30: 4b 3d 13 3f 2d eb 50 3f 95 c9 a6 3e 11 82 71 3f
+18f40: c0 5d 00 00 8f c2 75 3e a0 1a 7f 3f 14 ae 47 3f  ; audio preset 3
+18f50: 33 33 93 3f 00 00 00 00 00 00 00 00 00 00 00 00
+18f60: e5 e3 7e 3f 74 ad b8 3d 8b 86 7b 3f 9c 83 3c 3e
+18f70: cf 8c 73 3f 18 dc 9c 3e ec 15 62 3f 90 69 ef 3e
+18f80: 90 1a 00 00 9a 99 d9 3e 97 90 7f 3f 29 5c 8f 3e  ; audio preset 4
+18f90: e1 7a 14 3f 00 00 00 00 00 00 00 00 00 00 00 00
+18fa0: c2 7d 7f 3f c8 68 9e 3c 39 35 7f 3f ac 67 18 3d
+18fb0: 02 97 7e 3f 7d d9 8a 3d 27 f7 7c 3f de a7 ff 3d
+18fc0: d8 0e 00 00 3d 0a 57 3e b7 62 7f 3f 00 00 00 3f  ; audio preset 5
+18fd0: cd cc 0c 3f 00 00 00 00 00 00 00 00 00 00 00 00
+18fe0: ef ff 7e 3f 27 89 60 3d fe 51 7c 3f 04 17 19 3e
+18ff0: 15 ed 6f 3f e6 c1 ac 3e 3e 1d 4e 3f 31 c0 15 3f
+19000: 38 18 00 00 b8 1e 85 3e 24 97 7f 3f 7b 14 2e 3f  ; audio preset 6
+19010: 7b 14 2e 3f 00 00 00 00 00 00 00 00 00 00 00 00
+19020: 02 77 7d 3f 1c c7 02 3e 04 aa 75 3f 62 f5 8b 3e
+19030: d3 df 5e 3f 84 dd f8 3e 2d 2c 3a 3f a0 5e 2e 3f
+19040: 68 10 00 00 7b 14 2e 3e 60 76 7f 3f 29 5c 0f 3e  ; audio preset 7
+19050: 7b 14 ae 3e 00 00 00 00 00 00 00 00 00 00 00 00
+19060: 18 59 7f 3f 3f 4e 1e 3c 6e 17 7f 3f 2f 0f 8d 3c
+19070: e8 d2 7e 3f 6a 8d e5 3c d7 62 7e 3f d7 f1 3f 3d
+19080: c0 5d 00 00 8f c2 75 3e a0 1a 7f 3f 14 ae 47 3f  ; audio preset 8
+19090: 33 33 93 3f 00 00 00 00 00 00 00 00 00 00 00 00
+190a0: 1b 9e 7e 3f 98 5a cf 3d 4c 61 7a 3f 86 82 53 3e
+190b0: 33 57 70 3f 36 8c af 3e e7 78 5a 3f 31 18 05 3f
+190c0: c0 5d 00 00 8f c2 75 3e a0 1a 7f 3f 14 ae 47 3f  ; audio preset 9
+190d0: 33 33 93 3f 00 00 00 00 00 00 00 00 00 00 00 00
+190e0: 8e 46 7e 3f e2 aa e8 3d ed f2 78 3f 9f 00 6d 3e
+190f0: e2 63 6c 3f 00 d5 c3 3e 63 1b 51 3f 45 5f 13 3f
+19100: 68 10 00 00 cd cc cc 3c 17 d9 7e 3f cd cc 4c 3f  ; audio preset 10
+19110: 0a d7 a3 3e 00 00 00 00 00 00 00 00 00 00 00 00
+19120: cc 70 62 3f 15 84 ed 3e b6 65 3e 3f b8 88 2a 3f
+19130: d0 35 03 3f 7c 3c 5b 3f 23 e0 78 3e 2a b4 77 3f
+19140: 70 17 00 00 cd cc 8c 3e 24 97 7f 3f 0a d7 23 3e  ; audio preset 11
+19150: b8 1e 05 3f 00 00 00 00 00 00 00 00 00 00 00 00
+19160: e1 87 7f 3f 68 ba 04 3c 95 4e 7f 3f a2 91 6f 3c
+19170: fa 0c 7f 3f 73 07 cb 3c ee a9 7e 3f 38 6f 25 3d
+19180: 68 10 00 00 8f c2 75 3e d2 6f 7f 3f ae 47 e1 3e  ; audio preset 12
+19190: 52 b8 1e 3f 00 00 00 00 00 00 00 00 00 00 00 00
+191a0: 8a 40 7f 3f 0f d1 25 3d 65 97 7d 3f 71 bb ea 3d
+191b0: aa 7a 74 3f 54 88 91 3e 96 45 59 3f f3 24 05 3f

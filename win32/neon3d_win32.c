@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dwmapi.h>
+#include <mmsystem.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,8 @@ uint64_t g_teb_table[32] = {0};
 extern void win32_host_entry(void);
 extern void win32_enter_start(void *entry_pc, void *linux_sp);
 extern void win32_enter_worker(void *worker_pc, void *child_sp, const uint64_t regs[32]);
+extern void win32_call_audio_mix(void *fn, void *arena, void *state, int16_t *pcm_out, uint32_t frames);
+extern void win32_call_audio_trigger(void *fn, void *arena, uint32_t preset, uint32_t delay, float gL, float gR);
 
 typedef struct Win32RegFrame {
     uint64_t x[32];
@@ -228,6 +231,303 @@ static int        g_pending_cfg_h = 0;
 static int        g_mouse_locked = 0;
 static int        g_fps_mode = 0;
 static int        g_win_closed = 0;
+
+// -----------------------------------------------------------------------------
+// Live 48 kHz 16-bit Stereo Native Windows Audio Stream (winmm waveOut)
+// Calls directly into bare-metal AArch64 SYM_AUDIO_MIX_BLOCK inside engine blob!
+// Zero overhead in --bench / --ppm headless modes (only starts when HWND opens).
+// -----------------------------------------------------------------------------
+#define AUDIO_SR     48000
+#define AUDIO_FRAMES 512
+#define AUDIO_BUFS   4
+#define OFF_AUDIO_CLIPS    0x59720000ULL
+#define OFF_AUDIO_PCM_HEAP 0x59730000ULL
+#define AUDIO_PCM_HEAP_MAX (32ULL * 1024ULL * 1024ULL)
+
+typedef struct {
+    uint64_t pcm_off;
+    uint32_t num_frames;
+    uint32_t flags;     // bit 0 = loop, bit 1 = stereo interleaved L,R
+    float    gain;
+    uint32_t step_q16;  // 16.16 fixed-point phase step (65536 = 1.0x @ 48 kHz)
+    uint32_t pad[2];
+} AudioClipDesc;
+
+static const char   *g_bgm_wav_path = NULL;
+static int           g_audio_proc_only = 0;
+static volatile LONG g_audio_stop = 0;
+static HANDLE        g_audio_thread = NULL;
+static HANDLE        g_audio_event = NULL;
+static HWAVEOUT      g_waveout = NULL;
+static WAVEHDR       g_whdr[AUDIO_BUFS];
+static int16_t       g_abuf[AUDIO_BUFS][AUDIO_FRAMES * 2];
+
+static int load_wav_into_arena(uint8_t *arena, uint64_t *heap_cur, int slot,
+                               const char *path, int loop, float gain, double pitch_mul) {
+    if (!arena || !path || slot < 0 || slot >= 16) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    uint8_t hdr[12];
+    if (fread(hdr, 1, 12, f) != 12 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) {
+        fclose(f);
+        return 0;
+    }
+    uint16_t audio_fmt = 0, channels = 0, bps = 0;
+    uint32_t sample_rate = 0, data_bytes = 0;
+    long data_pos = -1;
+    while (!feof(f)) {
+        uint8_t chdr[8];
+        if (fread(chdr, 1, 8, f) != 8) break;
+        uint32_t csz = (uint32_t)chdr[4] | ((uint32_t)chdr[5] << 8) | ((uint32_t)chdr[6] << 16) | ((uint32_t)chdr[7] << 24);
+        if (memcmp(chdr, "fmt ", 4) == 0 && csz >= 16) {
+            uint8_t fmt[16];
+            if (fread(fmt, 1, 16, f) != 16) break;
+            audio_fmt   = (uint16_t)(fmt[0] | (fmt[1] << 8));
+            channels    = (uint16_t)(fmt[2] | (fmt[3] << 8));
+            sample_rate = (uint32_t)fmt[4] | ((uint32_t)fmt[5] << 8) | ((uint32_t)fmt[6] << 16) | ((uint32_t)fmt[7] << 24);
+            bps         = (uint16_t)(fmt[14] | (fmt[15] << 8));
+            if (csz > 16) fseek(f, (long)(csz - 16), SEEK_CUR);
+        } else if (memcmp(chdr, "data", 4) == 0) {
+            data_pos = ftell(f);
+            data_bytes = csz;
+            break;
+        } else {
+            fseek(f, (long)(csz + (csz & 1u)), SEEK_CUR);
+        }
+    }
+    if (audio_fmt != 1 || bps != 16 || (channels != 1 && channels != 2) || sample_rate == 0 || data_pos < 0 || data_bytes == 0) {
+        fclose(f);
+        return 0;
+    }
+    uint64_t off = (*heap_cur + 31ULL) & ~31ULL;
+    if (off + data_bytes + 64ULL > AUDIO_PCM_HEAP_MAX) {
+        fclose(f);
+        return 0;
+    }
+    fseek(f, data_pos, SEEK_SET);
+    size_t got = fread(arena + OFF_AUDIO_PCM_HEAP + off, 1, data_bytes, f);
+    fclose(f);
+    if (got < 4) return 0;
+
+    uint32_t frame_bytes = (uint32_t)channels * 2u;
+    uint32_t num_frames = (uint32_t)(got / frame_bytes);
+    double step_d = ((double)sample_rate * 65536.0 / (double)AUDIO_SR) * pitch_mul;
+    uint32_t step_q16 = (uint32_t)(step_d + 0.5);
+    if (step_q16 == 0) step_q16 = 65536;
+
+    AudioClipDesc *clips = (AudioClipDesc *)(arena + OFF_AUDIO_CLIPS);
+    clips[slot].pcm_off    = OFF_AUDIO_PCM_HEAP + off;
+    clips[slot].num_frames = num_frames;
+    clips[slot].flags      = (loop ? 1u : 0u) | (channels == 2 ? 2u : 0u);
+    clips[slot].gain       = gain;
+    clips[slot].step_q16   = step_q16;
+    *heap_cur = off + got + 32ULL;
+    return 1;
+}
+
+static int load_shoothouse_audio_bank(uint8_t *arena) {
+    if (!arena || g_audio_proc_only) return 0;
+    uint64_t heap_cur = 0;
+    int loaded = 0;
+    static const struct { int slot; const char *path; float gain; } bank[] = {
+        {  0, "assets/audio/gunshot.wav",        1.00f },
+        {  1, "assets/audio/slide_clack.wav",    0.95f },
+        {  2, "assets/audio/shell_ping.wav",     0.90f },
+        {  3, "assets/audio/steel_ding.wav",     1.00f },
+        {  4, "assets/audio/impact_thud.wav",    0.95f },
+        {  5, "assets/audio/reload_mag_out.wav", 0.95f },
+        {  6, "assets/audio/reload_rack.wav",    1.00f },
+        {  7, "assets/audio/footstep.wav",       0.85f },
+        { 11, "assets/audio/land_thud.wav",      0.95f },
+        { 12, "assets/audio/reload_mag_in.wav",  0.95f },
+    };
+    for (int i = 0; i < (int)(sizeof(bank) / sizeof(bank[0])); i++) {
+        loaded += load_wav_into_arena(arena, &heap_cur, bank[i].slot, bank[i].path, 0, bank[i].gain, 1.0);
+    }
+    // Pitch-shifted combo/bounce aliases sharing the same resident PCM buffer (zero extra RAM!)
+    AudioClipDesc *clips = (AudioClipDesc *)(arena + OFF_AUDIO_CLIPS);
+    if (clips[3].pcm_off) {
+        clips[8] = clips[3]; clips[8].step_q16 = (uint32_t)((double)clips[3].step_q16 * 1.122462 + 0.5); // +2 st (Combo x2)
+        clips[9] = clips[3]; clips[9].step_q16 = (uint32_t)((double)clips[3].step_q16 * 1.259921 + 0.5); // +4 st (Combo x3+)
+    }
+    if (clips[2].pcm_off) {
+        clips[10] = clips[2]; clips[10].step_q16 = (uint32_t)((double)clips[2].step_q16 * 1.083 + 0.5);
+        clips[10].gain = 0.65f;
+    }
+    // Slot 13: Looping Stereo Warehouse Ambience OR user custom --bgm / --audio WAV track!
+    const char *bgm = g_bgm_wav_path ? g_bgm_wav_path : "assets/audio/ambience.wav";
+    float bgm_gain = g_bgm_wav_path ? 0.55f : 0.85f;
+    loaded += load_wav_into_arena(arena, &heap_cur, 13, bgm, 1, bgm_gain, 1.0);
+    return loaded;
+}
+
+static DWORD WINAPI win32_audio_thread_proc(LPVOID unused) {
+    (void)unused;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+
+    WAVEFORMATEX wfx;
+    memset(&wfx, 0, sizeof(wfx));
+    wfx.wFormatTag      = WAVE_FORMAT_PCM;
+    wfx.nChannels       = 2;
+    wfx.nSamplesPerSec  = AUDIO_SR;
+    wfx.wBitsPerSample  = 16;
+    wfx.nBlockAlign     = 4;
+    wfx.nAvgBytesPerSec = AUDIO_SR * 4;
+
+    g_audio_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    if (waveOutOpen(&g_waveout, WAVE_MAPPER, &wfx, (DWORD_PTR)g_audio_event, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) {
+        if (g_audio_event) { CloseHandle(g_audio_event); g_audio_event = NULL; }
+        return 0;
+    }
+
+    void *mix_fn = g_blob_base + SYM_AUDIO_MIX_BLOCK;
+    for (int i = 0; i < AUDIO_BUFS; i++) {
+        memset(&g_whdr[i], 0, sizeof(WAVEHDR));
+        g_whdr[i].lpData = (LPSTR)g_abuf[i];
+        g_whdr[i].dwBufferLength = AUDIO_FRAMES * 4;
+        waveOutPrepareHeader(g_waveout, &g_whdr[i], sizeof(WAVEHDR));
+        memset(g_abuf[i], 0, sizeof(g_abuf[i]));
+        waveOutWrite(g_waveout, &g_whdr[i], sizeof(WAVEHDR));
+    }
+
+    while (!g_audio_stop) {
+        WaitForSingleObject(g_audio_event, 20);
+        if (g_audio_stop) break;
+        for (int i = 0; i < AUDIO_BUFS; i++) {
+            if (g_whdr[i].dwFlags & WHDR_DONE) {
+                if (g_arena_base && g_state_base) {
+                    win32_call_audio_mix(mix_fn, g_arena_base, g_state_base, g_abuf[i], AUDIO_FRAMES);
+                } else {
+                    memset(g_abuf[i], 0, sizeof(g_abuf[i]));
+                }
+                waveOutWrite(g_waveout, &g_whdr[i], sizeof(WAVEHDR));
+            }
+        }
+    }
+
+    waveOutReset(g_waveout);
+    for (int i = 0; i < AUDIO_BUFS; i++) {
+        waveOutUnprepareHeader(g_waveout, &g_whdr[i], sizeof(WAVEHDR));
+    }
+    waveOutClose(g_waveout);
+    g_waveout = NULL;
+    if (g_audio_event) { CloseHandle(g_audio_event); g_audio_event = NULL; }
+    return 0;
+}
+
+static void win32_start_audio(void) {
+    if (g_audio_thread || !g_blob_base || !g_arena_base) return;
+    int n_clips = load_shoothouse_audio_bank(g_arena_base);
+    if (g_trace || n_clips > 0) {
+        fprintf(stderr, "[AUDIO] Loaded %d WAV audio clips into AArch64 arena%s%s\n",
+                n_clips, g_bgm_wav_path ? " | BGM=" : "", g_bgm_wav_path ? g_bgm_wav_path : "");
+        fflush(stderr);
+    }
+    g_audio_stop = 0;
+    g_audio_thread = CreateThread(NULL, 65536, win32_audio_thread_proc, NULL, 0, NULL);
+}
+
+static void win32_stop_audio(void) {
+    if (!g_audio_thread) return;
+    InterlockedExchange(&g_audio_stop, 1);
+    if (g_audio_event) SetEvent(g_audio_event);
+    WaitForSingleObject(g_audio_thread, 1500);
+    CloseHandle(g_audio_thread);
+    g_audio_thread = NULL;
+}
+
+static int run_audio_demo_wav(const char *wav_path) {
+    uint8_t *arena = (uint8_t *)VirtualAlloc(NULL, (size_t)ENGINE_ARENA_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!arena) { fprintf(stderr, "[AUDIO-DEMO] VirtualAlloc failed\n"); return 1; }
+    void *mix_fn  = g_blob_base + SYM_AUDIO_MIX_BLOCK;
+    void *trig_fn = g_blob_base + SYM_AUDIO_TRIGGER_VOICE;
+
+    // 2.8 seconds = 262 blocks x 512 frames @ 48 kHz
+    const int nblocks = 262;
+    const int total_frames = nblocks * AUDIO_FRAMES;
+    int16_t *pcm = (int16_t *)malloc((size_t)total_frames * 4);
+    if (!pcm) { VirtualFree(arena, 0, MEM_RELEASE); return 1; }
+
+    int n_clips = load_shoothouse_audio_bank(arena);
+
+    // Prime AES seed/init + auto-start looping stereo ambience/BGM (slot 13) if loaded!
+    win32_call_audio_mix(mix_fn, arena, NULL, pcm, AUDIO_FRAMES);
+
+    // Schedule overlapping 15-voice polyphonic range shootout showcase!
+    // Shot 1 (t=0.05s) + Steel Target Ding Left + Slide + Brass Shell Ping
+    win32_call_audio_trigger(trig_fn, arena, 0,  2400, 0.85f, 0.92f); // Gunshot 1
+    win32_call_audio_trigger(trig_fn, arena, 1,  3456, 0.32f, 0.40f); // Slide 1
+    win32_call_audio_trigger(trig_fn, arena, 3,  3840, 0.85f, 0.35f); // Steel Ding (panned LEFT!)
+    win32_call_audio_trigger(trig_fn, arena, 2, 14880, 0.16f, 0.34f); // Shell bounce 1
+
+    // Shot 2 (t=0.38s) + Combo x2 Steel Target Center (+2st pitch-shifted!) + Slide + Shell
+    win32_call_audio_trigger(trig_fn, arena, 0, 18240, 0.85f, 0.92f); // Gunshot 2 (overlaps Shot 1 tail + ding!)
+    win32_call_audio_trigger(trig_fn, arena, 1, 19296, 0.32f, 0.40f); // Slide 2
+    win32_call_audio_trigger(trig_fn, arena, 8, 19680, 0.65f, 0.65f); // Combo x2 Steel Ding (CENTER!)
+    win32_call_audio_trigger(trig_fn, arena, 2, 30720, 0.16f, 0.34f); // Shell
+
+    // Shot 3 (t=0.68s) + Combo x3 Bright Steel Target Right (+4st pitch-shifted!) + Impact + Footstep + 3-Stage Reload!
+    win32_call_audio_trigger(trig_fn, arena, 0, 32640, 0.85f, 0.92f); // Gunshot 3
+    win32_call_audio_trigger(trig_fn, arena, 9, 34080, 0.35f, 0.88f); // Combo x3 Steel Ding (panned RIGHT!)
+    win32_call_audio_trigger(trig_fn, arena, 4, 48000, 0.50f, 0.70f); // Wood/concrete impact
+    win32_call_audio_trigger(trig_fn, arena, 7, 56000, 0.28f, 0.20f); // Footstep L
+    win32_call_audio_trigger(trig_fn, arena, 5, 68000, 0.55f, 0.60f); // Reload mag out
+    win32_call_audio_trigger(trig_fn, arena, 12, 82000, 0.60f, 0.60f); // Reload mag slam in
+    win32_call_audio_trigger(trig_fn, arena, 6, 98000, 0.65f, 0.72f); // Reload slide rack
+
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    for (int b = 0; b < nblocks; b++) {
+        win32_call_audio_mix(mix_fn, arena, NULL, pcm + (size_t)b * AUDIO_FRAMES * 2, AUDIO_FRAMES);
+    }
+    QueryPerformanceCounter(&t1);
+    double total_ms = 1000.0 * (double)(t1.QuadPart - t0.QuadPart) / (double)g_qpc_freq;
+    double us_per_block = (total_ms * 1000.0) / nblocks;
+
+    int peak = 0;
+    double sum_sq = 0.0;
+    for (int i = 0; i < total_frames * 2; i++) {
+        int v = pcm[i] < 0 ? -pcm[i] : pcm[i];
+        if (v > peak) peak = v;
+        sum_sq += (double)pcm[i] * (double)pcm[i];
+    }
+    double rms = 0.0;
+    if (total_frames > 0) {
+        double mean_sq = sum_sq / (double)(total_frames * 2);
+        // Newton sqrt to avoid <math.h> dep
+        double g = mean_sq > 0 ? mean_sq : 1.0;
+        for (int k = 0; k < 24; k++) g = 0.5 * (g + mean_sq / g);
+        rms = mean_sq > 0 ? g : 0.0;
+    }
+
+    FILE *wf = fopen(wav_path, "wb");
+    if (wf) {
+        uint32_t data_bytes = (uint32_t)total_frames * 4;
+        uint32_t riff_bytes = 36 + data_bytes;
+        uint32_t fmt_sz = 16, sr = AUDIO_SR, br = AUDIO_SR * 4;
+        uint16_t pcm_fmt = 1, ch = 2, ba = 4, bps = 16;
+        fwrite("RIFF", 1, 4, wf); fwrite(&riff_bytes, 4, 1, wf); fwrite("WAVE", 1, 4, wf);
+        fwrite("fmt ", 1, 4, wf); fwrite(&fmt_sz, 4, 1, wf); fwrite(&pcm_fmt, 2, 1, wf);
+        fwrite(&ch, 2, 1, wf); fwrite(&sr, 4, 1, wf); fwrite(&br, 4, 1, wf);
+        fwrite(&ba, 2, 1, wf); fwrite(&bps, 2, 1, wf);
+        fwrite("data", 1, 4, wf); fwrite(&data_bytes, 4, 1, wf);
+        fwrite(pcm, 1, data_bytes, wf);
+        fclose(wf);
+    }
+
+    printf("[AUDIO-DEMO] Rendered %d frames (%.2fs @ 48kHz stereo, 16 polyphonic voices, %d WAV clips%s) -> %s\n",
+           total_frames, (double)total_frames / AUDIO_SR, n_clips,
+           n_clips > 0 ? " + ambience" : " procedural fallback", wav_path);
+    printf("[AUDIO-DEMO] DSP time: %.2f ms total | %.2f us / 512-sample block (%.3f%% of 10.67 ms realtime budget!)\n",
+           total_ms, us_per_block, 100.0 * us_per_block / 10666.67);
+    printf("[AUDIO-DEMO] Waveform: peak=%d / 32767 (%.1f%%), RMS=%.1f\n",
+           peak, 100.0 * peak / 32767.0, rms);
+    fflush(stdout);
+
+    free(pcm);
+    VirtualFree(arena, 0, MEM_RELEASE);
+    return 0;
+}
 
 // Outbound queue of synthetic Wayland events delivered to engine on recvfrom()
 static uint8_t    g_rx_buf[65536];
@@ -624,6 +924,9 @@ static void win32_ensure_window(void) {
     rid.dwFlags = 0;
     rid.hwndTarget = g_hwnd;
     RegisterRawInputDevices(&rid, 1, sizeof(rid));
+
+    // Start live 48 kHz 16-bit stereo polyphonic AArch64 audio output!
+    win32_start_audio();
 }
 
 static void wl_parse_tx(const uint8_t *buf, size_t len) {
@@ -835,6 +1138,7 @@ void win32_syscall_dispatch(Win32RegFrame *f) {
             break;
         }
         case 94: { // exit_group(code)
+            win32_stop_audio();
             stop_and_dump_flame();
             dump_prof_if_any();
             set_mouse_lock(0);
@@ -1097,13 +1401,35 @@ int main(int argc, char **argv) {
     memcpy(g_blob_base + SYM_WIN32_HOST_ENTRY_PTR, &entry_ptr, 8);
     FlushInstructionCache(GetCurrentProcess(), g_blob_base, (size_t)sz);
 
+    // Parse host-side audio flags (--bgm <wav>, --audio <wav>, --proc-only, --audio-demo <out.wav>)
+    // and forward all other arguments to the AArch64 engine's Linux-format initial stack.
+    const char *audio_demo_out = NULL;
+    char *fwd_argv[252];
+    int fwd_argc = 0;
+    fwd_argv[fwd_argc++] = argv[0];
+    for (int i = 1; i < argc && fwd_argc < 250; i++) {
+        if ((strcmp(argv[i], "--bgm") == 0 || strcmp(argv[i], "--audio") == 0) && i + 1 < argc) {
+            g_bgm_wav_path = argv[++i];
+        } else if (strcmp(argv[i], "--proc-only") == 0) {
+            g_audio_proc_only = 1;
+        } else if (strcmp(argv[i], "--audio-demo") == 0 && i + 1 < argc) {
+            audio_demo_out = argv[++i];
+        } else {
+            fwd_argv[fwd_argc++] = argv[i];
+        }
+    }
+
+    if (audio_demo_out) {
+        return run_audio_demo_wav(audio_demo_out);
+    }
+
     // Build Linux-format initial stack frame [argc, argv[0], ..., argv[argc-1], NULL]
     // directly on the pre-committed 4 MiB main stack!
     volatile uint64_t linux_stack[256];
-    int n = argc < 250 ? argc : 250;
+    int n = fwd_argc;
     linux_stack[0] = (uint64_t)n;
     for (int i = 0; i < n; i++) {
-        linux_stack[1 + i] = (uint64_t)(uintptr_t)argv[i];
+        linux_stack[1 + i] = (uint64_t)(uintptr_t)fwd_argv[i];
     }
     linux_stack[1 + n] = 0;
 

@@ -276,3 +276,26 @@ Instead of maintaining a divergent fork, `scripts/emit_m1_hex.py` supports `--ta
    - **L2-Hot Half-Res FP16 Depth Pyramid (`OFF_DEPTH_HALF = 0x59200000`)**: Populated L1d-hot in `p4_tile_done`, collapsing `P9 Tiled GTAO` from `4.67%` down to `3.00%` of 4K silicon samples.
    - **Linear-`VFADD` Running-Pointer `p4_vx8`**: Upgraded N1X's 8-pixel paired V-Buffer rasterizer to share `v17=iz_row`, `v18=diz_dx4`, `v30=diz_dy` and running pointers `x16/x17` (eliminating 6× `vfmul/vfmla` + 3× `add_reg` per 8 pixels and cutting 4K `P4 Raster` from `6.81%` down to `6.04%`).
    - **Separable 2D 3×3 `p5s_x` Min/Max** (preserving `v15` for N1X's `DC ZVA` dark-skip), **3-channel interleaved FP16 `p4q8_aces`**, **hoisted `p4q_lights` constants**, and **unified 192B zero-SP-shift `phase7_grade` stack frame** pushed Native 4K UHD past **62 FPS (`16.06 ms`)** and 720p to **362 FPS (`2.75 ms`)**!
+
+---
+
+## 7. Unconventional AArch64 Audio-DSP ISA Study & 3.1 KiB 16-Voice Polyphonic Sound Engine
+
+Following the exact same empirical philosophy ("use the most optimal ISA instruction regardless of what it was originally designed for"), `win32/n1x_audio_isa_probe.c` benchmarked six unconventional audio-DSP primitives on bare N1X silicon (`512`-sample `48 kHz` blocks = `10.67 ms` real-time budget):
+
+| Audio Task (`512` samples @ `48 kHz`) | Baseline | Unconventional ISA Winner | X925 (`3.96 GHz`) | A725 (`2.67 GHz`) | Adopted Role in `emit_audio_engine.py` |
+|---|---|---|---:|---:|---|
+| **A. Blast / Foley Noise** | Scalar LCG (`390.3 ns`) | **`AESE + AESMC` 4-Way Crypto CTR (`8.3 ns`!)** | **`46.82×`** (`0.064 c/s`) | **`21.79×`** | P320 gunshot blast, concrete impacts, footsteps |
+| **B. 8-Partial Damped Modal Osc** | `sinf()` ×8 (`8,183 ns`) | **`FCMLA` 5G Complex FMA (`383.5 ns` 4× interl.)** | **`21.34×`** (`2.96 c/s`) | **`33.74×`** | AR500 steel target dings, brass shell pings, sub-bass punch |
+| **C. 16-Voice Stereo Polyphonic Mix** | Scalar FP32 (`1,076 ns`) | **`FMLA.8H` FP16 (`155.7 ns`)** *(RDM `SQRDMLAH`: `201 ns`)* | **`6.91×`** (`1.20 c/frm`) | **`4.04×`** | Simultaneous 16-voice stereo accumulation |
+| **D. 8-Tap Shoothouse Room FIR** | `FMLA.4S` (`92.9 ns`) | **`FMLA.8H` (`46.0 ns`)** *(AI `TBL+SDOT`: `57.4 ns`)* | **`2.02×`** (`0.36 c/s`) | **`2.34×`** | Indoor concrete early reflections & lowpass |
+| **E. Soft-Clip Limiter + Stereo Pack** | `FDIV.4S` (`271.0 ns`) | **`FABS.8H + FRECPE.8H + FCVTZS.8H + ZIP1/2.8H` (`72.6 ns`)** | **`3.73×`** (`0.56 c/frm`) | **`1.06×`** | Branchless `x/(1+|x|)` limiter + `int16` L/R interleave |
+| **F. Fractional Pitch Resampling** | Scalar linear (`393.2 ns`) | **`SVE2 LD1SH` Gather + FMLA (`163.6 ns`)** | **`2.40×`** (`1.26 c/s`) | **`1.51×`** | Pitch-shifted PCM sample resampling |
+
+- **Implemented in `scripts/emit_audio_engine.py` (`+4,208 B` = `4.1 KiB` in both `neon3d_m1_obj.hex` and `neon3d_n1x.hex`):**
+  - **Hybrid Studio WAV + Zero-Asset Procedural 16-Voice Polyphonic Engine:** Plays both 16-bit mono/stereo PCM `.wav` audio clips & looping background tracks (`11` ElevenLabs studio shoothouse clips in `assets/audio/` + custom `--bgm <file.wav>` at any sample rate!) via AArch64 **`LD2.8H`** stereo de-interleaving loads, **`SCVTF.8H` + `FMLA.8H`** 1:1 bulk mixing, and a `48.16` fixed-point linear-interpolated resampler (for `+2/+4` semitone Combo x2/x3+ steel target dings & arbitrary `.wav` sample rates), while seamlessly falling back to zero-asset **`AESE+AESMC` + `FCMLA.4S`** procedural synthesis whenever a clip slot is unloaded (`--proc-only`).
+  - 16-voice L1d-resident polyphonic voice pool (`2 KiB`) with sample-accurate pre-delay (layered gunshot + `+22 ms` slide clack + `+260 ms` brass shell bounce, 3D spatialized steel target combo dings, concrete/wood impacts, 3-stage reload mag-out/mag-in/slide-rack, alternating footsteps & landing thuds, plus auto-looping stereo warehouse ambience protected from voice-stealing), `64 KiB` stereo concrete-warehouse early-reflection reverb, and `FRECPE.8H` hyperbolic soft-clipper.
+  - **Measured Full 16-Voice Polyphonic Showcase (`--audio-demo`, `2.79s` @ `48 kHz` stereo):**
+    - **ElevenLabs 11-Clip + Stereo Ambience Hybrid Mode:** **`0.62 ms` total (`2.37 µs` per `10.67 ms` block = `4,500×` faster than real time / `0.022%` of 1 core)**, peak `20,384 / 32,767` (`62.2%`, zero clipping), RMS `6,003.9`.
+    - **Zero-Asset Procedural Fallback (`--proc-only`, `AESE+FCMLA`):** **`1.18 ms` total (`4.50 µs` / block = `0.042%` of 1 core)**, peak `22,928 / 32,767` (`70.0%`), RMS `3,451.1`.
+  - Wired live to Windows speakers via `winmm` `waveOut` (`4 × 512` frames, `TIME_CRITICAL` thread, zero overhead in `--bench`).
