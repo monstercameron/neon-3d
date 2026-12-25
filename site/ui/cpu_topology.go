@@ -314,7 +314,7 @@ func buildOryonTopologySpec() topoChipSpec {
 		Cores:     cores,
 		FabricName: "3-CLUSTER COHERENT INTERCONNECT & 64-BIT TICKET BARRIER",
 		FabricSub:  "Identical 54 HWCAP EL0 ISA across all 18 cores · 18.3c uncontended LSE LDADDAL · 3.00c FEAT_LRCPC3 LDAPR",
-		FabricNote: "Cluster-sticky tile scheduling keeps adjacent 64×64 screen bands inside the same 6-core L2 cluster. Packing (epoch|phase|total) into one 64-bit atomic ticket word eliminated preemption deadlocks (0/93 stress hangs) and collapsed barrier wait to 2.55% at 4K!",
+		FabricNote: "Cluster-sticky tile scheduling keeps adjacent 64×64 screen bands inside the same 6-core L2 cluster. Packing (phase|total|epoch) into one 64-bit ST_EPOCH job word with CASAL work-stealing on ST_TICKET eliminated preemption deadlocks (0/93 stress hangs) and collapsed barrier wait to 2.55% at 4K!",
 		DramName:   "SYSTEM CACHE & HIGH-BANDWIDTH LPDDR5X DRAM",
 		DramSub:    "Prime L1d Load: 60.9 B/c · L2 DC ZVA: 216.5 GB/s (51.9 B/c) · DRAM DC ZVA: 156 GB/s · STNP Q: 93.8 GB/s",
 		DramNote:   "DC ZVA zero-allocation line clears beat STP Q by 1.99×–2.84× in L2/DRAM, while STNP Q streaming stores preserve L2-hot textures during 4K Phase 7 framebuffer writes (+25% combined throughput).",

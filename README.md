@@ -84,7 +84,7 @@ Optimizations did not happen independently — each architectural tier strictly 
 | `03` | `T1 · Silicon & TBDR` | **64×64 TBDR V-Buffer & Split Shadows** | `N0, N1` | Monolithic → 10-phase tiled deferred pipeline | **`4.8×` overdraw cut** | `48.6 KiB` |
 | `04` | `T1 · Silicon & TBDR` | **Oryon ISA Matrix & `FPCR.AH=1`** | `N0` | Drop SME (`6×` cluster bottleneck); `16.9→22.5-bit` rcp | **`1.25×` + branchless** | `54.1 KiB` |
 | `05` | `T2 · Shading & Slabs` | **4-Wide SoA PBR + 16-Slot L1d Tri-Cache** | `N2, N3` | Ferrari `8.68 → 3.45 ms`; `75.1%` cache hit rate | **`2.52×` Ferrari** | `68.4 KiB` |
-| `06` | `T2 · Shading & Slabs` | **Baked `256 KiB` Floor LUT + Shadow Mask** | `N2, N3` | Full PBR → `1` table load on `88%` floor quads | **`1.71×` floor pass** | `71.0 KiB` |
+| `06` | `T2 · Shading & Slabs` | **Studio Floor `256 KiB` LUT (Non-FPS Scenes)** | `N2, N3` | Studio turntable floors → `1` load on `88%` quads *(not used in Shoothouse)* | **`1.71×` studio floor** | `71.0 KiB` |
 | `07` | `T2 · Shading & Slabs` | **SoA ECS + `64 B` Physics Body Slab** | `N0, N1` | AoS scatter → cache-line aligned Jolt slab | Zero-copy layout | `76.8 KiB` |
 | `08` | `T2 · Shading & Slabs` | **NLUA v2 Optimizing Bytecode Compiler** | `N0` | `115 → 54` VM insns (`95.3 → 77.6 µs`) | **`1.23×` + JIT IR** | `81.2 KiB` |
 | `09` | `T2 · Shading & Slabs` | **`64 B` Column-Major Skeletal Bone Slab** | `N0, N2` | Row-major transpose → pre-transposed `3×4` + ping-pong | **`1.35×` skinning** | `84.5 KiB` |
@@ -121,6 +121,14 @@ Optimizations did not happen independently — each architectural tier strictly 
 | **10-Car Camaro Fleet (`720p`)** | **`701 FPS`** med / `738` peak (`1.43 ms`, `-j 12`) | — | Multi-object TBDR binning |
 | **Jolt Physics + Lua JIT (`--phys-sim 2.0`)** | **`225 PTS x2`** (`CRC32C=0xcc863367`) | **`225 PTS x2`** (`CRC32C=0xe6f97097`) | Identical physics & Lua score across OSes |
 | **Thread Determinism (`-j 1 / 12 / 17`)** | **`CRC32C=0xe2f08550`** (exact match) | `zero lint-offsets: ok` (`1,469` labels) | `0` undefined AArch64 insns on both targets |
+
+### Head-to-Head Evidence: Bare-Metal AArch64 vs Clang `-O3` / GCC `-O3` C ([`win32/bench_c_vs_asm.c`](win32/bench_c_vs_asm.c), [`devlog.md`](devlog.md) §4)
+
+| Kernel | Compiler C (`-O3`) | NEON-3D Bare-Metal AArch64 | Result | Why |
+| :--- | ---: | ---: | :---: | :--- |
+| **720p ACES Tonemap + Gamma (`921K` px, X925)** | `2,645 µs` C · `1,433 µs` `<arm_neon.h>` FP32 | **`611 µs`** (`FPCR.AH=1` + 0-NR FP16) | **`4.33×` vs C** | Compilers cannot flip `FPCR.AH=1` or drop NR steps under strict IEEE-754 (`50.46 dB` PSNR) |
+| **4-Voice Polyphonic Audio (`512f` @ `48 kHz`, X925)** | `20.70 µs` (`LCG` + `sinf` + FP32) | **`5.40 µs`** (`AESE+FCMLA+FMLA.8H+FRECPE`) | **`3.83×` vs C** | No compiler repurposes AES crypto as blast noise or 5G `FCMLA` as steel partials |
+| **16 MiB NEON Popcount (`devlog.md` §4, Oryon)** | `352 B` · `112.6 GB/s` (`<arm_neon.h>`) | **`312 B`** · **`112.9 GB/s`** | **`1.00×` (Tie)** | Honest limit: hand-written C intrinsics match bare metal on standard bandwidth-bound SIMD (`3.5×` vs scalar C) |
 
 ### Subsystem Speedups & Verification (Matched to `devlog.md` §§51–58)
 

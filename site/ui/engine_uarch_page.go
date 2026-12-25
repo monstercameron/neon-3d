@@ -27,27 +27,28 @@ var (
 	}}
 )
 
-// Measured per-phase frame budget (µs at 1280x720 --fx-ultra, -j 12)
+// 18-Core Oryon 720p --fx-ultra (-j 17) PMU-Derived Phase Time Breakdown (sums to 2,120 us = 471 FPS PMU capture;
+// Section 56 optimizations cut total frame time to 1,976 us / 506 FPS and P9 GTAO from 62.2 us -> ~37 us).
 var phaseBudgetLabels = kit.Lits(
-	"P4 · 4-Wide SoA PBR + PCF",
-	"P7 · Grade / CAS / Grain",
-	"P9 · 2x2 Tiled GTAO",
-	"P5 · Vectorized TAA",
-	"P10 · 5-Stage HDR Bloom",
+	"P4 · TBDR Shading (PBR+Lights+PCF)",
+	"Sync · 64-Bit Ticket Barrier",
+	"P7 · 8W FP16 Grade + CAS + Grain",
+	"P4 · 4W NEON V-Buffer Raster",
+	"P2 · Near-Clip + 64x64 Tile Bin",
+	"P9 · Tiled GTAO (~37 us post-opt)",
+	"P10 · 5-Stage Kawase HDR Bloom",
 	"P3 · 64-Band Shadow Map",
-	"P1 · Vertex + Skin + Cull",
-	"P2 · 64x64 Tile Binning",
+	"P1 · Vertex + Skeletal Skinning",
 	"P6 · 180-deg Motion Blur",
-	"P0 · NEON Jolt Physics",
-	"P0 · 24-Reg Lua JIT",
+	"P5 · Vectorized TAA + Fused",
 )
 
 var phaseBudgetValues = []charts.Values{
 	{
 		Key:    "us",
-		Name:   kit.Lit("Measured Time per Frame (microseconds @ 720p -j 12)"),
+		Name:   kit.Lit("PMU Cycle Share @ 720p --fx-ultra -j 17 (us of 2.12 ms capture)"),
 		Slot:   1,
-		Values: []float64{1680, 393, 288, 281, 149, 119, 89, 86, 58, 17.6, 2.5},
+		Values: []float64{1260.3, 253.8, 174.7, 136.7, 62.9, 62.2, 58.1, 38.0, 35.4, 27.5, 10.4},
 	},
 }
 
@@ -237,11 +238,11 @@ func pipelineInfographicSVG() h.Node {
 			svgBox(478, 274, 206, 78, "var(--fw-surface-alt)", "var(--fw-border)", 6),
 			svgTxt(490, 296, "Shadow + Occupancy", "var(--fw-fg)", 13, "600", "start"),
 			svgMono(490, 315, "1024x1024 Depth Map", "var(--fw-muted)", 10, "start"),
-			svgMono(490, 333, "64x64 Bitmask (Skip 88%)", "var(--fw-muted)", 10, "start"),
+			svgMono(490, 333, "64x64 Bitmask (Studio 88%)", "var(--fw-muted)", 10, "start"),
 
 			svgBox(702, 274, 214, 78, "var(--fw-surface-alt)", "var(--fw-border)", 6),
-			svgTxt(714, 296, "256K LUT + 16-Slot Cache", "var(--fw-fg)", 13, "600", "start"),
-			svgMono(714, 315, "Fits Prime 256 KiB L1d!", "var(--fw-muted)", 10, "start"),
+			svgTxt(714, 296, "Studio LUT + 16-Slot Cache", "var(--fw-fg)", 13, "600", "start"),
+			svgMono(714, 315, "256K LUT (Studio Floors)", "var(--fw-muted)", 10, "start"),
 			svgMono(714, 333, "Plane Eqns · 75.1% Hit", "var(--fw-muted)", 10, "start"),
 
 			svgBox(934, 274, 190, 78, "var(--fw-surface-alt)", "var(--fw-border)", 6),
@@ -289,33 +290,33 @@ func barrierClusterInfographicSVG() h.Node {
 			svgDownArrow(580, 160, 198, "var(--fw-emerald)"),
 			svgDownArrow(970, 160, 198, "var(--fw-amber)"),
 
-			// Single-Word 64-Bit Atomic Ticket Box
+			// Single-Word 64-Bit Atomic Job Word (ST_EPOCH @ 0x200) — exact bit layout from emit_m1_hex.py:661,1824-1827!
 			svgBox(20, 200, 740, 102, "var(--fw-bg)", "var(--fw-blue)", 10),
-			svgMono(36, 222, "SINGLE ATOMIC 64-BIT DISPATCH WORD (ST_TICKET · ONE 64B CACHE LINE · ZERO PHASE SKEW)", "var(--fw-blue)", 11, "start"),
+			svgMono(36, 222, "SINGLE ATOMIC 64-BIT JOB WORD (ST_EPOCH @ 0x200 · ONE 64B LINE · ZERO PHASE SKEW)", "var(--fw-blue)", 11, "start"),
 
-			svgBox(36, 236, 300, 48, "var(--fw-surface-alt)", "var(--fw-signal)", 6),
-			svgMono(186, 256, "BITS 63..32  (32 bits)", "var(--fw-signal)", 10, "middle"),
-			svgTxt(186, 274, "Monotonic Phase Epoch", "var(--fw-fg)", 13, "600", "middle"),
+			svgBox(36, 236, 156, 48, "var(--fw-surface-alt)", "var(--fw-blue)", 6),
+			svgMono(114, 256, "BITS 63..56 (8b)", "var(--fw-blue)", 10, "middle"),
+			svgTxt(114, 274, "Phase ID (1..10)", "var(--fw-fg)", 13, "600", "middle"),
 
-			svgBox(344, 236, 160, 48, "var(--fw-surface-alt)", "var(--fw-blue)", 6),
-			svgMono(424, 256, "BITS 31..24 (8b)", "var(--fw-blue)", 10, "middle"),
-			svgTxt(424, 274, "Phase ID (1..10)", "var(--fw-fg)", 13, "600", "middle"),
+			svgBox(200, 236, 236, 48, "var(--fw-surface-alt)", "var(--fw-emerald)", 6),
+			svgMono(318, 256, "BITS 55..32 (24 bits)", "var(--fw-emerald)", 10, "middle"),
+			svgTxt(318, 274, "Total Work Items", "var(--fw-fg)", 13, "600", "middle"),
 
-			svgBox(512, 236, 232, 48, "var(--fw-surface-alt)", "var(--fw-emerald)", 6),
-			svgMono(628, 256, "BITS 23..0  (24 bits)", "var(--fw-emerald)", 10, "middle"),
-			svgTxt(628, 274, "Total Work Items", "var(--fw-fg)", 13, "600", "middle"),
+			svgBox(444, 236, 300, 48, "var(--fw-surface-alt)", "var(--fw-signal)", 6),
+			svgMono(594, 256, "BITS 31..0 (32b · futex word)", "var(--fw-signal)", 10, "middle"),
+			svgTxt(594, 274, "Monotonic Phase Epoch", "var(--fw-fg)", 13, "600", "middle"),
 
-			// Separate Cache-Line Work-Stealing Counters
+			// Separate Cache-Line Work-Stealing & Completion Atomics
 			svgBox(784, 200, 356, 102, "var(--fw-bg)", "var(--fw-border)", 10),
 			svgMono(800, 222, "SEPARATE 64B LINES (NO FALSE SHARING)", "var(--fw-muted)", 11, "start"),
-			svgTxt(800, 248, "ST_WORK_NEXT: LDADDAL work-stealing", "var(--fw-fg)", 12, "600", "start"),
-			svgTxt(800, 268, "ST_WORK_DONE: Counts completed items", "var(--fw-fg)", 12, "600", "start"),
-			svgMono(800, 288, "Short spin -> futex fallback on idle", "var(--fw-muted)", 10, "start"),
+			svgTxt(800, 248, "ST_TICKET (0x240): CASAL work-stealing", "var(--fw-fg)", 12, "600", "start"),
+			svgTxt(800, 268, "ST_ITEMS_DONE (0x700): LDADDAL count", "var(--fw-fg)", 12, "600", "start"),
+			svgMono(800, 288, "ST_SLEEPERS (0x740): futex wait on idle", "var(--fw-muted)", 10, "start"),
 		),
 	)
 }
 
-// Infographic 3: AArch64 32-Register SIMD/GPR Pinning Map (Lua JIT vs 4-Wide SoA PBR)
+// Infographic 3: AArch64 32-Register SIMD/GPR Partitioning Map (Lua JIT vs 4-Wide SoA PBR)
 func registerPinningInfographicSVG() h.Node {
 	return h.Div(
 		infographicBoxStyle.Sheet(),
@@ -323,27 +324,27 @@ func registerPinningInfographicSVG() h.Node {
 			svgFullStyle.Sheet(),
 			h.ViewBox("0 0 1160 280"),
 			h.Attr("role", "img"),
-			h.Attr("aria-label", "AArch64 Register File Pinning for Native 24-Reg Lua JIT and 4-Wide SoA PBR Shader"),
+			h.Attr("aria-label", "AArch64 Register File Partitioning for Native 24-Reg Lua JIT and 4-Wide SoA PBR Shader"),
 
-			svgMono(20, 26, "AARCH64 32-REGISTER SIMD/FP FILE PINNING — ZERO COMPILER SPILLS IN HOT LOOPS", "var(--fw-muted)", 12, "start"),
+			svgMono(20, 26, "AARCH64 32-REGISTER SIMD/FP PARTITIONING — ZERO SPILLS IN LUA JIT · EXPLICIT L1d STACK FRAME IN PBR", "var(--fw-muted)", 12, "start"),
 
 			// Lane 1: Lua JIT
-			svgTxt(20, 58, "1.1 KiB Self-Hosted Native AArch64 Lua JIT (30.7x–39.0x vs VM · 3.08 ns/particle · DC CVAU / IC IVAU)", "var(--fw-fg)", 14, "700", "start"),
+			svgTxt(20, 58, "1.1 KiB Self-Hosted Native AArch64 Lua JIT (30.7x–39.0x vs VM · Zero Stack Spills for R[0..23])", "var(--fw-fg)", 14, "700", "start"),
 
 			svgBox(20, 72, 220, 58, "var(--fw-surface-elev)", "var(--fw-amber)", 8),
 			svgMono(130, 95, "s0 .. s7  (8 regs)", "var(--fw-amber)", 11, "middle"),
 			svgTxt(130, 115, "Scratch / ABI Args", "var(--fw-fg)", 12, "600", "middle"),
 
 			svgBox(252, 72, 650, 58, "var(--fw-surface-elev)", "var(--fw-emerald)", 8),
-			svgMono(577, 95, "s8 .. s31  (24 LIVE FP LOCALS — ZERO STACK SPILLS!)", "var(--fw-emerald)", 11, "middle"),
-			svgTxt(577, 115, "Directly Mapped Lua SSA Registers (Particle pos/vel/life/dt/score)", "var(--fw-fg)", 12, "600", "middle"),
+			svgMono(577, 95, "s8 .. s31  (24 LIVE FP LOCALS — ZERO STACK SPILLS)", "var(--fw-emerald)", 11, "middle"),
+			svgTxt(577, 115, "Directly Mapped Lua Registers R[0..23] (pos/vel/life/dt/score)", "var(--fw-fg)", 12, "600", "middle"),
 
 			svgBox(914, 72, 226, 58, "var(--fw-surface-elev)", "var(--fw-signal)", 8),
 			svgMono(1027, 95, "x24 (Pinned GPR)", "var(--fw-signal)", 11, "middle"),
 			svgTxt(1027, 115, "Particle Array Base Ptr", "var(--fw-fg)", 12, "600", "middle"),
 
 			// Lane 2: 4-Wide SoA PBR Shader
-			svgTxt(20, 168, "Phase 4 Unified 4-Wide SoA NEON PBR Shader (16 FP32 Lanes/Cycle per Prime Core · FPCR.AH=1)", "var(--fw-fg)", 14, "700", "start"),
+			svgTxt(20, 168, "Phase 4 4-Wide SoA PBR Shader (Manual Register Partitioning + Fixed L1d Stack Frame for Masks/Intermediates)", "var(--fw-fg)", 14, "700", "start"),
 
 			svgBox(20, 182, 260, 62, "var(--fw-surface-elev)", "var(--fw-blue)", 8),
 			svgMono(150, 205, "v0 .. v7  (8 Q-regs)", "var(--fw-blue)", 11, "middle"),
@@ -466,7 +467,7 @@ func archPhaseBudgetAndBinarySection(ctx context.Context) h.Node {
 						Items: []func(context.Context) h.Node{
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
-									Title:       kit.Lit("Measured Time per Phase (us @ 720p --fx-ultra, -j 12)"),
+									Title:       kit.Lit("PMU Cycle Share per Phase (us @ 720p --fx-ultra, -j 17, 2.12 ms capture)"),
 									Labels:      func(*rx.Track) []kit.Text { return phaseBudgetLabels },
 									Series:      func(*rx.Track) []charts.Values { return phaseBudgetValues },
 									Horizontal:  true,
@@ -527,8 +528,8 @@ func archRegisterPinningSection(ctx context.Context) h.Node {
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 						Eyebrow:      kit.Lit("INFOGRAPHIC 04 · REGISTER-LEVEL SILICON CO-DESIGN"),
-						Title:        kit.Lit("Pinning All 32 AArch64 SIMD Registers With Zero Stack Spills"),
-						Lead:         kit.Lit("Direct machine-code authoring lets us treat the 32x128-bit NEON register file as explicit static SRAM inside our two hottest kernels: the 1.1 KiB Lua JIT and the 4-wide SoA PBR shader."),
+						Title:        kit.Lit("Manual AArch64 Register Partitioning Across Lua JIT and Phase 4 PBR"),
+						Lead:         kit.Lit("The 1.1 KiB Lua JIT keeps 24 live locals in s8..s31 with zero stack spills. Phase 4 PBR partitions v0..v31 manually and stores masks and intermediates in an explicit L1d-hot stack frame."),
 						HeadingLevel: 2,
 					})
 				},
@@ -559,10 +560,10 @@ func archDeepWalkthroughSection(ctx context.Context) h.Node {
 						Sections: []widgets.Section{
 							{
 								ID:    "arch-vbuf",
-								Title: kit.Lit("1. 64x64 TBDR V-Buffer, 16-Slot L1d Tri-Cache & Baked Floor LUT"),
-								Badge: kit.Lit("75.1% Hit · 88% Fast-Path"),
+								Title: kit.Lit("1. 64x64 TBDR V-Buffer, 16-Slot L1d Tri-Cache & Studio Floor LUT"),
+								Badge: kit.Lit("75.1% Hit · Studio Scenes"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("Rasterization writes only compact (tri_id, depth) pairs into a 32 KiB 64x64 tile V-Buffer — zero wasted PBR work on occluded triangles. During Phase 4 shading, a 16-slot direct-mapped L1d triangle cache stores precomputed screen-space plane equations (Ax+By+C) for all 9 vertex attributes, achieving a 75.1% hit rate and eliminating ~40 loads per 4-pixel quad. On unshadowed floor quads (88% of floor pixels, checked via a 64x64 dilated shadow occupancy mask), a single load from the L1d-resident 256 KiB Morton-encoded baked floor LUT replaces the entire PBR evaluation."))
+									return h.P(h.T("Rasterization writes compact (tri_id, depth) pairs into a 32 KiB 64x64 tile V-Buffer — zero wasted PBR work on occluded triangles. During Phase 4 shading, a 16-slot direct-mapped L1d triangle cache stores screen-space plane equations (Ax+By+C), hitting 75.1% on Ferrari. In turntable studio scenes (Ferrari, Soldier, Camaro where ST_FPS_ON=0), an L1d-resident 256 KiB Morton-encoded floor LUT replaces full PBR on 88% of unshadowed studio floor quads; the flagship Shoothouse scene (ST_FPS_ON=1) does not use this shortcut and shades its textured concrete warehouse floor with full PBR and tiled point lights."))
 								},
 							},
 							{

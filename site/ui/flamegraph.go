@@ -253,7 +253,7 @@ var flameWorkloads = map[string]flameWorkload{
 				},
 				{
 					ID: "sync_bar", Name: "Sync / Ticket Barrier", Category: "sync", Samples: 13013,
-					Note: "11.97% at 720p (collapses 4.7x to just 2.55% at 4K UHD!): single-word 64-bit atomic ticket barrier (epoch|phase|total) synchronizing 17 workers across 9 phase transitions per 2.12 ms frame.",
+					Note: "11.97% at 720p (collapses 4.7x to just 2.55% at 4K UHD!): single-word 64-bit ST_EPOCH job word (phase<<56 | total<<32 | epoch) + CASAL work-stealing on ST_TICKET synchronizing 17 workers across 9 phase transitions per 2.12 ms frame.",
 					Children: []flameNode{
 						{
 							ID: "bar_core", Name: "64-Bit Ticket Barrier", Category: "sync", Samples: 13013,
@@ -457,7 +457,7 @@ var flameWorkloads = map[string]flameWorkload{
 					Children: []flameNode{
 						{
 							ID: "bar_core", Name: "64-Bit Ticket Barrier", Category: "sync", Samples: 7019,
-							Note: "Single-word atomic (epoch|phase|total) barrier across 2,040 tiles.",
+							Note: "Single-word 64-bit ST_EPOCH (phase|total|epoch) + CASAL ST_TICKET barrier across 2,040 tiles.",
 							Children: []flameNode{
 								{ID: "l_wl_spin", Name: "wl_spin + dp_wait", Category: "sync", Samples: 7019, Note: "Tail spin waiting for final tile per phase (wl_spin=6,576, dp_wait=395)."},
 							},
