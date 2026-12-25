@@ -1707,3 +1707,90 @@ All times are from the live game on a private Wayland socket, uncapped, 17 threa
 - **Results:** 21 of the 22 scenarios pass on the final build. **`soak` misses its limit:** the slowest 1 % is `17.2 ms` where 16.7 is allowed (typical frame `11.6 ms`). It missed by the same amount before these changes (`17.4 ms`), on the same hot machine.
 - **Sizes:** Oryon `185,992 B`, N1X `189,464 B`, Windows PE `207,360 B`. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K.
 - **Not verified:** nothing was run on N1X / Windows. N1X keeps unpacking tiles on the main thread.
+
+## 65. Five Hours of Nothing but Speed: the Range in Half the Time
+
+One task: make the shooting range faster with every trick there is. The rules of section 64 stayed: search this log first, take the best possible gain from a profile, stop below 2 %, alternate old and new builds with a still and a moving camera, look at the slowest 1 %, at memory and at the picture, and throw out what does not win. Builds were alternated in short bursts within one run (old, new, new, old ...), because the machine is too warm for anything longer.
+
+| The range, start of the day -> now | still camera | moving camera | slowest 1 %, still / moving | memory |
+| :-- | :-- | :-- | :-- | :-- |
+| 1280 × 720 | `8.94` -> `4.15 ms` (**-53.8 %**) | `10.09` -> `4.43 ms` (**-56.1 %**) | `10.9` -> `4.4`, `12.9` -> `5.9 ms` | `575` -> `480 MiB` |
+| 1920 × 1080 | `19.57` -> `8.97 ms` (**-54.3 %**) | `22.05` -> `9.10 ms` (**-56.9 %**) | `20.9` -> `12.0`, `35.8` -> `15.6 ms` | `666` -> `559 MiB` |
+| 3840 × 2160 | `73.19` -> `32.05 ms` (**-56.4 %**) | `93.49` -> `33.58 ms` (**-58.4 %**) | `88.1` -> `33.5`, `126.5` -> `58.5 ms` | `1073` -> `924 MiB` |
+| 1280 × 720, `--no-half` | `10.06` -> `6.37 ms` (-36.4 %) | `10.33` -> `5.40 ms` (-46.0 %) | `11.6` -> `7.2`, `14.7` -> `8.0 ms` | |
+| 3840 × 2160, `--no-half` | `71.08` -> `44.58 ms` (-37.2 %) | `73.45` -> `39.67 ms` (-43.7 %) | `75.0` -> `53.3`, `117.9` -> `47.1 ms` | |
+
+Median of paired bursts, 20 pairs (10 for `--no-half`), 17 threads, 89 to 95 °C. The percentages are medians of the pairs, so they can differ a little from the two times next to them. The 4K moving rows scatter the most, single fifths of the run lie between -37 and -67 %.
+
+Changes below are against the build right before each step, still / moving camera. Picture differences are PSNR against that same build.
+
+| # | What | Evidence | Verdict |
+| :-- | :--- | :--- | :--- |
+| 1 | Texture tiles stored row by row, four texels blended by one `UDOT` | 720p `-7.4 / -4.7 %`, 4K `-8.8 / -4.6 %`; memory `-96` and `-142 MiB` | **Keep** |
+| 2 | Lighting in half precision, eight pixels at a time | with step 1: 720p `-16.2 / -12.1 %`, 4K `-18.8 / -15.9 %`; 49 to 57 dB | **Keep** (two bugs, see below) |
+| 3 | Narrower dither between two texture levels | shading `-5 %` cycles; 46 to 74 dB | **Keep** |
+| 4 | Anti-aliasing of moving tiles in rows of 16 | `0 / -8.9 %`; slowest 1 % at 4K `106.9` -> `87.7 ms` | **Keep** |
+| 5 | Motion blur in blocks of 16 | `-1.1 / -8.7 %`; slowest 1 % at 4K `87.5` -> `51.6 ms` | **Keep** (one bug) |
+| 6 | Most expensive tiles first | 720p `-1.4 / -2.7 to -4.2 %` | **Keep**, up to 400 tiles |
+| 7, 8, 9 | Light in the air, contact shadows and haze in half precision | 720p `-3.3 / -3.0`, `-1.6 / -2.3`, `-2.1 / -1.2 %`; 4K up to `-5.8 %` | **Keep** |
+| 10 | Left-over pixels of a triangle are collected until eight are together | lanes in use 74 -> 90 %; `-7.1 / -4.1 %` | **Keep** |
+| 11 | Relief of less than 1.4 mm counts as flat | `-2.3 / -2.8 %` | **Keep** |
+| 12, 13 | Floor reflections in 4 × 4 cells from 1440p on, blur split in two | 4K `-4.5 / -0.4 %`; 48.9 dB | **Keep** |
+| 14 | **Every frame shades half of the picture**, in a checkerboard of four-pixel runs | 720p `-23.1 / -18.2 %`, 4K `-25.4 / -19.2 %`; 33 to 36 dB | **Keep**, `--no-half` turns it off |
+| 15 | Effects of calm tiles every other frame | `-3.6 / -0.7 %`; 50 to 68 dB | **Keep** |
+| 16 | Shadow map in strips of 8 rows instead of 16 | `-0.9 / -0.8 %`; slowest 1 % moving `8.7` -> `7.0 ms` | **Keep** (one bug) |
+| 17 | Banners: full solver only where a bullet hit, none out of sight | `-0.3 / -5.4 %`, 4K `-0.7 / -6.9 %` | **Keep** |
+| 18 | Waiting cores rest (`WFE` after 300 tries) | `-2.3 / -2.4 %` | **Keep** |
+| 19 | Colour grading in planes, 16 pixels at a time | `-2.7 / -3.3 %`; at most one step of 255 | **Keep** |
+| 20 | Texels of the next eight pixels fetched ahead | `-2.0 / -1.9 %`, 4K `-1.3 / +0.4 %` | **Keep** |
+| | One texture sample instead of two | `-1.5 / -0.5 %`, -1 dB | Drop |
+| | Coarser dither, or none | up to `-9 %`, visible edges between texture levels | Drop |
+| | Skipping parallax where it moves less than a texel | nothing | Drop |
+| | Four triangles set up at once | bit for bit the same picture, `-0.3 / +0.2 %` | Drop |
+| | Banners on a core of their own | `+7 to +11 / +28 %` | Drop |
+| | 12, 14, 16 or 18 threads instead of 17 | `+20`, `+12`, `+3`, `+15 %` | Drop |
+| | Longer or shorter time slices from the kernel | two copies of one build differ as much | Drop |
+| | Slow cores leave the last tiles, or a pool of cheap tiles for all | wait at the end `110` -> `43 µs`, frame `-0.8 to +1.7 %` | Drop |
+| | Hot loops on 64-byte borders | `±0.2 %` | Drop |
+| | Finished picture written past the caches or not | `±0.3 %` | Drop |
+
+### What half the shading costs
+
+- **How:** triangles, depth and motion are exact for every pixel in every frame. Only textures and light are left out in half of them. The temporal filter keeps what it had there one frame ago, or takes the rows above and below where nothing fits.
+- **Moving camera:** the board changes sides against the picture and not against the screen, otherwise a hall that moves up by one row per frame would leave out the same stones for ever.
+- **It is not the same picture.** 33 dB (720p) to 36 dB (4K) against full shading, 44 in fast turns, where another phase of the sub-pixel jitter alone gives 37 to 44. Detail and flicker measure the same. Next to a muzzle flash fine lines break up for one frame. Whoever wants every pixel gets it with `--no-half`, for a fifth more time while moving and about 40 % more while standing still.
+
+### Bugs found by looking again
+
+The last hour went into pictures instead of milliseconds: every option and nine window sizes against the build before, then the blocks that differ most, enlarged. All of these had passed the PSNR of the step that made them.
+
+- **Glowing aluminium (step 2):** what is polished and bright is a lamp, unless it is metal. The new code had lost the "unless", so the bottoms of the cans shone white.
+- **Glow in patches (steps 2 and 10):** the same rule looked at the roughness after anti-aliasing had changed it, and white paint sits right at the limit. It looks at the material now. The edges of the ceiling lamps got smoother along the way.
+- **The left 64 pixels of a still picture were stitched (step 14):** the first pixel of a row is handled alone, and from there on the mask of the holes was off by one.
+- **Thin lines turned into dots (step 14):** a pixel in the middle of a run of four has only guesses above and below, so the filter cut off what the last frame knew of a line. If a tile has been still for two frames, its last picture counts there, too. Against full shading that is worth about 0.6 dB, and there is less flicker than before.
+- **Sharp stripes at the left and right border of fast pans (step 5):** a block of 16 that would have read outside of the picture was pushed back as a whole. Every pixel stops at the border by itself now.
+- **Leftovers in the shadow of the showroom (step 16):** half of a cleared strip was not cleared. The checksums of Ferrari, soldier and knot at 720p and 4K match again, all six.
+
+The repairs cost about 0.7 %. **The lesson:** an average over a million pixels hides a stripe of 64. Enlarge the worst blocks at every step, not at the end.
+
+### Notes for the next one
+
+- **Heat decides.** The same build needs `3.7 ms` on a cool machine and `5.4 ms` on a hot one. That is why resting cores help, which earlier sections had ruled out: less work for the waiting cores is more clock for the others.
+- **`PRFM` with a register as offset walks the page table every time** on this core, even for a line that was just loaded: walks per pixel went from 0.02 to 0.38 and the frame up to 28 % slower. With an address in one register and a constant offset it costs nothing.
+- **Half precision flushes below 6 × 10⁻⁵** here. Infinity times such a zero made white dots in the first version of the grading.
+- **Slow frames at 720p** are other programs that take a core for 2 to 2.5 ms, not work of the engine.
+- `tests/range/pmu.py` samples cycles, misses and page walks of the workers per line of the listing, without `perf` and without root.
+
+### Not tried
+
+- Shading calm surfaces at a quarter instead of half: 5 to 7 % at best, by the profile, and the holes would need a better guess first.
+- Skipping whole tiles that did not change: only helps someone who does not move.
+- Depth and motion of the walls in one pass per tile: about 2 % while moving.
+
+### Around it
+
+- **Tests:** all 22 scenarios of the play-through pass. `soak`, which had missed its limit since section 63, is at `12.0 ms` in the slowest 1 % (16.7 allowed, `17.2` before). One earlier run of this day failed `cans_and_metal`: the traffic cone moved 0.1 cm where 0.4 are asked for. Ten more runs moved it 0.4 to 0.5 cm, the build before moved it 0.5 to 0.6. The check sits on its limit, the physics did not change.
+- **Pictures:** 18 combinations of size (640 × 360 to 4K, odd ones too) and options, still and moving, without a crash or a shift in brightness. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K.
+- **`--upscale 1.5`** gains less than it did, because it does not combine with half shading: at 4K `-23.1 %` still, `-33.3 %` moving.
+- **Sizes:** Oryon `212,696 B` (it was `185,992`), N1X `189,480 B`, Windows PE `207,360 B`.
+- **Not verified:** nothing was run on N1X / Windows. All of this is for Oryon and first person; N1X only shares the banner step, the showroom only the resting cores and the shadow strips.

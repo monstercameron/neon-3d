@@ -562,7 +562,8 @@ def emit_cloth_engine(b, is_n1x, g):
         st_ldr(5, g["ST_NTHREADS"], w=True); b.cmp_imm(5, 5, w=True); b.bcc("ls", "clw_ok"); b.cmp_imm(28, 5, w=True); b.bcc("lo", "rpw_go"); b.cmp_imm(28, 10, w=True); b.bcc("hs", "rpw_go")
         b.label("clw_ok"); b.stp_pre(0, 1, 31, -16); b.stp_pre(2, 30, 31, -16)
         b.label("clw_l"); b.bl("cloth_run"); b.cbnz(0, "clw_l", w=True); b.ldp_post(2, 30, 31, 16)
-    else:                       # one SME unit per cluster: one job at a time on each
+    else:                       # one SME unit per cluster: one job at a time on each. The unit of the slow cluster needs 2.2 times as long
+        st_ldr(5, g["ST_NTHREADS"], w=True); b.cmp_imm(5, 12, w=True); b.bcc("ls", "clw_any"); b.cmp_imm(28, 12, w=True); b.bcc("hs", "rpw_go"); b.label("clw_any")
         b.movz(5, 6, w=True); b.udiv(5, 28, 5, w=True); b.add_reg(5, 3, 5, lsl=6); b.add_imm(5, 5, CC_BUSY)
         b.ldr_u(6, 3, CC_SME, w=True); b.cbz(6, "clw_ok", w=True)
         b.mov(4, 31); b.movz(6, 1); b.casal(4, 6, 5); b.cbnz(4, "rpw_go")
@@ -590,6 +591,12 @@ def emit_cloth_engine(b, is_n1x, g):
     b.label("clf_s"); b.ldr_s(0, 21, HDR["phase"]); b.ldr_s(1, 21, HDR["idt"]); b.fadd(2, 0, 4); b.fmul(2, 2, 1); b.fcvtzs_w_s(3, 2); b.cmp_imm(3, 0, w=True); b.bcc("le", "clf_n")
     b.movz(5, 4, w=True); b.cmp_reg(3, 5, w=True); b.csel(3, 3, 5, 13, w=True); b.str_u(3, 21, HDR["tick"], w=True)
     b.ldr_s(2, 21, HDR["dt"]); b.scvtf_s_w(3, 3); b.fmsub(0, 2, 3, 0); b.str_s(0, 21, HDR["phase"])
+    if not is_n1x:              # out of sight and not struck: it waits. (A sphere of 2 m around the middle of the cloth against the two side planes of the view)
+        b.ldr_s(2, 21, HDR["speed"]); b.load_f32(3, 1.0, tmp_w=5); b.fcmp(2, 3); b.bcc("gt", "clf_see")
+        b.ldr_s(2, 21, HDR["ox"]); st_ldr_s(3, g["ST_PLR_X"]); b.fsub(2, 2, 3); b.ldr_s(3, 21, HDR["oz"]); st_ldr_s(5, g["ST_PLR_Z"]); b.fsub(3, 3, 5); st_ldr_s(5, g["ST_COSY"]); st_ldr_s(6, g["ST_SINY"])
+        b.fmul(7, 2, 5); b.fmsub(7, 3, 6, 7); b.fmul(16, 2, 6); b.fmadd(16, 3, 5, 16); b.fabs(7, 7)                                                   # s7 = sideways, s16 = ahead
+        st_ldr(5, g["ST_RENDER_W"], w=True); b.scvtf_s_w(5, 5); st_ldr_s(6, g["ST_FOCAL_X"]); b.fadd(6, 6, 6); b.fdiv(5, 5, 6); b.fmsub(7, 16, 5, 7)              # s5 = tangent of half the view
+        b.load_f32(6, 1.0, tmp_w=5); b.fmadd(6, 5, 5, 6); b.fsqrt(6, 6); b.load_f32(3, 2.0, tmp_w=5); b.fmul(6, 6, 3); b.fcmp(7, 6); b.bcc("le", "clf_see"); b.ldr_s(2, 21, HDR["dt"]); b.str_s(2, 21, HDR["phase"]); b.b("clf_n"); b.label("clf_see")
     b.add_reg(6, 20, 1, lsl=2); b.str_u(2, 6, CC_LIST, w=True); b.add_imm(1, 1, 1, w=True)
     b.label("clf_n"); b.add_imm(21, 21, CL_STRIDE >> 12, shift12=1); b.add_imm(2, 2, 1, w=True); b.cmp_reg(2, 24, w=True); b.bcc("lo", "clf_s")
     b.add_imm(9, 20, CC_LEFT); b.stlr(1, 9); b.add_imm(9, 20, CC_PEND); b.stlr(1, 9)
@@ -606,9 +613,8 @@ def emit_cloth_engine(b, is_n1x, g):
     b.ldr_u(0, 20, CC_READY, w=True); b.cbnz(0, "p12_warm", w=True); b.movz(22, 90, w=True); b.bl("cloth_ticks"); b.label("p12_warm")
     # impulses
     b.ldr_u(23, 20, CC_NKICK, w=True); b.add_imm(24, 20, CC_KICK); b.cbz(23, "p12_nk", w=True)
-    b.load_f32(0, 100.0, tmp_w=0); b.str_s(0, 21, HDR["speed"])                                # a struck banner gets every iteration
     b.label("p12_k")
-    k = Vec(b)
+    k = Vec(b); hit = k.c(0.0)
     def to_local(p, off, at=24):
         c, s = k.par(21, "cosy"), k.par(21, "siny"); v = []
         for i in range(3): r = k.new(); b.ldr_s(r.r, at, off + 4 * i); b.dup_4s_s(r.r, r.r); v.append(r)
@@ -617,10 +623,11 @@ def emit_cloth_engine(b, is_n1x, g):
     def dup(rn, off): r = k.new(); b.ldr_s(r.r, rn, off); b.dup_4s_s(r.r, r.r); return r
     C, D = to_local(True, 0), to_local(False, 16); ir2, rad = dup(24, 12), dup(24, 28); one = k.c(1.0); eps = k.c(1e-6); zero = k.c(0.0)
     b.mov(1, 21); b.movz(2, NV // 4, w=True); l = lab("kv"); b.label(l)
-    d = [k.ld(1, ARR["p" + c]) - o for c, o in zip("xyz", C)]; d2 = _f(k.dot(d, d) + eps); w = k.max(one - d2 * ir2, zero); w = _f(w * w); r = _f(_f(k.rsqrt(d2) * rad) * w); del d2
+    d = [k.ld(1, ARR["p" + c]) - o for c, o in zip("xyz", C)]; d2 = _f(k.dot(d, d) + eps); w = k.max(one - d2 * ir2, zero); w = _f(w * w); r = _f(_f(k.rsqrt(d2) * rad) * w); del d2; b.vfmax(hit.r, hit.r, w.r)
     v = cap(k, [k.ld(1, ARR["v" + c]) + vc * w + dc * r for c, dc, vc in zip("xyz", d, D)]); [k.st(x, 1, ARR["v" + c]) for c, x in zip("xyz", v)]
     del d, w, r, v
     b.add_imm(1, 1, 16); b.sub_imm(2, 2, 1, w=True); b.cbnz(2, l, w=True); del C, D, ir2, rad, one, eps, zero
+    b.fmaxv_4s(hit.r, hit.r); b.fcmp_zero(hit.r); b.bcc("le", "p12_far"); o = k.c(100.0); b.str_s(o.r, 21, HDR["speed"]); b.label("p12_far"); del hit, o      # a banner that was struck gets every iteration
     b.add_imm(24, 24, 32); b.sub_imm(23, 23, 1, w=True); b.cbnz(23, "p12_k", w=True)
     b.label("p12_nk")
     # last frame's positions, for the motion vectors

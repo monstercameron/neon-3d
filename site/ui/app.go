@@ -104,7 +104,7 @@ func pageShell(ctx context.Context, _ *router.Context, activePage, pageTitle str
 		widgets.NavBar(ctx, widgets.NavBarOpts{
 			Common:     kit.Common{Attrs: []h.Item{h.Attr("data-site-nav", "")}},
 			Brand:      kit.Lit("NEON-3D"),
-			Version:    kit.Lit("181.6 KiB ELF64"),
+			Version:    kit.Lit("207.7 KiB ELF64"),
 			BrandHref:  "/",
 			Sticky:     true,
 			Fit:        widgets.FitWide,
@@ -180,7 +180,7 @@ func heroSection(ctx context.Context) h.Node {
 		widgets.Hero(ctx, widgets.HeroOpts{
 			Layout: widgets.HeroVisualEnd,
 			Title:  kit.Lit("Are We Ready to Ditch Programming Languages?"),
-			Lead:   kit.Lit("NEON-3D is a 185,992-byte (181.6 KiB) Linux AArch64 ELF64 & 207,360-byte (202.5 KiB) Windows 11 ARM64 PE32+ AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, zero CRT, and zero GPU on BOTH Linux and Windows."),
+			Lead:   kit.Lit("NEON-3D is a 212,696-byte (207.7 KiB) Linux AArch64 ELF64 & 207,360-byte (202.5 KiB) Windows 11 ARM64 PE32+ AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, zero CRT, and zero GPU on BOTH Linux and Windows."),
 			Copy: func(ctx context.Context) h.Node {
 				return widgets.Stack(ctx, widgets.StackOpts{
 					Row:  true,
@@ -188,7 +188,7 @@ func heroSection(ctx context.Context) h.Node {
 					Gap:  widgets.GapXS,
 					Items: []func(context.Context) h.Node{
 						func(ctx context.Context) h.Node {
-							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("185,992 B Linux ELF64"), Tone: widgets.ToneInfo})
+							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("212,696 B Linux ELF64"), Tone: widgets.ToneInfo})
 						},
 						func(ctx context.Context) h.Node {
 							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("506 FPS 720p · 68 FPS 4K"), Tone: widgets.ToneSuccess})
@@ -237,7 +237,7 @@ func heroSection(ctx context.Context) h.Node {
 
 func statsStripSection(ctx context.Context) h.Node {
 	return statStrip(ctx, "Headline empirical measurements", []widgets.StatItem{
-		{Kind: kit.Lit("Binary"), Label: kit.Lit("Linux AArch64 ELF64"), Value: kit.Lit("181.6"), Unit: kit.Lit("KiB"), Note: kit.Lit("Rebuilds byte for byte from source")},
+		{Kind: kit.Lit("Binary"), Label: kit.Lit("Linux AArch64 ELF64"), Value: kit.Lit("207.7"), Unit: kit.Lit("KiB"), Note: kit.Lit("Rebuilds byte for byte from source")},
 		{Kind: kit.Lit("4K CPU"), Label: kit.Lit("Native 4K UHD --fx-ultra"), Value: kit.Lit("68 / 67"), Unit: kit.Lit("FPS"), Note: kit.Lit("Oryon 18-core / N1X 20-core")},
 		{Kind: kit.Lit("Real .hex vs C"), Label: kit.Lit("Same-Algo Audio Kernel"), Value: kit.Lit("6.22 / 6.04"), Unit: kit.Lit("us"), Note: kit.Lit("Tie (0.97x) vs Clang -O3 <arm_neon.h> · 4.6x vs idiomatic C")},
 		{Kind: kit.Lit("Audio DSP"), Label: kit.Lit("16-Voice Hybrid Mixer"), Value: kit.Lit("1.46"), Unit: kit.Lit("us/blk"), Note: kit.Lit("0.014% of 1 core (Windows waveOut)")},
@@ -300,7 +300,7 @@ func cVsAsmSection(ctx context.Context, cRows *rx.Signal[[]CCompareRow]) h.Node 
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 						Eyebrow:      kit.Lit("Real .hex binary vs same-algorithm Clang -O3 C"),
 						Title:        kit.Lit("The Gains Come From Knowing the Chip — Not From Avoiding C"),
-						Lead:         kit.Lit("Running the actual shipped SYM_AUDIO_MIX_BLOCK binary against Clang -O3 C on the exact same AESE+FCMLA+FP16 algorithm produces a 3% tie (6.22 vs 6.04 us/block; 112.9 vs 112.6 GB/s on Oryon popcount). Both beat idiomatic portable C by 4.6x–4.7x. Direct emission buys 181.6 KiB binary density and explicit register/ABI control, not secret instructions C intrinsics cannot reach. Source: win32/bench_c_vs_asm.c."),
+						Lead:         kit.Lit("Running the actual shipped SYM_AUDIO_MIX_BLOCK binary against Clang -O3 C on the exact same AESE+FCMLA+FP16 algorithm produces a 3% tie (6.22 vs 6.04 us/block; 112.9 vs 112.6 GB/s on Oryon popcount). Both beat idiomatic portable C by 4.6x–4.7x. Direct emission buys 207.7 KiB binary density and explicit register/ABI control, not secret instructions C intrinsics cannot reach. Source: win32/bench_c_vs_asm.c."),
 						HeadingLevel: 2,
 					})
 				},
@@ -824,7 +824,7 @@ func warStoriesSection(ctx context.Context) h.Node {
 
 func reproSection(ctx context.Context) h.Node {
 	cmds := strings.Join([]string{
-		"# 1. Rebuild Oryon .hex + Linux ELF64 (185,992 B), N1X .hex (189,464 B) & pure-.hex Windows PE32+ (207,360 B)",
+		"# 1. Rebuild Oryon .hex + Linux ELF64 (212,696 B), N1X .hex (189,480 B) & pure-.hex Windows PE32+ (207,360 B)",
 		"python3 scripts/emit_m1_hex.py --target oryon   # writes src/aarch64/neon3d_m1_obj.hex + build/neon3d_m1_obj",
 		"python3 scripts/emit_m1_hex.py --target n1x     # writes src/aarch64/neon3d_n1x.hex",
 		"python3 scripts/emit_win32_pe.py                # writes src/aarch64/neon3d_n1x_pe.hex + build/neon3d_n1x.exe (zero C!)",
@@ -859,11 +859,11 @@ func reproSection(ctx context.Context) h.Node {
 func footerSection(ctx context.Context) h.Node {
 	return widgets.Footer(ctx, widgets.FooterOpts{
 		Label: kit.Lit("NEON-3D Project Metadata"),
-		Note:  kit.Lit("Both Linux ELF64 (185,992 B) and Windows 11 ARM64 PE32+ (207,360 B) rebuild byte for byte from source with zero C compiler, zero assembler, and zero linker (3 leaf-kernel SMT-LIB2 VCs emitted via zero prove with solver: none, checked by zero verify-leaf + oracle tests; MIT code license, see ASSETS_LICENSES.md for third-party models/audio). Note: this interactive Go/Wasm report site itself is ~4.6 MiB gzipped — completely separate from the 153.7–202.5 KiB engine."),
+		Note:  kit.Lit("Both Linux ELF64 (212,696 B) and Windows 11 ARM64 PE32+ (207,360 B) rebuild byte for byte from source with zero C compiler, zero assembler, and zero linker (3 leaf-kernel SMT-LIB2 VCs emitted via zero prove with solver: none, checked by zero verify-leaf + oracle tests; MIT code license, see ASSETS_LICENSES.md for third-party models/audio). Note: this interactive Go/Wasm report site itself is ~4.6 MiB gzipped — completely separate from the 153.7–202.5 KiB engine."),
 		Cells: []widgets.FooterCell{
 			{
 				Label: kit.Lit("Pure-.hex binaries"),
-				Value: kit.Lit("185,992 B Linux ELF64 · 207,360 B Win64 PE32+"),
+				Value: kit.Lit("212,696 B Linux ELF64 · 207,360 B Win64 PE32+"),
 				Wide:  true,
 			},
 			{

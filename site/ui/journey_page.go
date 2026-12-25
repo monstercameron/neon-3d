@@ -297,6 +297,7 @@ func journeyPage(ctx context.Context, rc *router.Context) h.Node {
 	smallRowsSig := rx.NewEqual(journeySmallTestRows, slices.Equal[[]SmallTestRow])
 	scoreRowsSig := rx.NewEqual(journeyScorecardRows, slices.Equal[[]ScorecardRow])
 	scaleRowsSig := rx.NewEqual(scaleRows, slices.Equal[[]ScorecardRow])
+	speedRowsSig := rx.NewEqual(speedRows, slices.Equal[[]ScorecardRow])
 
 	body := widgets.Container(ctx, widgets.ContainerOpts{
 		Tag: "main",
@@ -319,6 +320,9 @@ func journeyPage(ctx context.Context, rc *router.Context) h.Node {
 					},
 					func(ctx context.Context) h.Node {
 						return journeyScaleSection(ctx, scaleRowsSig)
+					},
+					func(ctx context.Context) h.Node {
+						return journeySpeedSection(ctx, speedRowsSig)
 					},
 					journeyRulesAndPostscriptSection,
 				},
