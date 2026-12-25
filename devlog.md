@@ -2199,3 +2199,31 @@ Ported all three OS-agnostic Oryon improvements from Sections 73 (`emit_texture.
 - **Binary Sizes:** Oryon Linux ELF64 `215,976 B` (`210.9 KiB`, **`0`-byte diff** vs `9125664`), N1X Linux `.hex` `218,936 B` (`213.8 KiB`), N1X Windows 11 ARM64 Pure-PE `build/neon3d_n1x.exe` **`237,056 B` (`231.5 KiB`)**.
 - **Showcase & GH Pages:** Featured the 4K YouTube showcase (`https://youtu.be/Lf5R0FY-6zA`) front and center on the Home Page (`site/ui/app.go`) and `README.md`, and added a dedicated **`#/zerolang`** page (`site/ui/zerolang_page.go`) documenting `vercel-labs/zerolang` as the inspiration and toolchain behind NEON-3D.
 
+
+## 79. Other Caches, Waking the Cores, and Branches: Nothing Kept
+
+Two questions: do the other caches cost us something, and do the branches? The engine is unchanged. Everything here was built and measured unless it says "calculated".
+
+**Address cache (TLB).** The 242 MB of textures sit on 4 KB pages, and the 28 MB of picture buffers never ask for large ones. At 720p that gives 0.49 M first-level misses in 140 M accesses, but only 0.01 M full page walks. Large pages for both saved `-2.2` and `-3.8 %` of the cycles in one count. The frame time went anywhere from `-1.7` to `+1.8 %`, and memory use grew by 80 to 108 MB. Dropped.
+
+**Second-level cache.** 0.88 M misses per 720p frame, about 56 MB, and the back end is stalled 37 % of the time. No single place stands out: the largest, the shadow map, has 9 % of the misses. Fetching the shadow map one row ahead gives the same picture and `+0.4` to `+0.5 %` time, so that code computes rather than waits. A table of minima and maxima over the shadow map: calculated at 1 % or less, not built.
+
+**Every other ray for the light in the air** (720p and 1080p, 4K stays the same to the bit). The march drops from 7.2 to 4.7 M cycles standing still and from 11.4 to 7.0 turning. The whole frame gains `-1.2` to `-1.6 %` in cycles and `-0.2` to `-2.0 %` in time, at 53 dB. Under the 2 % limit, dropped.
+
+**Waking the cores.** At 60 Hz only about one core works for the first 120 µs of a frame, and all of them only after 360 µs. The main thread spends about 60 µs in the one call that wakes 17 threads. In a chain, where every woken thread wakes two more, the call takes 7 to 12 µs and the cores are up about 40 µs sooner. That is `-1.4 %` at 60 Hz and `+0.8 %` at 120 Hz. Dropped.
+
+**Branches.** The processor guesses wrong 736,000 times per 720p frame in a slow turn, and each wrong guess costs about 25 cycles. All of them together are 6 to 7 % of the frame.
+
+| Tried, picture the same to the bit | wrong guesses | time |
+| :-- | :-- | :-- |
+| always two texture samples in place of one or two | `-13,000` to `-17,000` | `+1.0` to `+1.3 %` |
+| neighbouring tests merged into one, everywhere | `-3 %` | `0.0` and `+1.3 %` |
+| merged only in sorting, triangles and pixel collection | | `+0.1` and `+0.4 %` |
+| merged only in the shadow test | | `-0.8` and `-1.0 %`, uncertainty ±0.6 to 0.9 |
+| merged only in the relief | | `-0.2` and `+0.6 %` |
+| merged only in the detail layer | | `-0.4` and `+0.1 %` |
+
+- **Relief mapping everywhere, without the decision:** `+5.3 %`. Without any relief it is `-4 %`, so that is all there is to gain in it.
+- **Calculated, not built:** always 8 relief steps (5 M more instructions to save about 1 M cycles), and always all 8 lamps (11 M more instructions to save 1 to 1.5 M cycles).
+- **Lesson:** taking branches out one at a time cannot win here. The work a branch skips is worth more than the wrong guesses it causes. What might win is one branch for many triangles.
+- **Measuring at a real 60 or 120 Hz:** the memory clock flips between two levels for seconds at a time, and a build against itself differed by up to 11 %. Short alternating bursts of both builds fix that.
