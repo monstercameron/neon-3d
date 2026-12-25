@@ -21,7 +21,7 @@ import struct
 
 SAMPLE_RATE = 48000.0
 MAX_VOICES = 16
-MAX_CLIPS = 16
+MAX_CLIPS = 32
 VOICE_STRIDE = 128
 
 # Arena offsets (well inside 1536 MiB ARENA_BYTES, after OFF_DEPTH_HALF 0x59200000 + 4 MiB)
@@ -29,7 +29,7 @@ OFF_AUDIO_STATE    = 0x59700000  # 4 KiB mixer & edge-detector state
 OFF_AUDIO_VOICES   = 0x59701000  # 16 x 128 B = 2 KiB L1d-resident polyphonic voice table
 OFF_AUDIO_REVERB   = 0x59702000  # 8192 x 2 x f32 = 64 KiB stereo concrete-warehouse delay ring
 OFF_AUDIO_SCRATCH  = 0x59712000  # 16 KiB: noise_h[512] (+0), voice_h[512] (+1024), mixL_h[512] (+2048), mixR_h[512] (+3072)
-OFF_AUDIO_CLIPS    = 0x59720000  # 16 x 32 B = 512 B PCM clip descriptor table (WAV clips + looping BGM/ambience)
+OFF_AUDIO_CLIPS    = 0x59720000  # 32 x 32 B = 1 KiB PCM clip descriptor table (SFX + ambience + BG music)
 OFF_AUDIO_PCM_HEAP = 0x59730000  # Up to 32 MiB resident 16-bit PCM audio data loaded by host
 
 # Clip descriptor fields (32 bytes each at OFF_AUDIO_CLIPS + clip_id * 32)
@@ -50,6 +50,8 @@ AS_STEP_CD     = 0x18  # u32: footstep cooldown (samples)
 AS_STEP_SIDE   = 0x1C  # u32: alternating L/R boot side
 AS_REV_IDX     = 0x20  # u32: stereo reverb ring write cursor [0..8191]
 AS_VOICE_CUR   = 0x24  # u32: round-robin voice allocation cursor [0..15]
+AS_AMB_CD      = 0x28  # u32: countdown samples until next periodic ambient room accent
+AS_AMB_TOG     = 0x2C  # u32: alternating ambient environment accent index
 AS_AES_CTR     = 0x30  # 16B: AES-CTR noise state (q-aligned!)
 AS_AES_KEY     = 0x40  # 16B: AES-CTR key (q-aligned!)
 
@@ -88,7 +90,10 @@ SFX_STEEL_HI2   = 9   # Pitch-varied steel ding for combo x3+
 SFX_SHELL_PING2 = 10  # Secondary higher-damped brass bounce
 SFX_LAND_THUD   = 11  # Jump landing thud
 SFX_RELOAD_IN   = 12  # Mag seat slam (distinct WAV when loaded)
-SFX_AMBIENCE    = 13  # Looping stereo warehouse ambience or custom --bgm WAV!
+SFX_AMBIENCE    = 13  # Looping stereo warehouse room tone ambience
+SFX_BGM         = 14  # Looping stereo tactical background music (--bgm <wav>)
+SFX_AMB_METAL   = 15  # Periodic spatialized warehouse metal beam / duct creak
+SFX_AMB_DISTANT = 16  # Periodic spatialized distant bunker thump / pipe rumble
 
 
 def _pack_preset(samples, noise_amt, env_decay, lp_alpha, modal_amt, partials):
@@ -291,10 +296,16 @@ def emit_audio_engine(b, st_syms):
     b.ldp_q(0, 1, 0, 0)
     b.str_q(0, 22, AS_AES_CTR); b.str_q(1, 22, AS_AES_KEY)
 
-    # Auto-start looping stereo warehouse ambience / custom --bgm WAV (clip 13) if loaded!
+    # Auto-start looping stereo warehouse ambience (slot 13) AND stereo BG music (slot 14) if loaded!
     b.mov(0, 19); b.movz(1, SFX_AMBIENCE, w=True); b.movz(2, 0, w=True)
-    b.load_f32(0, 0.85, tmp_w=12); b.load_f32(1, 0.85, tmp_w=12)
+    b.load_f32(0, 0.72, tmp_w=12); b.load_f32(1, 0.72, tmp_w=12)
     b.bl("audio_trigger_voice")
+    b.mov(0, 19); b.movz(1, SFX_BGM, w=True); b.movz(2, 0, w=True)
+    b.load_f32(0, 0.65, tmp_w=12); b.load_f32(1, 0.65, tmp_w=12)
+    b.bl("audio_trigger_voice")
+    # Schedule first spatialized warehouse ambient sound in ~2.5s (120000 samples)
+    b.mov_imm32(0, 120000); b.str_u(0, 22, AS_AMB_CD, w=True)
+    b.str_u(31, 22, AS_AMB_TOG, w=True)
 
     b.cbz(27, "am_inited")
     b.ldr_u(0, 27, ST_MUZZLE_SEED, w=True); b.str_u(0, 22, AS_PREV_MUZ, w=True)
@@ -398,13 +409,13 @@ def emit_audio_engine(b, st_syms):
     b.label("am_chk_step")
     b.ldr_u(12, 22, AS_STEP_CD, w=True)
     b.cmp_reg(12, 21, w=True); b.bcc("ls", "am_step_zero")
-    b.sub_reg(12, 12, 21, w=True); b.str_u(12, 22, AS_STEP_CD, w=True); b.b("am_triggers_done")
+    b.sub_reg(12, 12, 21, w=True); b.str_u(12, 22, AS_STEP_CD, w=True); b.b("am_chk_amb")
     b.label("am_step_zero")
     b.str_u(31, 22, AS_STEP_CD, w=True)
     b.ldr_u(10, 27, ST_SKEL_CLIP, w=True)
-    b.cbz(10, "am_triggers_done")
+    b.cbz(10, "am_chk_amb")
     b.ldr_u(11, 27, ST_PLR_GND, w=True)
-    b.cbz(11, "am_triggers_done")
+    b.cbz(11, "am_chk_amb")
     b.movz(12, 20160, w=True)                              # Walk: 0.42s
     b.cmp_imm(10, 2, w=True); b.bcc("ne", "am_step_fire")
     b.movz(12, 13920, w=True)                              # Sprint: 0.29s
@@ -417,6 +428,33 @@ def emit_audio_engine(b, st_syms):
     b.load_f32(0, 0.20, tmp_w=12); b.load_f32(1, 0.28, tmp_w=12)
     b.label("am_step_go")
     b.mov(0, 19); b.movz(1, SFX_FOOTSTEP, w=True); b.movz(2, 0, w=True)
+    b.bl("audio_trigger_voice")
+
+    # 7) Periodic spatialized warehouse ambient environment sounds (metal creak / distant bunker thump)
+    b.label("am_chk_amb")
+    b.ldr_u(12, 22, AS_AMB_CD, w=True)
+    b.cmp_reg(12, 21, w=True); b.bcc("ls", "am_amb_fire")
+    b.sub_reg(12, 12, 21, w=True); b.str_u(12, 22, AS_AMB_CD, w=True)
+    b.b("am_triggers_done")
+    b.label("am_amb_fire")
+    # Use AES counter low word as hardware entropy for next interval (5.0s..10.5s) & L/R pan!
+    b.ldr_u(13, 22, AS_AES_CTR, w=True)
+    b.mov_imm32(14, 0x3FFFF); b.and_reg(14, 13, 14, w=True)
+    b.mov_imm32(12, 240000); b.add_reg(12, 12, 14, w=True)
+    b.str_u(12, 22, AS_AMB_CD, w=True)
+    # Toggle between SFX_AMB_METAL (15) and SFX_AMB_DISTANT (16)
+    b.ldr_u(12, 22, AS_AMB_TOG, w=True)
+    b.movz(14, 1, w=True); b.eor_reg(14, 12, 14, w=True); b.str_u(14, 22, AS_AMB_TOG, w=True)
+    b.movz(1, SFX_AMB_METAL, w=True)
+    b.cbz(12, "am_amb_pan")
+    b.movz(1, SFX_AMB_DISTANT, w=True)
+    b.label("am_amb_pan")
+    b.movz(14, 4, w=True); b.and_reg(14, 13, 14, w=True)
+    b.load_f32(0, 0.46, tmp_w=12); b.load_f32(1, 0.20, tmp_w=12)
+    b.cbz(14, "am_amb_go")
+    b.load_f32(0, 0.20, tmp_w=12); b.load_f32(1, 0.46, tmp_w=12)
+    b.label("am_amb_go")
+    b.mov(0, 19); b.movz(2, 0, w=True)
     b.bl("audio_trigger_voice")
 
     b.label("am_triggers_done")

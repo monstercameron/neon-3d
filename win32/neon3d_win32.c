@@ -255,6 +255,8 @@ typedef struct {
 
 static const char   *g_bgm_wav_path = NULL;
 static int           g_audio_proc_only = 0;
+static int           g_no_bgm = 0;
+static int           g_no_ambience = 0;
 static volatile LONG g_audio_stop = 0;
 static HANDLE        g_audio_thread = NULL;
 static HANDLE        g_audio_event = NULL;
@@ -264,7 +266,7 @@ static int16_t       g_abuf[AUDIO_BUFS][AUDIO_FRAMES * 2];
 
 static int load_wav_into_arena(uint8_t *arena, uint64_t *heap_cur, int slot,
                                const char *path, int loop, float gain, double pitch_mul) {
-    if (!arena || !path || slot < 0 || slot >= 16) return 0;
+    if (!arena || !path || slot < 0 || slot >= 32) return 0;
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     uint8_t hdr[12];
@@ -354,10 +356,18 @@ static int load_shoothouse_audio_bank(uint8_t *arena) {
         clips[10] = clips[2]; clips[10].step_q16 = (uint32_t)((double)clips[2].step_q16 * 1.083 + 0.5);
         clips[10].gain = 0.65f;
     }
-    // Slot 13: Looping Stereo Warehouse Ambience OR user custom --bgm / --audio WAV track!
-    const char *bgm = g_bgm_wav_path ? g_bgm_wav_path : "assets/audio/ambience.wav";
-    float bgm_gain = g_bgm_wav_path ? 0.55f : 0.85f;
-    loaded += load_wav_into_arena(arena, &heap_cur, 13, bgm, 1, bgm_gain, 1.0);
+    // Slot 13: Looping Stereo Warehouse Room Tone Ambience + Slots 15/16: Periodic Ambient Room Accents
+    if (!g_no_ambience) {
+        loaded += load_wav_into_arena(arena, &heap_cur, 13, "assets/audio/ambience.wav", 1, 0.80f, 1.0);
+        loaded += load_wav_into_arena(arena, &heap_cur, 15, "assets/audio/ambient_metal.wav", 0, 0.85f, 1.0);
+        loaded += load_wav_into_arena(arena, &heap_cur, 16, "assets/audio/ambient_distant.wav", 0, 0.85f, 1.0);
+    }
+    // Slot 14: Looping Stereo Background Music (default tactical soundtrack OR custom --bgm / --audio WAV!)
+    if (!g_no_bgm) {
+        const char *bgm = g_bgm_wav_path ? g_bgm_wav_path : "assets/audio/bgm_tactical.wav";
+        float bgm_gain = g_bgm_wav_path ? 0.55f : 0.65f;
+        loaded += load_wav_into_arena(arena, &heap_cur, 14, bgm, 1, bgm_gain, 1.0);
+    }
     return loaded;
 }
 
@@ -442,38 +452,41 @@ static int run_audio_demo_wav(const char *wav_path) {
     void *mix_fn  = g_blob_base + SYM_AUDIO_MIX_BLOCK;
     void *trig_fn = g_blob_base + SYM_AUDIO_TRIGGER_VOICE;
 
-    // 2.8 seconds = 262 blocks x 512 frames @ 48 kHz
-    const int nblocks = 262;
+    // 3.8 seconds = 356 blocks x 512 frames @ 48 kHz (BGM + Ambience + Ambient FX + 14 Action Voices!)
+    const int nblocks = 356;
     const int total_frames = nblocks * AUDIO_FRAMES;
     int16_t *pcm = (int16_t *)malloc((size_t)total_frames * 4);
     if (!pcm) { VirtualFree(arena, 0, MEM_RELEASE); return 1; }
 
     int n_clips = load_shoothouse_audio_bank(arena);
 
-    // Prime AES seed/init + auto-start looping stereo ambience/BGM (slot 13) if loaded!
+    // Prime AES seed/init + auto-start BOTH looping stereo ambience (13) AND looping stereo BG music (14)!
     win32_call_audio_mix(mix_fn, arena, NULL, pcm, AUDIO_FRAMES);
 
-    // Schedule overlapping 15-voice polyphonic range shootout showcase!
-    // Shot 1 (t=0.05s) + Steel Target Ding Left + Slide + Brass Shell Ping
-    win32_call_audio_trigger(trig_fn, arena, 0,  2400, 0.85f, 0.92f); // Gunshot 1
-    win32_call_audio_trigger(trig_fn, arena, 1,  3456, 0.32f, 0.40f); // Slide 1
-    win32_call_audio_trigger(trig_fn, arena, 3,  3840, 0.85f, 0.35f); // Steel Ding (panned LEFT!)
-    win32_call_audio_trigger(trig_fn, arena, 2, 14880, 0.16f, 0.34f); // Shell bounce 1
+    // Let BG music + warehouse ambience breathe for 0.65s with a left-panned warehouse metal creak,
+    // then fire overlapping 16-voice polyphonic shootout + combo steel dings + 3-stage reload!
+    win32_call_audio_trigger(trig_fn, arena, 15,  4800, 0.48f, 0.22f); // Distant warehouse metal creak (LEFT)
+    // Shot 1 (t=0.70s) + Steel Target Ding Left + Slide + Brass Shell Ping
+    win32_call_audio_trigger(trig_fn, arena, 0, 33600, 0.85f, 0.92f); // Gunshot 1
+    win32_call_audio_trigger(trig_fn, arena, 1, 34656, 0.32f, 0.40f); // Slide 1
+    win32_call_audio_trigger(trig_fn, arena, 3, 35040, 0.85f, 0.35f); // Steel Ding (panned LEFT!)
+    win32_call_audio_trigger(trig_fn, arena, 2, 46080, 0.16f, 0.34f); // Shell bounce 1
 
-    // Shot 2 (t=0.38s) + Combo x2 Steel Target Center (+2st pitch-shifted!) + Slide + Shell
-    win32_call_audio_trigger(trig_fn, arena, 0, 18240, 0.85f, 0.92f); // Gunshot 2 (overlaps Shot 1 tail + ding!)
-    win32_call_audio_trigger(trig_fn, arena, 1, 19296, 0.32f, 0.40f); // Slide 2
-    win32_call_audio_trigger(trig_fn, arena, 8, 19680, 0.65f, 0.65f); // Combo x2 Steel Ding (CENTER!)
-    win32_call_audio_trigger(trig_fn, arena, 2, 30720, 0.16f, 0.34f); // Shell
+    // Shot 2 (t=1.05s) + Combo x2 Steel Target Center (+2st pitch-shifted!) + Slide + Shell
+    win32_call_audio_trigger(trig_fn, arena, 0, 50400, 0.85f, 0.92f); // Gunshot 2
+    win32_call_audio_trigger(trig_fn, arena, 1, 51456, 0.32f, 0.40f); // Slide 2
+    win32_call_audio_trigger(trig_fn, arena, 8, 51840, 0.65f, 0.65f); // Combo x2 Steel Ding (CENTER!)
+    win32_call_audio_trigger(trig_fn, arena, 2, 62880, 0.16f, 0.34f); // Shell
 
-    // Shot 3 (t=0.68s) + Combo x3 Bright Steel Target Right (+4st pitch-shifted!) + Impact + Footstep + 3-Stage Reload!
-    win32_call_audio_trigger(trig_fn, arena, 0, 32640, 0.85f, 0.92f); // Gunshot 3
-    win32_call_audio_trigger(trig_fn, arena, 9, 34080, 0.35f, 0.88f); // Combo x3 Steel Ding (panned RIGHT!)
-    win32_call_audio_trigger(trig_fn, arena, 4, 48000, 0.50f, 0.70f); // Wood/concrete impact
-    win32_call_audio_trigger(trig_fn, arena, 7, 56000, 0.28f, 0.20f); // Footstep L
-    win32_call_audio_trigger(trig_fn, arena, 5, 68000, 0.55f, 0.60f); // Reload mag out
-    win32_call_audio_trigger(trig_fn, arena, 12, 82000, 0.60f, 0.60f); // Reload mag slam in
-    win32_call_audio_trigger(trig_fn, arena, 6, 98000, 0.65f, 0.72f); // Reload slide rack
+    // Shot 3 (t=1.35s) + Combo x3 Bright Steel Target Right (+4st pitch-shifted!) + Impact + Footstep + 3-Stage Reload + Distant Thump!
+    win32_call_audio_trigger(trig_fn, arena, 0, 64800, 0.85f, 0.92f); // Gunshot 3
+    win32_call_audio_trigger(trig_fn, arena, 9, 66240, 0.35f, 0.88f); // Combo x3 Steel Ding (panned RIGHT!)
+    win32_call_audio_trigger(trig_fn, arena, 4, 80000, 0.50f, 0.70f); // Wood/concrete impact
+    win32_call_audio_trigger(trig_fn, arena, 7, 88000, 0.28f, 0.20f); // Footstep L
+    win32_call_audio_trigger(trig_fn, arena, 5, 100000, 0.55f, 0.60f); // Reload mag out
+    win32_call_audio_trigger(trig_fn, arena, 12, 114000, 0.60f, 0.60f); // Reload mag slam in
+    win32_call_audio_trigger(trig_fn, arena, 6, 130000, 0.65f, 0.72f); // Reload slide rack
+    win32_call_audio_trigger(trig_fn, arena, 16, 146000, 0.24f, 0.50f); // Distant bunker thump (RIGHT)
 
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
@@ -1410,6 +1423,10 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc && fwd_argc < 250; i++) {
         if ((strcmp(argv[i], "--bgm") == 0 || strcmp(argv[i], "--audio") == 0) && i + 1 < argc) {
             g_bgm_wav_path = argv[++i];
+        } else if (strcmp(argv[i], "--no-bgm") == 0) {
+            g_no_bgm = 1;
+        } else if (strcmp(argv[i], "--no-ambience") == 0) {
+            g_no_ambience = 1;
         } else if (strcmp(argv[i], "--proc-only") == 0) {
             g_audio_proc_only = 1;
         } else if (strcmp(argv[i], "--audio-demo") == 0 && i + 1 < argc) {

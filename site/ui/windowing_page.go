@@ -154,9 +154,9 @@ var windowHookRows = []WindowHookRow{
 	{
 		ID:        "wh15",
 		Domain:    "Audio Output",
-		Hook:      "48 kHz 16-Voice Hybrid WAV + Procedural Audio",
-		Hyprland:  "Exports bare-metal SYM_AUDIO_MIX_BLOCK (LD2.8H+AESE+FCMLA+FP16, 2.37 us/512f) for ALSA/PipeWire PCM",
-		Windows:   "Auto-loads 11 ElevenLabs WAVs + looping ambience (--bgm <wav>) & streams via winmm waveOut (4x 512f)",
+		Hook:      "48 kHz 16-Voice Hybrid BGM + Ambience + SFX",
+		Hyprland:  "Exports bare-metal SYM_AUDIO_MIX_BLOCK (LD2.8H+AESE+FCMLA+FP16, 1.45 us/512f) for ALSA/PipeWire PCM",
+		Windows:   "Auto-loads 14 ElevenLabs WAVs (tactical BGM, ambience, room FX, action SFX) -> winmm waveOut (4x 512f)",
 		Mechanism: "WAVEOUT PCM",
 		Note:      "Zero audio DSP in C: 3.1 KiB bare-metal AArch64 sound engine runs at 3,980x real time (0.025% CPU) with 0 overhead in --bench.",
 	},

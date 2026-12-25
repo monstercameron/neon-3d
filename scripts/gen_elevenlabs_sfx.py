@@ -78,6 +78,21 @@ CLIPS = [
         "Subtle atmospheric indoor concrete tactical warehouse shooting range room tone ambience, very quiet distant ventilation hum and dark industrial space",
         10.0, 0.50, 2, True,
     ),
+    (
+        "bgm_tactical.wav",
+        "Dark cinematic tactical espionage instrumental background music loop, deep pulsing analog synth bass, subtle moody atmospheric pads, minimal tight electronic percussion, modern military training range soundtrack, seamless loop, no vocals",
+        16.0, 0.55, 2, True,
+    ),
+    (
+        "ambient_metal.wav",
+        "Distant eerie metallic warehouse steel beam creak and faint air duct echo inside a large concrete indoor shooting range",
+        2.4, 0.55, 1, False,
+    ),
+    (
+        "ambient_distant.wav",
+        "Faint muffled distant heavy steel bunker door thump and industrial pipe rumble echoing across an empty concrete warehouse",
+        2.2, 0.55, 1, False,
+    ),
 ]
 
 
@@ -148,8 +163,9 @@ def convert_to_48k_wav(mp3_bytes, out_wav: Path, channels: int, is_loop: bool):
             raise RuntimeError(f"Empty decoded audio for {out_wav.name}")
 
         if is_loop and nframes > 48000:
-            # Make a seamless loop by overlapping the last 0.5s onto the first 0.5s
-            xf = 24000
+            # Make a seamless loop by overlapping the last 1.0s (music) or 0.5s (ambience) onto the head
+            is_bgm = "bgm" in out_wav.name.lower()
+            xf = 48000 if (is_bgm and nframes > 96000) else 24000
             keep = nframes - xf
             out = [0.0] * (keep * nch)
             for i in range(keep):
@@ -157,22 +173,21 @@ def convert_to_48k_wav(mp3_bytes, out_wav: Path, channels: int, is_loop: bool):
                     out[i * nch + c] = float(samples[i * nch + c])
             for i in range(xf):
                 t = i / float(xf)
-                # Equal-power-ish linear crossfade at loop seam
                 for c in range(nch):
                     head = float(samples[i * nch + c])
                     tail = float(samples[(keep + i) * nch + c])
                     out[i * nch + c] = head * t + tail * (1.0 - t)
-            target_peak = 0.28 * 32767.0  # Subtle background room ambience (-11 dBFS peak)
+            target_peak = (0.45 if is_bgm else 0.28) * 32767.0
         else:
             out = [float(s) for s in samples]
-            # Short 12ms linear fade-out at tail to prevent any end-of-clip click
             fade = min(576, nframes // 4)
             for i in range(fade):
                 g = float(fade - 1 - i) / float(fade)
                 base = (nframes - fade + i) * nch
                 for c in range(nch):
                     out[base + c] *= g
-            target_peak = 0.88 * 32767.0  # Crisp -1.1 dBFS normalized SFX
+            is_amb_fx = out_wav.name.startswith("ambient_")
+            target_peak = (0.42 if is_amb_fx else 0.88) * 32767.0
 
         peak = max(abs(x) for x in out) or 1.0
         scale = target_peak / peak
