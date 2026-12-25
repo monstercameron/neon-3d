@@ -481,9 +481,23 @@ var progressImages = []widgets.GalleryImage{
 	{
 		Src:     "images/range_progress_7.jpg",
 		Alt:     kit.Lit("Range with crimson, blue, linen, green and navy cloth banners hanging under the beams"),
-		Caption: kit.Lit("8 · Current version: seven cloth banners, moved by a neural solver on the CPU"),
+		Caption: kit.Lit("8 · Seven cloth banners, moved by a neural solver on the CPU"),
 		Width:   1672,
 		Height:  940,
+	},
+	{
+		Src:     "images/range_progress_8.jpg",
+		Alt:     kit.Lit("Range with teal shadows and haze, orange wood and lamps, deep blacks"),
+		Caption: kit.Lit("9 · Current version: film grade, teal shadows against orange lamps"),
+		Width:   1672,
+		Height:  940,
+	},
+	{
+		Src:     "images/range_grade.jpg",
+		Alt:     kit.Lit("The same view of the range split in two: flat and grey on the left, teal and orange with deep blacks on the right"),
+		Caption: kit.Lit("Without and with the film grade"),
+		Width:   1920,
+		Height:  1080,
 	},
 	{
 		Src:     "images/bullet_marks.jpg",

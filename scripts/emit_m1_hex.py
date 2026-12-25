@@ -788,7 +788,7 @@ ST_GRID_VID    = 0x4C0  # 256 B: u32[64]
 # Layer 2 Color Correction / Grading Shader Uniforms (0x5C0..0x61F, read-only during Phase 7):
 ST_GRADE_ON      = 0x5C0  # u32: 0=off/bypass, 1=active
 ST_GRADE_SPLIT   = 0x5C4  # u32: 1=--grade-split 50/50 before/after live wipe
-ST_GRADE_PRESET  = 0x5C8  # u32: 0=off, 1=cinema, 2=cyberpunk, 3=noir, 4=warm, 5=emerald, 6=range (--fps)
+ST_GRADE_PRESET  = 0x5C8  # u32: 0=off, 1=cinema, 2=cyberpunk, 3=noir, 4=warm, 5=emerald, 6=range, 7=film (--fps)
 ST_GRADE_OV_MASK = 0x5CC  # u32: bit0=exp, bit1=con, bit2=sat, bit3=vig, bit4=temp, bit5=tint
 ST_GRADE_GAIN_R  = 0x5D0  # f32 (12 contiguous shader uniforms: gainRGB, sat, con, vig, shadRGB, hiRGB)
 ST_GRADE_GAIN_G  = 0x5D4
@@ -1213,7 +1213,7 @@ b.b("arg_next")
 b.label("arg_fps")
 b.movz(0, 1, w=True); st_str(0, ST_FPS_ON, w=True)
 b.movz(0, 80, w=True); st_str(0, ST_SHUTTER_DEG, w=True) # short shutter: aiming stays readable
-b.movz(0, 6, w=True); st_str(0, ST_GRADE_PRESET, w=True) # indoor range grade (a later --grade still wins)
+b.movz(0, 7, w=True); st_str(0, ST_GRADE_PRESET, w=True) # film grade (a later --grade still wins)
 b.load_f32(0, 0.0, tmp_w=0); st_str_s(0, ST_CAM_SPIN)
 # First-person lens: focal = 0.975 min(W, H) = 54 deg vertical, 85 deg horizontal on 16:9 (fitted to the concept render) unless --fov is given
 st_ldr(0, ST_FOV_SET, w=True); b.cbnz(0, "arg_next")
@@ -1291,6 +1291,8 @@ b.ldrb_u(0, 10, 0)
 b.cmp_imm(0, ord('o'), w=True); b.bcc("eq", "ag_off")
 b.cmp_imm(0, ord('w'), w=True); b.bcc("eq", "ag_warm")
 b.cmp_imm(0, ord('e'), w=True); b.bcc("eq", "ag_emerald")
+b.cmp_imm(0, ord('r'), w=True); b.bcc("eq", "ag_range")
+b.cmp_imm(0, ord('f'), w=True); b.bcc("eq", "ag_film")
 b.cmp_imm(0, ord('n'), w=True); b.bcc("eq", "ag_chk_n")
 b.cmp_imm(0, ord('c'), w=True); b.bcc("ne", "arg_next")
 b.ldrb_u(1, 10, 1); b.cmp_imm(1, ord('y'), w=True); b.bcc("eq", "ag_cyber")
@@ -1300,6 +1302,8 @@ b.label("ag_chk_n");   b.ldrb_u(1, 10, 1); b.cmp_imm(1, ord('o'), w=True); b.bcc
 b.movz(0, 3, w=True); st_str(0, ST_GRADE_PRESET, w=True); b.b("arg_next")
 b.label("ag_warm");    b.movz(0, 4, w=True); st_str(0, ST_GRADE_PRESET, w=True); b.b("arg_next")
 b.label("ag_emerald"); b.movz(0, 5, w=True); st_str(0, ST_GRADE_PRESET, w=True); b.b("arg_next")
+b.label("ag_range");   b.movz(0, 6, w=True); st_str(0, ST_GRADE_PRESET, w=True); b.b("arg_next")
+b.label("ag_film");    b.movz(0, 7, w=True); st_str(0, ST_GRADE_PRESET, w=True); b.b("arg_next")
 b.label("ag_off");     b.movz(0, 0, w=True); st_str(0, ST_GRADE_PRESET, w=True); b.b("arg_next")
 
 b.label("arg_no_grade");    b.movz(0, 0, w=True); st_str(0, ST_GRADE_PRESET, w=True); b.b("arg_next")
@@ -9356,6 +9360,7 @@ b.ret()
 #   White Balance + Exposure Gain -> Rec.709 Luma & Saturation -> Smooth Shadow/Highlight
 #   Split-Toning -> Pivoted Filmic Contrast -> Smooth Radial Lens Vignette -> NEON XRGB8888 Pack!
 # =========================================================================
+FILM_AXIS = 0.22; FILM_TEAL = 0.38; FILM_GREEN = 0.50; FILM_HAL = 0.45     # film print: warm-cool push, blue -> teal, green held back, red glow round highlights
 b.label("phase7_grade")
 _R_P7 = 22 if IS_N1X else 18
 b.stp_pre(29, 30, 31, -16)
@@ -9393,6 +9398,8 @@ st_ldr(0, ST_BLOOM_ON, w=True);  b.cbz(0, "p7_f4"); b.add_imm(24, 24, 8, w=True)
 b.label("p7_f4")
 st_ldr(0, ST_GRAIN_AMT, w=True); b.cbz(0, "p7_f5"); b.add_imm(24, 24, 16, w=True)
 b.label("p7_f5")
+st_ldr(0, ST_GRADE_PRESET, w=True); b.cmp_imm(0, 7, w=True); b.bcc("ne", "p7_f6"); b.add_imm(24, 24, 32, w=True)
+b.label("p7_f6")
 st_ldr(0, ST_TAA_FRAME, w=True); b.add_reg(24, 24, 0, lsl=32) # x24[63:32] = ST_TAA_FRAME!
 # w25 = split X threshold (0 when full-screen, render_w >> 1 when --grade-split!)
 b.movz(25, 0, w=True)
@@ -9621,10 +9628,13 @@ for ch_v, b0, b1, b2, b3 in (
     KB(7, b0,b1, b0,b1, b2,b3, b2,b3, 255,255,255,255,255,255,255,255)
     b.vtbl_16b(5, 3, 7); b.vtbl_16b(8, 4, 7); b.vtrn1_2d(5, 5, 8)
     b.vfmla_8h(ch_v, 5, 6)
+    if ch_v == 0:   # halation: on film, light scattered back from the base exposes the red layer around every highlight
+        b.movz(0, 32, w=True); b.and_reg(0, 24, 0, w=True); b.cbz(0, "p7_no_hal"); KH(8, FILM_HAL); b.vfmul_8h(8, 8, 6); b.vfmla_8h(0, 5, 8); b.label("p7_no_hal")
 b.label("p7_bloom_done")
 
 # 2) 8-Wide FP16 Exposure + White Balance + Preset Gain
 b.vfmul_8h(0, 0, 20); b.vfmul_8h(1, 1, 21); b.vfmul_8h(2, 2, 22)
+b.movz(0, 32, w=True); b.and_reg(0, 24, 0, w=True); b.cbnz(0, "p7_film")
 
 # 3) 8-Wide FP16 Rec.709 Luminance v3.8h = clamp(0.2126*R + 0.7152*G + 0.0722*B, 0, 1)
 KH(4, 0.2126); b.vfmul_8h(3, 0, 4)
@@ -9648,6 +9658,28 @@ b.vfmla_8h(2, 4, 28); b.vfmla_8h(2, 5, 31)
 b.vfsub_8h(4, 0, 11); b.vorr(0, 11, 11); b.vfmla_8h(0, 4, 24)
 b.vfsub_8h(4, 1, 11); b.vorr(1, 11, 11); b.vfmla_8h(1, 4, 24)
 b.vfsub_8h(4, 2, 11); b.vorr(2, 11, 11); b.vfmla_8h(2, 4, 24)
+b.b("p7_vig")
+
+# 3F..6F) Film print. Curve: shoulder x(1.6 - 0.64x), flat at 1.25, then toe x(1 - a + ax): mid grey stays, blacks sink, lamps roll off.
+# Colour: everything is pulled onto one warm-cool axis (R - B); blues lean to teal, greens give way, reds and skin keep their hue.
+b.label("p7_film")
+b.vfsub_8h(8, 24, 12); KH(9, 1.25); KH(4, 1.6); KH(5, 0.64)                 # v8 = a
+for c in (0, 1, 2):
+    b.vfmin_8h(c, c, 9); b.vorr(6, 4, 4); b.vfmls_8h(6, c, 5); b.vfmul_8h(c, c, 6)
+    b.vfsub_8h(6, 12, 8); b.vfmla_8h(6, c, 8); b.vfmul_8h(c, c, 6)
+b.vfsub_8h(4, 0, 2)                                                         # v4 = R - B: warm > 0 > cool
+b.vfadd_8h(5, 0, 2); b.vfmul_8h(5, 5, 11); b.vfsub_8h(5, 1, 5); b.vfmax_8h(5, 5, 10)  # v5 = green excess
+KH(6, FILM_AXIS); b.vfmla_8h(0, 4, 6); KH(6, FILM_AXIS * 0.55); b.vfmls_8h(2, 4, 6)
+b.vfmin_8h(4, 4, 10); KH(6, FILM_TEAL); b.vfmls_8h(1, 4, 6); KH(6, FILM_GREEN); b.vfmls_8h(1, 5, 6)
+KH(4, 0.2126); b.vfmul_8h(3, 0, 4)
+KH(4, 0.7152); b.vfmla_8h(3, 1, 4)
+KH(4, 0.0722); b.vfmla_8h(3, 2, 4)
+b.vfmax_8h(3, 3, 10); b.vfmin_8h(3, 3, 12); b.vfmul_8h(5, 3, 3)             # v3 = luma, v5 = luma^2 = highlight weight
+KH(6, 0.35); b.vfmul_8h(7, 5, 5); b.vorr(4, 12, 12); b.vfmls_8h(4, 7, 6); b.vfmul_8h(7, 4, 23)  # saturation fades towards white
+for c in (0, 1, 2): b.vfsub_8h(4, c, 3); b.vorr(c, 3, 3); b.vfmla_8h(c, 4, 7)
+b.vfsub_8h(4, 12, 3); b.vfmul_8h(4, 4, 4); b.vfmul_8h(4, 4, 3); KH(6, 6.75); b.vfmul_8h(4, 4, 6)  # l(1 - l)^2: tints the lower mids, black stays black
+for c in (0, 1, 2): b.vfmla_8h(c, 4, 26 + c); b.vfmla_8h(c, 5, 29 + c)
+b.label("p7_vig")
 
 # 7) 8-Wide FP16 Smooth Radial Lens Vignette: vig_fac = max(0, 1 - vig * (dx^2 + dy^2))
 b.vorr(4, 13, 13); b.vfmla_8h(4, 14, 14)
@@ -12441,7 +12473,7 @@ b.data(struct.pack("<4f", 0.7152, 0.7152, 0.7152, 0.7152), "Rec.709 luma G")
 b.data(struct.pack("<4f", 0.0722, 0.0722, 0.0722, 0.0722), "Rec.709 luma B")
 
 b.label("grade_presets")
-# 7 Cinema Color Grading Presets (12 floats = 48 B each):
+# 8 Cinema Color Grading Presets (12 floats = 48 B each):
 # (gainR, gainG, gainB, sat, con, vig, shadR, shadG, shadB, hiR, hiG, hiB)
 GRADE_PRESETS = [
     ("off",       (1.00, 1.00, 1.00,  1.00, 1.00, 0.00,   0.000,  0.000,  0.000,   0.000,  0.000,  0.000)),
@@ -12450,7 +12482,9 @@ GRADE_PRESETS = [
     ("noir",      (1.06, 1.06, 1.06,  0.00, 1.34, 0.52,  -0.015,  0.000,  0.025,   0.025,  0.018, -0.010)),
     ("warm",      (1.09, 1.01, 0.88,  1.14, 1.08, 0.26,   0.035,  0.015, -0.015,   0.065,  0.030, -0.040)),
     ("emerald",   (0.84, 1.12, 0.88,  0.92, 1.22, 0.44,  -0.055,  0.045,  0.015,  -0.025,  0.065, -0.020)),
-    ("range",     (1.06, 1.05, 1.05,  1.10, 1.10, 0.18,  -0.012,  0.000,  0.014,   0.030,  0.010, -0.020)), # --fps default: neutral steel, warm practicals
+    ("range",     (1.06, 1.05, 1.05,  1.10, 1.10, 0.18,  -0.012,  0.000,  0.014,   0.030,  0.010, -0.020)), # neutral steel, warm practicals
+    # --fps default. Runs the film path of phase 7: con - 1 = depth of the toe, the tints peak in the lower mids / highlights instead of at black / white
+    ("film",      (1.16, 1.07, 1.04,  1.22, 1.78, 0.30,  -0.060,  0.020,  0.040,   0.090,  0.030, -0.100)),
 ]
 for pname, vals in GRADE_PRESETS:
     b.data(struct.pack("<12f", *vals), f"grade preset: {pname}")

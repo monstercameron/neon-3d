@@ -478,6 +478,13 @@ function step_particles(dt)
             if k == 1 then
                 fx.add(0, x, y, z, x - u * 0.022, y - v * 0.022, z - w * 0.022, s, r * t * 4, g * t * t * 4, b * t * t * 4, 1)
             elseif k == 2 then
+                if r < 0.1 then
+                    -- soot straight out of a fireball still burns: orange, then dull red, then black
+                    local h = clamp((t - 0.66) * 2.9, 0, 1)
+                    r = r + h * 1.15
+                    g = g + h * 0.56
+                    b = b + h * h * 0.10
+                end
                 fx.add(1, x, y, z, x, y, z, s * (1.9 - t), r, g, b, t * (1 - t) * 1.5)
             elseif k == 3 then
                 fx.add(3, x, y, z, x - u * 0.012, y - v * 0.012, z - w * 0.012, s, r, g, b, 0.85)
@@ -496,7 +503,7 @@ function step_particles(dt)
             elseif k == 9 then
                 fx.add(1, x, y, z, x, y, z, s * (3.4 - 2.6 * t), r, g, b, t * 0.70)
             elseif k == 6 then
-                fx.add(0, x, y, z, x, y + s * 0.4, z, s * (1.7 - t), 1.25 * t, 0.46 * t * t, 0.10 * t * t * t, 1)
+                fx.add(0, x, y, z, x, y + s * 0.4, z, s * (1.7 - t), 1.25 * t, 0.66 * t * (0.3 + 0.7 * t), 0.14 * t * t * t, 1)
             else
                 fx.add(0, x, y, z, x, y, z, s, r * t, g * t, b * t, 1)
             end
@@ -838,7 +845,7 @@ function step_grenades(dt)
                     local q = part(6, x, y + 0.1, z, 0.25 + math.random() * 0.3, 0.16)
                     pvel(q, rnd() * 3.4, math.random() * 3.2, rnd() * 3.4)
                 end
-                puff(x, y + 0.2, z, 0.5, 1.4, 0.2)
+                puff(x, y + 0.2, z, 0.5, 1.4, 0.06)
                 if y < -1.0 then decal(-1, x, -1.25, z, 0, 1, 0, 4) end
             end
         end
