@@ -4,12 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>NEON-3D · Are We Ready to Ditch Programming Languages?</title>
-  <meta name="fw-build" content="4f5c847b36a3">
-  <link rel="preload" as="fetch" href="./_fw/assets/app.4f5c847b36a3.wasm" crossorigin="anonymous">
-  <meta name="fw-wasm-sri" content="sha384-FJ9KSiAiZ+c61QguKzJPeKLa5p1t+5ujOzc+kq7k6+TpLvnC2DBtNK+zOWf+0vZY">
-  <meta name="fw-wasm-size" content="25967844">
+  <meta name="fw-build" content="a75ab2122aac">
+  <link rel="preload" as="fetch" href="./_fw/assets/app.a75ab2122aac.wasm" crossorigin="anonymous">
+  <meta name="fw-wasm-sri" content="sha384-whDZxcve0GDYz+afORAerJIfsja44Tyef07zTgaPBO+vwi1bt9r5A0evdyz4AqWA">
 <!-- n3d-splash -->
-<meta name="description" content="NEON-3D is a 209.7 KiB AArch64 3D engine that draws every frame on the CPU, emitted as machine code with no compiler and no GPU. This report shows how it works and what was measured.">
+<meta name="description" content="NEON-3D is a 209.8 KiB AArch64 3D engine that draws every frame on the CPU, emitted as machine code with no compiler and no GPU. This report shows how it works and what was measured.">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#E8ECEA">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1F2427">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http:%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox=%220%200%2031%2031%22%20aria-hidden=%22true%22%3E%3Crect%20x=%220%22%20y=%220%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%228%22%20y=%220%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2216%22%20y=%220%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2224%22%20y=%220%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%220%22%20y=%228%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%228%22%20y=%228%22%20width=%227%22%20height=%227%22%20fill=%22%23E2E7E1%22%2F%3E%3Crect%20x=%2216%22%20y=%228%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2224%22%20y=%228%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%220%22%20y=%2216%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%228%22%20y=%2216%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2216%22%20y=%2216%22%20width=%227%22%20height=%227%22%20fill=%22%23E2E7E1%22%2F%3E%3Crect%20x=%2224%22%20y=%2216%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%220%22%20y=%2224%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%228%22%20y=%2224%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2216%22%20y=%2224%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2224%22%20y=%2224%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3C%2Fsvg%3E">
@@ -128,7 +127,7 @@
       <div class="n3d-splash-tiles"></div>
     </div>
     <p class="n3d-splash-name"><svg viewBox="0 0 31 31" aria-hidden="true"><rect x="0" y="0" width="7" height="7" fill="currentColor"/><rect x="8" y="0" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="16" y="0" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="24" y="0" width="7" height="7" fill="currentColor"/><rect x="0" y="8" width="7" height="7" fill="currentColor"/><rect x="8" y="8" width="7" height="7" fill="var(--fw-red)"/><rect x="16" y="8" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="24" y="8" width="7" height="7" fill="currentColor"/><rect x="0" y="16" width="7" height="7" fill="currentColor"/><rect x="8" y="16" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="16" y="16" width="7" height="7" fill="var(--fw-red)"/><rect x="24" y="16" width="7" height="7" fill="currentColor"/><rect x="0" y="24" width="7" height="7" fill="currentColor"/><rect x="8" y="24" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="16" y="24" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="24" y="24" width="7" height="7" fill="currentColor"/></svg>NEON-3D</p>
-    <p class="n3d-splash-text" data-role="text">This report is a 4.9 MiB download. The engine it describes is 209.7 KiB.</p>
+    <p class="n3d-splash-text" data-role="text">This report is a 4.7 MiB download. The engine it describes is 209.8 KiB.</p>
     <div class="n3d-splash-status">
       <div class="n3d-splash-bar" role="progressbar" aria-label="Loading the NEON-3D report" aria-valuemin="0" aria-valuemax="100"><span></span></div>
       <p class="n3d-splash-step" data-role="step">Loading</p>
@@ -223,7 +222,7 @@
 </script>
 <!-- /n3d-splash -->
   <div id="app"></div>
-  <script src="./_fw/assets/wasm_exec.a9422350012b.js" integrity="sha384-XmmfoopWPibEULwRnMe936FK5vxmM4nv2u0OUcoo6UKn73mkVhbJn+2SKkw7DSdJ" crossorigin="anonymous" defer></script>
-  <script src="./_fw/assets/loader.f87cbe13cef5.js" integrity="sha384-AflpjqOPXiz75/T7GsIwsYumUFkXS/dh27Cn0AnGPU+oo1gOIq+Tf2pkaAlnPVcG" crossorigin="anonymous" defer></script>
+  <script src="./_fw/assets/wasm_exec.0c949f4996f9.js" integrity="sha384-PWCs+V4BDf9yY1yjkD/p+9xNEs4iEbuvq+HezAOJiY3XL5GI6VyJXMsvnjiwNbce" crossorigin="anonymous" defer></script>
+  <script src="./_fw/assets/loader.bcf0e8232179.js" integrity="sha384-mqe8DkMMyZArAi+1QTPEW4tlXH2Z+YdcCcHWn/F5GTgDVnf8gG6yQbgOksa7YcO/" crossorigin="anonymous" defer></script>
 </body>
 </html>

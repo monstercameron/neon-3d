@@ -11,10 +11,12 @@ UDOT blends its eight channels at once. Normal z follows from x and y. Texel (X,
 Only a pixel whose neighbourhood crosses a tile edge (one in 128) needs four addresses; the whole group then takes a separate path.
 """
 import struct
+import emit_half as HALF
 ROW = 256 * 9; TILE = 256 * ROW; CTX = TILE - 2048
 ENV_LVL = 1 << 19                                                          # light probe in FP16: bytes from level to level (texel index | level << 16, 8 bytes each)
 LEVELS = [8192 >> k for k in range(7)]
 CTY = [TILE * max(1, s // 256) - TILE for s in LEVELS]
+TC_BELOW = 0x1F8                                                           # triangle slot: from the texels of a pixel to those of the pixel two rows down, in bytes
 COARSE_TILES = sum(max(1, (s // 256)) ** 2 for s in LEVELS[2:])            # 2048 .. 128, always in memory
 
 
@@ -47,6 +49,15 @@ def ahead(b, *bases):
     b.mov(0, 0, w=True); b.mov(2, 2, w=True); b.mov(3, 3, w=True); b.sub_reg(3, 3, 0); b.add_reg(2, 2, 3, lsl=1); b.add_reg(3, 2, 3)
     for r in (2, 3):
         for x in bases: b.add_reg(0, x, r); b.prfm_imm(0, 0, 0)
+
+
+def below(b, lanes, *bases):
+    """the same for the run two rows further down, which is shaded a row of the tile later (the one in between is a hole): its texels lie x15 bytes from these, TC_BELOW. That is early
+    enough for memory to answer and also holds at the edges of a triangle. w0..w3 = byte offsets of the lanes. Clobbers x0..x3, x12"""
+    for l in lanes:
+        b.emit(0x8B204000 | l << 16 | 15 << 5 | l, f"add x{l}, x15, w{l}, uxtw")
+        for x in bases[:-1]: b.add_reg(12, x, l); b.prfm_imm(12)
+        b.add_reg(l, bases[-1], l); b.prfm_imm(l)
 
 
 def emit_store(b, e):
@@ -89,6 +100,7 @@ def emit_fetch(b, e):
     b.dup_4s_el(3, 0, 1); b.dup_4s_el(4, 1, 1); b.vtrn1_2d(3, 3, 4)                                                              # u u v v
     tc_q(2, T["TC_G"]); b.add_imm(1, 24, T["TC_G"] + 16); b.ldr_d(4, 1); b.vtrn1_2d(4, 4, 4)  # screen gradients of u/z, v/z; 1/z
     b.vfmls(2, 3, 4); b.vfmul_el(2, 2, 19, 1)                                                                                    # du/dx du/dy dv/dx dv/dy, texels of the 8192 level
+    if not e["IS_N1X"]: b.vtrn2_4s(3, 2, 2); b.vuzp1_4s(3, 3, 3); b.add_imm(1, 24, TC_BELOW); b.str_d(3, 1)                     # du/dy dv/dy
     b.vfmul(3, 2, 2); b.vfaddp_4s(3, 3, 3); b.dup_s_el(10, 3, 1); b.fmov_s_s(8, 3)                                                # a, c
     b.vext_16b(4, 2, 2, 8); b.vfmul(5, 2, 4); b.faddp_2s(9, 5)                                                                   # b
     b.dup_s_el(5, 2, 3); b.dup_s_el(6, 2, 1); b.dup_s_el(7, 2, 2); b.fmul(11, 2, 5); b.fmsub(11, 6, 7, 11); b.fmul(11, 11, 11)    # area^2
@@ -110,6 +122,11 @@ def emit_fetch(b, e):
     b.str_u(1, 24, T["TC_MIP"], w=True)
     b.add_imm(5, 27, T["ST_MIPB"]); b.add_reg(5, 5, 1, lsl=3); b.ldr_u(5, 5, 0)                                                  # x5 = level
     b.adr(2, "tex_levels"); b.add_reg(2, 2, 1, lsl=4); b.ldr_q(6, 2, 0)                                                          # v6 = (texels f32, texels / 8192 f32, mask u32, CTY u32)
+    if not e["IS_N1X"]:
+        b.add_imm(0, 24, TC_BELOW); b.ldr_d(2, 0); b.vfmul_el(2, 2, 6, 1)
+        b.ldr_u(0, 31, HALF.SP_HALF, w=True); b.emit(0x53051400, "ubfx w0, w0, #5, #1"); b.movz(1, 0x4000, 16, w=True); b.add_reg(0, 1, 0, lsl=23, w=True); b.fmov_s_w(3, 0); b.vfmul_el(2, 2, 3, 0)      # 2.0, or 4.0 in a quarter tile
+        b.emit(0x4E21A842, "fcvtns v2.4s, v2.4s"); b.umov_d(0, 2, 0); b.lsr_imm(1, 0, 32)
+        b.lsl_imm(0, 0, 3, w=True); b.movz(2, ROW, w=True); b.madd(0, 1, 2, 0, w=True); b.sxtw(0, 0); b.str_u(0, 24, TC_BELOW)
     b.fadd(9, 10, 9); b.dup_s_el(8, 6, 1); b.fmul(5, 5, 8); b.fmul(7, 7, 8)                                                      # axis in texels of this level
     b.fmul(11, 5, 10); b.fmul(12, 7, 10); b.fmul(13, 5, 9); b.fmul(14, 7, 9); [b.str_s(11 + i, 24, T["TC_AN"] + 4 * i) for i in range(4)]   # offsets of both taps
     b.vfmul_el(0, 0, 6, 0); b.vfmul_el(1, 1, 6, 0)                                                                                # texel coordinates
@@ -191,7 +208,7 @@ def emit_fetch(b, e):
         address(4, 2, 3); split(4, 0)
         if tap == 0: b.str_q(4, 31, T["SP_DALB_R"])
         for l, (p, q) in enumerate(L): b.ldr_q_uxtw(p, 5, l); b.ldr_q_uxtw(q, 14, l)
-        if not e["IS_N1X"]: ahead(b, 5, 14)
+        if not e["IS_N1X"]: b.ldr_u(15, 24, TC_BELOW); below(b, range(4), 5, 14)
         b.label(f"p4q_tap_join{tap}")
         if tap == 0: [b.emit(0x6F00E400 | v, f"movi v{v}.2d, #0") for v in range(8, 16)]
         for l, (p, q) in enumerate(L): b.vzip1_16b(4, p, q); b.vzip2_16b(p, p, q); b.vzip1_8h(q, 4, p); b.vzip2_8h(p, 4, p); b.udot_el(8 + l, q, 6, l); b.udot_el(12 + l, p, 6, l)
@@ -218,7 +235,7 @@ def emit_fetch(b, e):
     # material number: never blended, from the corner texel of the first tap. It lies 2048 + x behind the start of the row, the texel at 8 x
     b.ldr_q(4, 31, T["SP_DALB_R"]); b.ldr_q(5, 31, T["SP_DALB_G"]); KI(2, 7); b.vmul_4s(5, 5, 2); b.vsub_4s(4, 4, 5)
     if e["IS_N1X"]: b.add_imm(12, 5, 2048); b.sve_ld1b_uxtw(25, 0, 12, 4)
-    else: split(4, 0); b.add_imm(12, 5, 2048); bytes4(25, 12, 0, (2, 3, 4)); ahead(b, 12)
+    else: split(4, 0); b.add_imm(12, 5, 2048); bytes4(25, 12, 0, (2, 3, 4)); below(b, (0, 3), 12)
     b.ldr_q(28, 31, T["SP_ODEL_G"])
     # ---- detail layer: a second tile at 4x density (grain, fibre, scratches, weave) for surfaces within arm's reach. Its number sits in the low three bits
     # of the metal channel, texels are (tone, normal x, normal y), 128 = neutral.

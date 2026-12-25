@@ -2049,3 +2049,39 @@ Measured natively on **Windows 11 ARM64 (NVIDIA RTX Spark N1X, `-j 20 --fx-ultra
 - **Secondary Scenes & Physics (all `exit=0`):** Ferrari 458 `179 FPS` 720p (`5.57 ms`) / `48 FPS` 4K (`20.47 ms`), Soldier `--anim` `458 FPS` (`2.17 ms`), Camaro Fleet (10 cars) `343 FPS` (`2.91 ms`), Lua JIT + Jolt Physics `--phys-sim 2.0` `1700 PTS x10` (`CRC32C=0x1ce85099`).
 - **Determinism & Purity:** `-j 20` and `-j 1` match bit-for-bit (`CRC32C=0x4111e658`); `0` `x18` writes across both `neon3d_n1x.hex` and `neon3d_n1x_pe.hex`.
 - **Binary Sizes:** Oryon Linux ELF64 `214,760 B` (`209.7 KiB`, `0`-byte diff vs `61f0a40`), N1X Linux ELF `.hex` `217,784 B` (`212.7 KiB`), N1X Windows ARM64 Pure-PE `build/neon3d_n1x.exe` **`235,520 B` (`230.0 KiB`)**.
+
+## 73. Texels Fetched a Row Ahead, and a Core That Did Not Listen to the Model
+
+| Old and new in turns, 14 to 30 pairs | still | walk with fast turns | slow turn |
+| :-- | :-- | :-- | :-- |
+| 720p, as fast as it goes | `-1.7 %` | `-2.2 %`, then `-2.5 %` | 4.56 → 4.40 ms, **`-3.3 %`** |
+| 1080p, as fast as it goes | `-2.5 %` | `-0.6 %`, then `-2.2 %` | 9.61 → 9.11 ms, **`-4.2 %`** |
+| 4K, as fast as it goes | `-1.4 %` | `-0.2 %` | 31.31 → 30.43 ms, `-2.7 %` |
+| 720p, a frame every 1/120 s | `-1.0 %` (disturbed) | | 4.96 → 4.57 ms, **`-7.6 %`** |
+| 1080p, a frame every 1/60 s | `-1.9 %`, then `-1.7 %` | `-7.2 %` (second step alone) | 9.76 → 9.01 ms, **`-7.6 %`** |
+
+"Then" is the second step (quarter tiles, below) against the first. 81 to 95 °C, same memory, and 100 pictures of a walk at 720p are the same to the bit.
+
+- **How much the textures cost:** a build that reads them two levels too coarse is 10 to 11 % faster. That is an upper limit and a generous one, because the coarse levels also drop parallax and grain. It is not the amount, 50 MB per frame at 1080p are little for this memory. It is the wait: `70 M` of the `90 M` cycles are a full window with nothing to do.
+- **Down instead of right:** so far a group asked for what the group 8 pixels further right would read. That is only one group ahead, too late if memory has to answer, and useless at the first group of every row and at every edge. Now it asks for the texels of the same pixels two rows further down. They are shaded one row of the tile later, eight groups on, and lie at a distance that is the same for all four pixels: `8 du + 2304 dv` bytes, from gradients the shader has anyway.
+- **Quarter tiles** (fast turns, or standing still) skip that row, there it is four rows down. That is four more instructions.
+- **All four pixels ask,** not only the outer two. Where a texture stands upright on the screen, each pixel of a group reads its own row. Two instead of four: `+2.1 %` in the slow turn.
+
+### Two things about measuring
+
+- **The endurance test measures power, not cycles.** In all runs up to now one frame followed the other. The fast cores then start at `4.28 GHz` and end up at `3.5` to `3.7`, and if they wait less, they get slower: a change that saved cycles in a profile saved no time. That is why so much of this log ended in "fewer cycles, same time".
+- **Nobody plays like that.** With a display of 60 or 120 Hz the chip rests between two frames. The clock stays at `4.4 GHz`, but the caches are cold after each rest, and the same frame needs up to 16 % more cycles. Whatever hides memory is worth twice as much there. New runs are measured both ways, and the slow turn is always part of it.
+
+### Tried and dropped: shading in stages
+
+The shading of four pixels is one chain of about 1,800 instructions. The core looks 680 ahead, so two groups hardly overlap, and it does 1 to 2 instructions per cycle where simple loops do 3 to 4. The idea: put eight groups on a list after their textures and light them in one go, so that eight short chains run side by side.
+
+- **Calculated first:** one worker was single-stepped through 150,000 instructions, and that recording went through a small model of the core (window, waiting places, latencies of the ISA table, wrong guesses). It promised `-17` to `-20 %` of the shading for one cut and about `-30 %` for two.
+- **Built:** the picture was the same to the bit, the lighting itself fell from `77` to `43 M` cycles. But the time stayed: `-0.1 / -0.8 %` at 1080p (still / slow turn), `-0.1 / -1.6 / -1.3 %` at 720p, `-0.3 / -0.7 %` at 120 Hz. Four and eleven groups instead of eight were no better.
+- **Why:** the cycles moved to the start of the next group, where the core waits for texels. The model took them as already there. It also gave today's code 3 instructions per cycle, the real one does fewer than 2, which should have been the warning. **A model that does not reproduce today's number says nothing about tomorrow's.** Taken out again, below the limit of 2 %.
+- **Section 68 was wrong about `s8_rec`:** the start of the lighting record looked like it waited for something of its own. Per instruction its cycles are spread evenly, it is just the place where the end of the chain is counted.
+
+### Around it
+
+- **Checks:** all 145 play-through checks pass. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K, three walks through the range at 1080p end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `214,824 B` (it was `214,760`), N1X byte for byte what it was after section 72. **Not verified:** nothing was run on N1X / Windows, none of this is in them.
