@@ -3,12 +3,224 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>GoWebFrameWerks</title>
-  <meta name="fw-build" content="05605d5b5bb2">
-  <link rel="preload" as="fetch" href="./_fw/assets/app.05605d5b5bb2.wasm" crossorigin="anonymous">
-  <meta name="fw-wasm-sri" content="sha384-UtdV6ZGOBVoNa3HaiWP1RYKcji8mkXymjjm+bZE825kO3K6PzU0SNzwNe2d7zVb0">
+  <title>NEON-3D · Are We Ready to Ditch Programming Languages?</title>
+  <meta name="fw-build" content="beb8ef8e3c8c">
+  <link rel="preload" as="fetch" href="./_fw/assets/app.beb8ef8e3c8c.wasm" crossorigin="anonymous">
+  <meta name="fw-wasm-sri" content="sha384-LtEUlRstheH+ZHDzUbIbjXl9xbDmmZv++ebh/T8zaHQMnCytIIyCKbP6Wo49Dl2z">
+<!-- n3d-splash -->
+<meta name="description" content="NEON-3D is a 101.4 KiB AArch64 3D engine that draws every frame on the CPU, emitted as machine code with no compiler and no GPU. This report shows how it works and what was measured.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#E8ECEA">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1F2427">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http:%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox=%220%200%2031%2031%22%20aria-hidden=%22true%22%3E%3Crect%20x=%220%22%20y=%220%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%228%22%20y=%220%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2216%22%20y=%220%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2224%22%20y=%220%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%220%22%20y=%228%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%228%22%20y=%228%22%20width=%227%22%20height=%227%22%20fill=%22%23E2E7E1%22%2F%3E%3Crect%20x=%2216%22%20y=%228%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2224%22%20y=%228%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%220%22%20y=%2216%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%228%22%20y=%2216%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2216%22%20y=%2216%22%20width=%227%22%20height=%227%22%20fill=%22%23E2E7E1%22%2F%3E%3Crect%20x=%2224%22%20y=%2216%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%220%22%20y=%2224%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3Crect%20x=%228%22%20y=%2224%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2216%22%20y=%2224%22%20width=%227%22%20height=%227%22%20fill=%22%238A979D%22%2F%3E%3Crect%20x=%2224%22%20y=%2224%22%20width=%227%22%20height=%227%22%20fill=%22%23D2291C%22%2F%3E%3C%2Fsvg%3E">
+<style>
+@font-face { font-family: "Barlow Condensed"; font-weight: 600; font-display: swap; src: url("./fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("./fonts/barlow-latin-400-normal.woff2") format("woff2"); }
+.n3d-splash { --fw-bg: #E8ECEA; --fw-blue: #2148A0; --fw-border: #C2C9CB; --fw-border-strong: #5B666C; --fw-border-width: 1px; --fw-border-width-strong: 2px; --fw-chart-1: #2148A0; --fw-chart-2: #B35A00; --fw-chart-3: #2D7A4C; --fw-chart-4: #B0186B; --fw-chart-5: #5B3FB5; --fw-chart-6: #0F6B6B; --fw-color-scheme: light; --fw-control-icon-lg: 3rem; --fw-duration-long: 320ms; --fw-ease: cubic-bezier(0.2, 0, 0, 1); --fw-fg: #1D2327; --fw-fg-soft: #38434A; --fw-font-body: "Barlow", "Bahnschrift", "Segoe UI", system-ui, sans-serif; --fw-font-display: "Barlow Condensed", "Bahnschrift SemiCondensed", "Arial Narrow", sans-serif; --fw-leading-none: 1; --fw-leading-normal: 1.5; --fw-line-subtle: var(--fw-border-width) solid var(--fw-border); --fw-muted: #59656B; --fw-radius-full: 999px; --fw-radius-md: 4px; --fw-red: #D2291C; --fw-size-dialog-lg: 40rem; --fw-space-lg: 1.5rem; --fw-space-md: 1rem; --fw-space-sm: 0.625rem; --fw-space-xs: 0.375rem; --fw-surface: #F2F4F3; --fw-text-display: clamp(2.25rem, 5vw, 3.5rem); --fw-text-lg: 1.0625rem; --fw-text-sm: 0.8125rem; --fw-weight-semibold: 600; --fw-z-toast: 70; color-scheme: var(--fw-color-scheme); }
+@media (prefers-color-scheme: dark) { .n3d-splash:not([data-mode="light"]) { --fw-bg: #1F2427; --fw-blue: #8FA9F0; --fw-border: #3A4347; --fw-border-strong: #8A979D; --fw-chart-1: #8FA9F0; --fw-chart-2: #FFB547; --fw-chart-3: #6FBF8A; --fw-chart-4: #FF6FB5; --fw-chart-5: #B9A6F5; --fw-chart-6: #5CC8C0; --fw-color-scheme: dark; --fw-fg: #E2E7E1; --fw-fg-soft: #C4CDC8; --fw-muted: #98A5A9; --fw-red: #FF5B45; --fw-surface: #262C30; } }
+.n3d-splash[data-mode="dark"] { --fw-bg: #1F2427; --fw-blue: #8FA9F0; --fw-border: #3A4347; --fw-border-strong: #8A979D; --fw-chart-1: #8FA9F0; --fw-chart-2: #FFB547; --fw-chart-3: #6FBF8A; --fw-chart-4: #FF6FB5; --fw-chart-5: #B9A6F5; --fw-chart-6: #5CC8C0; --fw-color-scheme: dark; --fw-fg: #E2E7E1; --fw-fg-soft: #C4CDC8; --fw-muted: #98A5A9; --fw-red: #FF5B45; --fw-surface: #262C30; }
+/* Boot splash. Only design tokens here: cmd/export writes the value of every
+   --fw-* token used below next to this sheet, and stops on a raw length, a raw
+   colour or a token the design system does not have. */
+.n3d-splash {
+  position: fixed;
+  inset: 0;
+  z-index: var(--fw-z-toast);
+  box-sizing: border-box;
+  display: grid;
+  overflow: auto;
+  padding: var(--fw-space-lg);
+  background: var(--fw-bg);
+  color: var(--fw-fg);
+  font-family: var(--fw-font-body);
+  font-size: var(--fw-text-lg);
+  line-height: var(--fw-leading-normal);
+  transition: opacity var(--fw-duration-long) var(--fw-ease);
+}
+.n3d-splash[data-state="done"] { opacity: 0; pointer-events: none; }
+.n3d-splash [hidden] { display: none; }
+.n3d-splash-body {
+  display: grid;
+  gap: var(--fw-space-md);
+  inline-size: min(100%, var(--fw-size-dialog-lg), 80vh);
+  margin: auto;
+}
+.n3d-splash p { margin: 0; }
+
+/* The engine splits a frame into tiles and its cores finish them out of order.
+   The splash does the same with the download. */
+.n3d-splash-frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: var(--fw-line-subtle);
+  border-radius: var(--fw-radius-md);
+  background: var(--fw-surface);
+}
+.n3d-splash-frame img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.n3d-splash-tiles { position: absolute; inset: 0; display: grid; grid-template: repeat(9, 1fr) / repeat(16, 1fr); }
+.n3d-splash-tiles i {
+  background: var(--fw-surface);
+  box-shadow: inset 0 0 0 calc(var(--fw-border-width) / 2) var(--fw-border);
+}
+/* A finished tile lights up in one of the page colours, then shows the frame. */
+.n3d-splash-tiles i:nth-child(6n + 1) { --tile: var(--fw-chart-6); }
+.n3d-splash-tiles i:nth-child(6n + 2) { --tile: var(--fw-chart-2); }
+.n3d-splash-tiles i:nth-child(6n + 3) { --tile: var(--fw-chart-1); }
+.n3d-splash-tiles i:nth-child(6n + 4) { --tile: var(--fw-chart-3); }
+.n3d-splash-tiles i:nth-child(6n + 5) { --tile: var(--fw-chart-5); }
+.n3d-splash-tiles i:nth-child(6n) { --tile: var(--fw-chart-4); }
+.n3d-splash-tiles i[data-done] { opacity: 0; animation: n3d-splash-tile calc(var(--fw-duration-long) * 3) var(--fw-ease); }
+@keyframes n3d-splash-tile { from, 40% { background: var(--tile); opacity: 1; } }
+
+.n3d-splash-name {
+  display: flex;
+  align-items: center;
+  gap: var(--fw-space-sm);
+  padding-block-start: var(--fw-space-xs);
+  font-family: var(--fw-font-display);
+  font-size: var(--fw-text-display);
+  font-weight: var(--fw-weight-semibold);
+  line-height: var(--fw-leading-none);
+}
+.n3d-splash-name svg { flex: none; inline-size: 0.75em; block-size: 0.75em; }
+.n3d-splash-text { color: var(--fw-fg-soft); text-wrap: pretty; }
+.n3d-splash-text a { color: var(--fw-blue); }
+
+.n3d-splash-status { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--fw-space-md); }
+.n3d-splash-bar { block-size: var(--fw-space-xs); overflow: hidden; border-radius: var(--fw-radius-full); background: var(--fw-border); }
+.n3d-splash-bar span { display: block; block-size: 100%; clip-path: inset(0 100% 0 0); background: linear-gradient(to right, var(--fw-chart-6) 0 17%, var(--fw-chart-2) 0 34%, var(--fw-chart-1) 0 50%, var(--fw-chart-3) 0 67%, var(--fw-chart-5) 0 84%, var(--fw-chart-4) 0); }
+.n3d-splash .n3d-splash-step { min-inline-size: 5em; color: var(--fw-muted); font-size: var(--fw-text-sm); font-variant-numeric: tabular-nums; text-align: end; }
+.n3d-splash[data-state="starting"] .n3d-splash-bar span { animation: n3d-splash-pulse calc(var(--fw-duration-long) * 3) var(--fw-ease) infinite alternate; }
+@keyframes n3d-splash-pulse { to { opacity: 0.5; } }
+
+.n3d-splash[data-state="error"] .n3d-splash-status { display: none; }
+.n3d-splash-retry {
+  justify-self: start;
+  min-block-size: var(--fw-control-icon-lg);
+  padding-inline: var(--fw-space-lg);
+  border: 0;
+  border-radius: var(--fw-radius-md);
+  background: var(--fw-fg);
+  color: var(--fw-bg);
+  font: inherit;
+  font-weight: var(--fw-weight-semibold);
+  cursor: pointer;
+}
+.n3d-splash-retry:focus-visible { outline: var(--fw-border-width-strong) solid var(--fw-blue); outline-offset: var(--fw-border-width-strong); }
+
+@media (prefers-reduced-motion: reduce) {
+  .n3d-splash { transition: none; }
+  .n3d-splash-tiles i[data-done], .n3d-splash[data-state="starting"] .n3d-splash-bar span { animation: none; }
+}
+@media (scripting: none) {
+  .n3d-splash-status, .n3d-splash-tiles { display: none; }
+}
+</style>
+<!-- /n3d-splash -->
 </head>
 <body>
+<!-- n3d-splash -->
+<div id="n3d-splash" class="n3d-splash">
+  <div class="n3d-splash-body">
+    <div class="n3d-splash-frame" aria-hidden="true">
+      <img src="./images/shoothouse_hero_1280.webp" alt="" width="1280" height="720" decoding="async" fetchpriority="high">
+      <div class="n3d-splash-tiles"></div>
+    </div>
+    <p class="n3d-splash-name"><svg viewBox="0 0 31 31" aria-hidden="true"><rect x="0" y="0" width="7" height="7" fill="currentColor"/><rect x="8" y="0" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="16" y="0" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="24" y="0" width="7" height="7" fill="currentColor"/><rect x="0" y="8" width="7" height="7" fill="currentColor"/><rect x="8" y="8" width="7" height="7" fill="var(--fw-red)"/><rect x="16" y="8" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="24" y="8" width="7" height="7" fill="currentColor"/><rect x="0" y="16" width="7" height="7" fill="currentColor"/><rect x="8" y="16" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="16" y="16" width="7" height="7" fill="var(--fw-red)"/><rect x="24" y="16" width="7" height="7" fill="currentColor"/><rect x="0" y="24" width="7" height="7" fill="currentColor"/><rect x="8" y="24" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="16" y="24" width="7" height="7" fill="var(--fw-border-strong)"/><rect x="24" y="24" width="7" height="7" fill="currentColor"/></svg>NEON-3D</p>
+    <p class="n3d-splash-text" data-role="text">This report is a 4.5 MiB download. The engine it describes is 101.4 KiB.</p>
+    <div class="n3d-splash-status">
+      <div class="n3d-splash-bar" role="progressbar" aria-label="Loading the NEON-3D report" aria-valuemin="0" aria-valuemax="100"><span></span></div>
+      <p class="n3d-splash-step" data-role="step">Loading</p>
+    </div>
+    <button class="n3d-splash-retry" type="button" hidden>Reload</button>
+    <noscript><p class="n3d-splash-text">This report runs in WebAssembly, so it needs JavaScript. The same material is in the <a href="https://github.com/monstercameron/neon-3d">NEON-3D repository on GitHub</a>.</p></noscript>
+  </div>
+</div>
+<script>
+// Drives the boot splash from the framework loader's own events. It runs inline
+// before the deferred loader, so it misses none of them.
+(function () {
+  "use strict";
+  var splash = document.getElementById("n3d-splash");
+  var bar = splash.querySelector("[role=progressbar]");
+  var fill = bar.firstElementChild;
+  var step = splash.querySelector("[data-role=step]");
+  var text = splash.querySelector("[data-role=text]");
+  var retry = splash.querySelector("button");
+  var tileBox = splash.querySelector(".n3d-splash-tiles");
+  var COUNT = 16 * 9;
+  var tiles = [];
+  var done = 0;
+  var state = "loading";
+
+  // The visitor's saved mode wins over the system's, as it does in the app.
+  try {
+    var mode = localStorage.getItem("gwfw.mode");
+    if (mode === "light" || mode === "dark") splash.setAttribute("data-mode", mode);
+  } catch (e) { /* storage is blocked: follow the system */ }
+
+  // 37 has no factor in common with 144, so this visits every tile once, scattered.
+  for (var i = 0; i < COUNT; i++) tileBox.appendChild(document.createElement("i"));
+  for (i = 0; i < COUNT; i++) tiles.push(tileBox.children[(i * 37) % COUNT]);
+
+  function setState(s) { state = s; splash.setAttribute("data-state", s); }
+
+  function onProgress(e) {
+    if (state !== "loading" || !(e.detail.total > 0)) return;
+    var part = Math.min(1, e.detail.loaded / e.detail.total);
+    var percent = Math.floor(part * 100);
+    for (; done < Math.floor(part * COUNT); done++) tiles[done].setAttribute("data-done", "");
+    fill.style.clipPath = "inset(0 " + (100 - part * 100) + "% 0 0)";
+    bar.setAttribute("aria-valuenow", percent);
+    step.textContent = percent + "%";
+    if (part === 1) {
+      setState("starting");
+      step.textContent = "Starting";
+    }
+  }
+
+  function onReady() {
+    if (state === "done") return;
+    stop();
+    setState("done");
+    // Wait for the fade itself, so its length stays the token's business.
+    var fades = splash.getAnimations ? splash.getAnimations().map(function (a) { return a.finished; }) : [];
+    Promise.all(fades).catch(function () {}).then(function () { splash.remove(); });
+  }
+
+  function onError(e) {
+    if (state === "done" || state === "error") return;
+    setState("error");
+    text.setAttribute("role", "alert");
+    text.textContent = navigator.onLine === false
+      ? "The report could not load because you are offline. Reconnect, then reload."
+      : "The report could not load. Reload to try again.";
+    retry.hidden = false;
+    if (e && e.detail) console.error("NEON-3D report failed to start:", e.detail.code, e.detail.error);
+  }
+
+  // The loader's own banner would say the same thing a second time.
+  function onExit(e) { if (state === "error") e.preventDefault(); }
+
+  // A script that does not arrive raises no loader event, only this one.
+  function onScriptError(e) { if (e.target && e.target.tagName === "SCRIPT") onError(); }
+
+  function stop() {
+    removeEventListener("fw:boot-progress", onProgress);
+    removeEventListener("fw:boot-error", onError);
+    removeEventListener("fw:exit", onExit);
+    removeEventListener("error", onScriptError, true);
+  }
+
+  addEventListener("fw:boot-progress", onProgress);
+  addEventListener("fw:boot-error", onError);
+  addEventListener("fw:exit", onExit);
+  addEventListener("error", onScriptError, true);
+  addEventListener("fw:ready", onReady, { once: true });
+  retry.addEventListener("click", function () { location.reload(); });
+})();
+</script>
+<!-- /n3d-splash -->
   <div id="app"></div>
   <script src="./_fw/assets/wasm_exec.0c949f4996f9.js" integrity="sha384-PWCs+V4BDf9yY1yjkD/p+9xNEs4iEbuvq+HezAOJiY3XL5GI6VyJXMsvnjiwNbce" crossorigin="anonymous" defer></script>
   <script src="./_fw/assets/loader.bcf0e8232179.js" integrity="sha384-mqe8DkMMyZArAi+1QTPEW4tlXH2Z+YdcCcHWn/F5GTgDVnf8gG6yQbgOksa7YcO/" crossorigin="anonymous" defer></script>

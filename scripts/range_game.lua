@@ -2,7 +2,7 @@
 -- The engine supplies physics, rays, drawing primitives and input; every rule and reaction below is Lua.
 --
 -- Controls: WASD move, Shift sprint, Ctrl crouch, Space jump, Left mouse fire, Right mouse aim, R reload,
---           G grenade, T push, V moon gravity, X / F5 reset the range.
+--           G grenade, T push, V moon gravity, X / F5 reset the range, M music, K all sound.
 -- Entity kinds are authored by scripts/build_shoothouse_v2.py in mask bits 10..15:
 --   1-4 bottle (green amber blue clear)  5 vase  6 terracotta  7 can  8 propane  9 drum  10 wood crate  11 ammo crate
 --   12 cardboard  13 cone  14 rack plate  15 gong  16 swinging bullseye  17 chain  18 rail target  19 trolley
@@ -43,6 +43,7 @@ local cg = {}
 local cb = {}
 -- Decals (64): da = entity, local x, y, z   db = local normal x, y, z, type
 local bl = {}      -- 0..63 projectile component of the BULLET entities: momentum left 0..1, vx, vy, vz, age (8 slots of 8)
+                   -- 200..231: earliest time each sound may play again
                    -- 64..95 blast component of the BLAST entities: active, front radius, reach, strength, entity (4 slots of 8)
 local da = {}
 local db = {}
@@ -111,6 +112,11 @@ lamp_l = 1
 lamp_r = 1
 lamp_t = 1
 ex_n = 0
+clack_t = 0
+rel_stage = 0
+music = 1
+music_on = 1
+sound_on = 1
 -- scratch "return values"
 rx = 0
 ry = 0
@@ -151,6 +157,55 @@ function qmul(a, b, c, d)
     qx = x
     qy = y
     qz = z
+end
+
+------------------------------------------------------------------------------------------------ sound
+-- clips: 0 shot 1 slide 2 brass 3 steel 4 concrete 5 mag out 6 rack 7 step 11 landing 12 mag in 17/18 glass 19 tinkle 20 pottery
+--        21 wood hit 22 wood breaking 23 metal hit 24 metal clank 25 gong 26 dry trigger 27 chain 28 explosion 29 whoosh 30 gas jet
+-- one sound in the world; the same clip not again within gap seconds, so that a pile coming down is a clatter and not a wall of noise
+function cue(clip, x, y, z, vol, pitch, gap)
+    if time_now < bl[200 + clip] then return end
+    bl[200 + clip] = time_now + gap
+    audio.play_3d(clip, x, y, z, vol, pitch * (0.95 + math.random() * 0.10))
+end
+
+-- what a body of kind k sounds like when it meets something at v m/s
+function thump(k, x, y, z, v)
+    local g = clamp(v * 0.16, 0.05, 0.9)
+    if k <= 4 or k == 26 or k == 28 or (k >= 32 and k <= 35) or (k >= 40 and k <= 47) then
+        cue(19, x, y, z, g * 0.7, 0.95, 0.06)
+    elseif k == 5 or k == 6 or k == 36 or k == 37 then
+        cue(19, x, y, z, g * 0.7, 0.62, 0.07)
+    elseif k == 7 then
+        cue(23, x, y, z, g * 0.6, 1.55, 0.08)
+    elseif k == 8 or k == 9 or k == 11 or k == 27 then
+        cue(23, x, y, z, g * 1.2, 0.72, 0.09)
+    elseif k == 10 then
+        cue(21, x, y, z, g * 1.1, 0.72, 0.08)
+    elseif k == 38 then
+        cue(21, x, y, z, g * 0.5, 1.45, 0.08)
+    elseif k == 48 then
+        cue(2, x, y, z, clamp(v * 0.13, 0.05, 0.42), 1.0, 0.035)
+    elseif k == 49 then
+        cue(2, x, y, z, clamp(v * 0.05, 0.02, 0.12), 1.7, 0.05)
+    elseif k == 12 or k == 13 or k == 23 then
+        cue(4, x, y, z, g * 0.5, 1.35, 0.09)
+    end
+end
+
+function boom(x, y, z, size)
+    cue(28, x, y, z, 2.6 * size, 1.12 - size * 0.12, 0.05)
+    music = music * 0.25
+end
+
+function update_sound(dt)
+    if clack_t > 0 then
+        clack_t = clack_t - dt
+        if clack_t <= 0 then audio.play(1, 0.30, 0.38, 0.97 + math.random() * 0.06) end
+    end
+    -- the music steps back behind an explosion and returns
+    music = approach(music, music_on, dt * 0.9)
+    audio.mode(1, sound_on, music)
 end
 
 function is_breakable(k)
@@ -442,6 +497,7 @@ function shatter(e, dx, dy, dz)
     ry = dy * 0.5
     rz = dz
     if k <= 4 then
+        cue(17 + e % 2, x, y, z, 1.1, 1.0, 0.03)
         local r = 0.03
         local g = 0.42
         local b = 0.10
@@ -477,6 +533,7 @@ function shatter(e, dx, dy, dz)
         end
         if y < -1.0 then decal(-1, x, -1.25, z, 0, 1, 0, 5) end
     elseif k == 5 or k == 6 then
+        cue(20, x, y, z, 1.15, 1.18 - (k - 5) * 0.25, 0.03)
         local pk_ = 36
         if k == 6 then
             pk_ = 37
@@ -495,12 +552,14 @@ function shatter(e, dx, dy, dz)
             piece(pk_, x + c * hx * 0.7, y + rnd() * hy * 0.7, z + s * hz * 0.7, u + c * 1.1 + dx * 1.1, v + 0.4 + math.random() * 1.3, w + s * 1.1 + dz * 1.1, 9)
         end
     elseif k == 10 then
+        cue(22, x, y, z, 1.3, 0.9, 0.03)
         chips(18, x, y, z, 0.42, 0.25, 0.11)
         puff(x, y, z, 0.2, 0.7, 0.45)
         for j = 1, 9 do
             piece(38, x + rnd() * hx * 0.7, y + rnd() * hy * 0.7, z + rnd() * hz * 0.7, u + rnd() * 1.6 + dx * 1.4, v + 0.7 + math.random() * 2.0, w + rnd() * 1.6 + dz * 1.4, 11)
         end
     elseif k == 12 then
+        cue(22, x, y, z, 0.55, 1.35, 0.03)
         chips(26, x, y, z, 0.36, 0.23, 0.12)
         chips(10, x, y, z, 0.80, 0.78, 0.72)
         puff(x, y, z, 0.24, 0.8, 0.5)
@@ -508,6 +567,8 @@ function shatter(e, dx, dy, dz)
             piece(38, x + rnd() * hx * 0.6, y, z + rnd() * hz * 0.6, u + rnd() + dx, v + 1.0, w + rnd() + dz, 8)
         end
     elseif k == 26 or k == 28 then
+        cue(17, x, y, z, 0.8, 1.12, 0.03)
+        cue(22, x, y, z, 0.6, 1.3, 0.03)
         chips(10, x, y, z, 0.95, 0.80, 0.50)
         chips(8, x, y, z, 0.26, 0.14, 0.07)
         sparks(x, y, z, 0, 1, 0, 16)
@@ -526,6 +587,7 @@ function explode(e)
     hide(e, 18)
     award(75, 2)
     blast(x, y, z, 5.0, 170)
+    boom(x, y, z, 1)
     flash(x, y + 0.3, z, 9.0, 0.45)
     for j = 1, 26 do
         local i = part(6, x + rnd() * 0.15, y + rnd() * 0.15, z + rnd() * 0.15, 0.30 + math.random() * 0.45, 0.16 + math.random() * 0.22)
@@ -557,6 +619,7 @@ function throw_grenade(x, y, z, a, b, c)
             ecs.set_angvel(e, 9, 3, -6)
             st[e] = 2
             tm[e] = 1.5
+            audio.play(29, 0.30, 0.36, 1.7)
             return
         end
     end
@@ -569,9 +632,12 @@ function step_grenades(dt)
             tm[e] = tm[e] - dt
             local x, y, z = ecs.get_pos(e)
             if math.random() < 0.6 then puff(x, y + 0.04, z, 0.025, 0.4, 0.6) end
+            local v = phys.impact(e)
+            if v > 0.5 then cue(23, x, y, z, clamp(v * 0.12, 0.08, 0.7), 1.25, 0.06) end
             if tm[e] <= 0 then
                 hide(e, 0)
                 blast(x, y, z, 4.8, 140)
+                boom(x, y, z, 0.85)
                 flash(x, y + 0.4, z, 7, 0.3)
                 rx = 0
                 ry = 1
@@ -724,7 +790,11 @@ function strike(e, x, y, z, nx, ny, nz, power)
         rz = nz
         drops(8, x, y, z, 0.42, 0.20, 0.08)
         sparks(x, y, z, nx, ny, nz, 4)
-        if hp[e] == 0 then hp[e] = 1.3 end
+        cue(23, x, y, z, 0.8, 1.5, 0.02)
+        if hp[e] == 0 then
+            hp[e] = 1.3
+            cue(30, x, y, z, 0.30, 1.5, 0.1)
+        end
         award(25, 1)
         return left
     end
@@ -732,7 +802,9 @@ function strike(e, x, y, z, nx, ny, nz, power)
         decal(e, x, y, z, nx, ny, nz, 3)
         sparks(x, y, z, nx, ny, nz, 10)
         push(e, j, x - cx, y - cy, z - cz)
+        cue(23, x, y, z, 1.2, 0.8, 0.02)
         if st[e] == 0 then
+            cue(30, x, y, z, 1.1, 1.0, 0.05)
             st[e] = 2
             tm[e] = 0.62
             aa[e] = nx
@@ -749,6 +821,7 @@ function strike(e, x, y, z, nx, ny, nz, power)
         rx = nx
         ry = ny + 0.2
         rz = nz
+        cue(21, x, y, z, 1.2, 0.85 + (k - 10) * 0.2, 0.02)
         if k == 10 then
             chips(8, x, y, z, 0.42, 0.25, 0.11)
         else
@@ -777,11 +850,13 @@ function strike(e, x, y, z, nx, ny, nz, power)
             ry = 0.3
             rz = nz
             chips(5, x, y, z, 0.80, 0.18, 0.03)
+            cue(4, x, y, z, 0.6, 1.4, 0.02)
             push(e, j, x - cx, y - cy, z - cz)
         else
             decal(e, x, y, z, nx, ny, nz, 3)
             sparks(x, y, z, nx, ny, nz, 12)
             push(e, j, x - cx, y - cy, z - cz)
+            cue(23, x, y, z, 1.3, 0.62 + (k % 4) * 0.12, 0.02)
         end
         award(10, 1)
         if k == 13 then return left end
@@ -794,6 +869,7 @@ function strike(e, x, y, z, nx, ny, nz, power)
         av[e] = av[e] + dz * j * 1.25 * clamp(0.40 + (cy - y), 0.05, 0.78) / (mass * 0.193)     -- J r / I, I = m h^2 / 3; splash adds a quarter
         flash(x, y, z - 0.15, 1.6, 0.05)
         award(75, 1)
+        ring(x, y, z, 1.0)
         return left
     end
     if k == 15 then
@@ -804,6 +880,8 @@ function strike(e, x, y, z, nx, ny, nz, power)
         aw[e] = aw[e] + dx * w + (x - cx) * 2
         flash(x, y, z - 0.15, 1.6, 0.05)
         award(100, 1)
+        cue(25, x, y, z, 2.4, 1.0, 0.02)
+        ring(x, y, z, 0.5)
         return left
     end
     if k == 16 then
@@ -812,6 +890,7 @@ function strike(e, x, y, z, nx, ny, nz, power)
         ry = 0.2
         rz = nz
         chips(9, x, y, z, 0.55, 0.42, 0.26)
+        cue(21, x, y, z, 2.0, 1.0, 0.02)
         sparks(x, y, z, nx, ny, nz, 5)
         local w = j / (mass * hp[e])
         av[e] = av[e] + dz * w
@@ -830,6 +909,7 @@ function strike(e, x, y, z, nx, ny, nz, power)
         ry = 0.2
         rz = nz
         chips(8, x, y, z, 0.80, 0.74, 0.62)
+        cue(21, x, y, z, 2.0, 1.15, 0.02)
         av[e] = av[e] + dz * 7.5
         if st[e] == 0 then
             st[e] = 4
@@ -846,11 +926,13 @@ function strike(e, x, y, z, nx, ny, nz, power)
     if k == 19 then
         sparks(x, y, z, nx, ny, nz, 12)
         decal(e, x, y, z, nx, ny, nz, 3)
+        cue(23, x, y, z, 1.4, 1.1, 0.02)
         return left
     end
     if k == 20 or k == 21 then
         decal(e, x, y, z, nx, ny, nz, 3)
         sparks(x, y, z, nx, ny, nz, 14)
+        ring(x, y, z, 1.1)
         if k == 20 then
             -- red discs drive the wheel clockwise, white ones brake and reverse it: angled faces turn J into J R / I
             local w = j * 1.25 * 1.04 / (6 * mass * 1.08 + 1.2)
@@ -872,6 +954,7 @@ function strike(e, x, y, z, nx, ny, nz, power)
         ry = 0.2
         rz = nz
         chips(6, x, y, z, 0.80, 0.74, 0.62)
+        cue(21, x, y, z, 2.0, 0.95, 0.02)
         if st[e] == 0 then
             st[e] = 4
             tm[e] = 3.2
@@ -890,6 +973,7 @@ function strike(e, x, y, z, nx, ny, nz, power)
         ry = 0.3
         rz = nz
         chips(7, x, y, z, 0.95, 0.80, 0.45)
+        cue(4, x, y, z, 0.6, 1.5, 0.02)
         push(e, j, x - cx, y - cy, z - cz)
         award(50, 1)
         return left
@@ -902,7 +986,9 @@ function strike(e, x, y, z, nx, ny, nz, power)
         rz = nz
         chips(9, x, y, z, 0.40, 0.24, 0.11)
         puff(x, y, z, 0.06, 0.5, 0.35)
+        cue(21, x, y, z, 1.4, 0.9, 0.02)
     elseif hard > 0.8 then
+        cue(23, x, y, z, 1.4, 0.9, 0.02)
         decal(-1, x, y, z, nx, ny, nz, 3)
         sparks(x, y, z, nx, ny, nz, 12)
     else
@@ -911,7 +997,13 @@ function strike(e, x, y, z, nx, ny, nz, power)
     return 0
 end
 
+-- struck steel plate: the pitch climbs with the combo
+function ring(x, y, z, vol)
+    cue(3, x, y, z, vol * 1.7, 1 + math.min(combo, 8) * 0.055, 0.02)
+end
+
 function impact_wall(x, y, z, nx, ny, nz)
+    cue(4, x, y, z, 1.5, 1.0, 0.02)
     decal(-1, x, y, z, nx, ny, nz, 1)
     rx = nx
     ry = ny + 0.3
@@ -929,6 +1021,7 @@ function start_reload()
     if reload_t > 0 or mag >= 15 or reserve <= 0 then return end
     reload_t = reload_len
     reload_done = 0
+    rel_stage = 0
     if mag == 0 then
         fps.play_action(4, reload_len)
     else
@@ -939,9 +1032,12 @@ end
 function fire()
     if reload_t > 0 or fire_cd > 0 then return end
     if mag <= 0 then
+        audio.play(26, 0.5, 0.55, 1.0)
         start_reload()
         return
     end
+    audio.play(0, 0.82, 0.90, 0.97 + math.random() * 0.06)
+    clack_t = 0.03
     mag = mag - 1
     fire_cd = 0.115
     if running == 0 then running = 1 end
@@ -1036,6 +1132,7 @@ function graze_chain(x, y, z, run, p)
                     aw[e] = aw[e] + shot_x * j
                     sparks(x + shot_x * t, y + shot_y * t, z + shot_z * t, 0, 0, -1, 14)
                     flash(x + shot_x * t, y + shot_y * t, z + shot_z * t - 0.1, 1.4, 0.05)
+                    cue(27, x + shot_x * t, y + shot_y * t, z + shot_z * t, 1.8, 1.0, 0.05)
                     award(25, 1)
                     return 1
                 end
@@ -1172,13 +1269,24 @@ function update_player(dt)
     -- speed actually travelled: no bobbing while pushing against a wall
     local real = math.sqrt((x - ax) * (x - ax) + (z - az) * (z - az)) / math.max(dt, 0.001)
     local g = fps.is_grounded()
-    if g == 1 and was_ground == 0 then land = 1 end
+    if g == 1 and was_ground == 0 then
+        land = 1
+        if time_now > 1 then audio.play(11, 0.48, 0.48, 1.0) end
+    end
     was_ground = g
     land = land * math.max(0, 1 - dt * 7)
 
     local moving = clamp(real / 3.3, 0, 1.8)
     if g == 0 then moving = 0 end
+    local foot = math.floor(bob / 3.14159265)
     bob = bob + dt * (6.2 + moving * 2.4)
+    if moving > 0.15 and math.floor(bob / 3.14159265) ~= foot then
+        -- a boot comes down twice per sway of the gun, left and right in turn; softer when crouched
+        local v = 0.10 + 0.13 * moving
+        if crouch == 1 then v = v * 0.5 end
+        local s = (foot % 2) * 0.35
+        audio.play(7, v * (1.17 - s), v * (0.82 + s), 0.92 + math.random() * 0.16)
+    end
     if bob > 628.3185 then bob = bob - 628.3185 end
     bob_a = approach(bob_a, moving, dt * 8)
     local running_now = 0
@@ -1249,6 +1357,17 @@ function update_weapon(dt)
             local need = math.min(15 - mag, reserve)
             mag = mag + need
             reserve = reserve - need
+        end
+        -- hands: magazine out, magazine in, slide racked (times read off the animation)
+        if rel_stage == 0 and p > 0.13 then
+            rel_stage = 1
+            audio.play(5, 0.55, 0.50, 1.0)
+        elseif rel_stage == 1 and p > 0.50 then
+            rel_stage = 2
+            audio.play(12, 0.66, 0.60, 1.0)
+        elseif rel_stage == 2 and p > 0.64 then
+            rel_stage = 3
+            audio.play(6, 0.62, 0.72, 1.0)
         end
         if reload_t <= 0 then
             reload_t = 0
@@ -1338,6 +1457,7 @@ function update_mechanisms(dt)
                 aa[e] = 0.20
                 if av[e] > 0.6 then
                     local x, y, z = ecs.get_pos(e)
+                    cue(24, x, y, z, clamp(av[e] * 0.35, 0.1, 1.3), 1.5, 0.05)
                     sparks(x, y - 0.3, z + 0.03, 0, 0, -1, 3)
                 end
                 av[e] = 0 - av[e] * 0.72
@@ -1417,6 +1537,7 @@ function update_mechanisms(dt)
                 aa[e] = aa[e] + av[e] * dt
                 if aa[e] > 1.48 then
                     aa[e] = 1.48
+                    if av[e] > 0.8 then cue(24, bx[e], by[e], bz[e], clamp(av[e] * 0.35, 0.1, 1.6), 0.95, 0.05) end
                     av[e] = 0 - av[e] * 0.34
                 end
                 tm[e] = tm[e] - dt
@@ -1466,6 +1587,7 @@ function update_loose(dt)
         if s == 0 or s == 2 then
             local x, y, z = ecs.get_pos(e)
             local hit, other = phys.impact(e)
+            if hit > 0.8 then thump(k, x, y, z, hit) end
             if hit > 2.4 and s == 0 then
                 -- collisions break fragile things, wherever the blow came from
                 local limit = 99
@@ -1553,11 +1675,27 @@ function update_loose(dt)
             feed_t = 0.92
         end
     end
+    -- spent cases and slugs ring on whatever they land on
+    for i = 224, 251 do
+        local e = pl[i]
+        if e > 0 and tm[e] > 0 then
+            local v = phys.impact(e)
+            if v > 0.45 then
+                local x, y, z = ecs.get_pos(e)
+                thump(kd[e], x, y, z, v)
+            end
+        end
+    end
     -- debris fades away once it has had its moment
     for i = 0, 223 do
         local e = pl[i]
         if e > 0 and tm[e] > 0 then
             tm[e] = tm[e] - dt
+            local v = phys.impact(e)
+            if v > 0.7 then
+                local x, y, z = ecs.get_pos(e)
+                thump(kd[e], x, y, z, v)
+            end
             if tm[e] <= 0 then
                 ecs.zero(e)
                 ecs.set_body(e, 3, 0)
@@ -1739,6 +1877,9 @@ end
 
 function on_init()
     phys.set_gravity(-9.81)
+    for i = 200, 231 do bl[i] = 0 end
+    clack_t = 0
+    audio.mode(1, 1, 1)
     moon = 0
     hud.set_mode(0)
     light.count(18)
@@ -1834,6 +1975,7 @@ function on_update(dt)
         if reserve <= 0 then
             -- dry: the striker clicks, then a fresh set of magazines is handed over (the combo is lost)
             reserve = 60
+            audio.play(26, 0.5, 0.55, 1.0)
             combo = 0
             combo_t = 0
             gun_z = gun_z - 0.006
@@ -1848,6 +1990,7 @@ function on_update(dt)
     step_grenades(dt)
     step_blasts(dt)
     step_bullets(dt)
+    update_sound(dt)
     step_particles(dt)
     draw_decals()
     if combo_t > 0 then
@@ -1901,7 +2044,12 @@ function on_key(key)
             throw_grenade(x, y, z, a, b, c)
         else
             blast(x + a * 2.2, y - 0.6, z + c * 2.2, 4.0, 45)
+            audio.play(29, 1.0, 1.0, 0.8)
         end
+    elseif key == 50 then
+        music_on = 1 - music_on
+    elseif key == 37 then
+        sound_on = 1 - sound_on
     elseif key == 45 then
         reset_run()
     end

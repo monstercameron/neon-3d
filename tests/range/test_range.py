@@ -3,15 +3,18 @@
 Play-test of the interactive shooting range: drives the real binary with key / mouse events (see harness.py) and
 checks what the player would see - every number below comes from the running game's memory or its presented frames.
 
-    python3 tests/range/test_range.py [outdir] [--only name,name]      (exit code 1 when a check fails)
+    python3 tests/range/test_range.py [outdir] [--only name,name] [--cpus 0-8]      (exit code 1 when a check fails)
+
+--cpus keeps one run on those cores, so that two halves of the suite can run side by side.
 """
 import argparse, re, sys
 from harness import *
 
-_a = argparse.ArgumentParser(); _a.add_argument("out", nargs="?"); _a.add_argument("--only"); _a = _a.parse_args()
+_a = argparse.ArgumentParser(); _a.add_argument("out", nargs="?"); _a.add_argument("--only"); _a.add_argument("--cpus"); _a = _a.parse_args()
 OUT, ONLY = _a.out, _a.only.split(",") if _a.only else None
 SRC = open(os.path.join(ROOT, "scripts/range_game.lua")).read()
 ARR = re.findall(r"^local (\w+) = \{\}", SRC, re.M)
+CPUS = set(range(int(_a.cpus.split("-")[0]), int(_a.cpus.split("-")[1]) + 1)) if _a.cpus else None
 TESTS, FAILS, G = [], [], None
 def test(f): TESTS.append(f); return f
 def arr(g, n): return np.array(g.f32(OFF_LUA_VM + 0x10000 + ARR.index(n) * 1024, 256))
@@ -174,7 +177,7 @@ def ballistics(g):
         if s: sy.append(float(P[s[0]][1]))
     dz = np.diff(zs); check(len(zs) >= 2 and 5 < dz.max() < 7 and hit is not None and 4 <= hit <= 8, f"the round covers {dz.max():.1f} m per frame and reaches the back wall after {hit} frames")
     k = int(np.argmin(by[:70])); lo = min(by); check(-1.26 < lo < -1.2 and max(by[k:]) - lo > .05 and abs(by[-1] - by[-5]) < .01, f"brass falls {by[0]-lo:.2f} m, bounces {max(by[k:])-lo:.2f} m and lies still at y = {by[-1]:.2f}")
-    check(-1.26 < sy[-1] < -1.2 and sy[0] > 0, f"the flattened slug drops from {sy[0]:.2f} to the floor ({sy[-1]:.2f})"); snap(g, "ballistics")
+    rest = -1.26 < sy[-1] < -1.2 or -.72 < sy[-1] < -.68; check(rest and abs(sy[-1] - sy[-5]) < .01 and sy[0] > 0, f"the flattened slug drops from {sy[0]:.2f} to the floor or the sill of the bullet trap ({sy[-1]:.2f})"); snap(g, "ballistics")
     for i in range(12): g.click(); g.run(.16)
     g.run(1.5); check(len(live(C)) == 12 and all(-1.26 < g.ents()["pos"][i][1] < .2 for i in live(C)), f"{len(live(C))} spent cases lie around the shooter"); g.look_at(.9, -1.25, .5); g.run(.4); snap(g, "brass")
 
@@ -242,6 +245,31 @@ def toys(g):
 
 
 @test
+def audio(g):
+    """What the player hears, recorded from the game's own output stream: every action has its sound, on time and from the right side."""
+    def heard(act, t=.45):
+        i = len(g.sink.pcm()); act(); g.run(t); q = g.sink.pcm()[i:].astype(float) / 32768; return q, 20 * np.log10(np.sqrt((q ** 2).mean()) + 1e-9)
+    def voices(): v = [g.u32(0x5C801000 + i * 128, 13) for i in range(16)]; return [x[12] for x in v if x[0]]
+    g.run(1.5); check([c for c, _ in g.sink.hello] == [8, 9, 3] and g.sink.err is None, f"connects to the sound server ({g.sink.err or 'protocol ok'})")
+    check(sorted(voices()) == [13, 14], f"hall ambience and music are playing (clips {voices()})"); g.tap("M"); g.run(4); _, quiet = heard(lambda: None, 1)
+    g.look_at(0, 1.2, 29.2); q, l = heard(g.click); on = np.argmax(np.abs(q).max(1) > .2) / 48; check(l > quiet + 12 and on < 110, f"a shot is {l-quiet:.0f} dB above the room, heard {on:.0f} ms after the click"); check(np.abs(q).max() < .97, f"no clipping (peak {np.abs(q).max():.2f})")
+    seen = set(); g.run(.6); g.tap("R"); g.run(2.8, each=lambda g, i: seen.update(voices())); check({5, 12, 6} <= seen, f"reload: magazine out, in, slide (clips {sorted(seen)})")
+    seen = set(); g.click(); g.run(1.6, each=lambda g, i: seen.update(voices())); check({0, 1, 2} <= seen, f"shot, slide and the case ringing on the floor (clips {sorted(seen)})")
+    seen = set(); g.run(1.2, "W", each=lambda g, i: seen.update(voices())); check(7 in seen, "footsteps while walking"); g.walk_to(0, 0)
+    side = {}
+    for nm, sgn in (("left", -1), ("right", 1)):
+        ids = [i for i in intact(g, of(g, 1, 2, 3, 4)) if 1 < g.ents()["pos"][i][0] * sgn and g.ents()["pos"][i][2] < 6]
+        if not ids: check(False, f"no bottle on the {nm}"); continue
+        e = ids[0]; g.look_at(*g.ent(e)["pos"]); p = g.player(); seen = set(); g.click(); g.run(.3, each=lambda g, i: seen.update(voices())); check(bool({17, 18} & seen), f"the {nm} bottle breaks like glass")
+    # pan: the same grenade blast on either side of the listener
+    for nm, yaw in (("left", -1.2), ("right", 1.2)):
+        g.walk_to(0, 0); g.look_to(yaw, .1); g.tap("G"); g.run(1.2); g.look_to(0, 0); q, l = heard(lambda: None, .6); side[nm] = 20 * np.log10(np.sqrt((q[:, 1] ** 2).mean()) / np.sqrt((q[:, 0] ** 2).mean())); check(l > quiet + 12, f"grenade on the {nm}: {l-quiet:.0f} dB above the room")
+    check(side["left"] < -1 and side["right"] > 1, f"it is heard on its side (right minus left: {side['left']:.1f} / {side['right']:.1f} dB)")
+    g.tap("K"); g.run(.3); _, l = heard(lambda: None, .4); check(l < -80, f"K mutes everything ({l:.0f} dB)"); g.tap("K")
+    if OUT: os.makedirs(OUT, exist_ok=True); g.sink.wav(os.path.join(OUT, "audio.wav"))
+
+
+@test
 def soak(g):
     """Forty seconds of careless play: run, spin, spam everything."""
     r = np.random.default_rng(7); bad = 0
@@ -262,7 +290,7 @@ if __name__ == "__main__":
         if ONLY and t.__name__ not in ONLY: continue
         print(f"[{t.__name__}] {t.__doc__.strip()}")
         try:
-            with Game() as g: t(g)
+            with Game(cpus=CPUS, threads=len(CPUS) if CPUS else 17) as g: t(g)
             check(g.exit in (0, -9), f"clean exit ({g.exit})")
         except Exception as ex: check(False, f"{t.__name__}: {type(ex).__name__}: {ex}")
     print(f"\n{len(FAILS)} failed" if FAILS else "\nall checks passed"); sys.exit(bool(FAILS))

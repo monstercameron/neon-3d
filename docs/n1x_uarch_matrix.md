@@ -163,7 +163,7 @@
 | Task | Baseline | Candidate Replacement | X925 Speedup | A725 Speedup | Accuracy / Verdict on N1X |
 |---|---|---|---:|---:|---|
 | **Task B** (Morton / 4px) | `Full-Shift` (`2.93c` X / `5.61c` A) | **`PMULL 8B→8H`** (`1.17c` X / `1.25c` A) vs `SVE2 BDEP` (`3.65c` X) | **`2.49×`** (`BDEP`: `0.80×`) | **`4.48×`** (`BDEP`: `1.41×`) | **`PMULL` beats N1X-only `BDEP` by 3.1×**; keep `1-reg TBL` (`3.10c`) for 4×4-tiled |
-| **Task C** (2×2 Bilinear / 4px) | Current `MLA.4S` (`16.10c` X) | **`1-reg TBL + UDOT.4S`** (`6.38c` X / `8.05c` A) | **`2.52×`** | **`2.05×`** | Huge win on X925's `1c` `4/c` DotProd pipes (`max_sRGB_err=1/255`) |
+| **Task C** (2×2 Bilinear / 4px) | Engine `MUL+MLA` (`2.14c/px` L/S; `16.10c` reg-only) | **`1-reg TBL + UDOT.4S`** (`1.77c/px` L/S; `6.38c` reg-only) | **`1.21×` L/S** (`2.52×` reg-only) | **`1.24×` L/S** | **REVERTED** (see §8): `1.21×` with real load/store, `0.00%` real frame (~6% viewmodel px) |
 | **Task D** (ALB+ORM+NRM Gather) | `UMOV+LDR+INS` (`10.95c` X) | **`SVE2 LD1W` Gather** (`3.63c` X / `12.17c` A) | **`3.02×`** | `0.99×` (tie) | **ADOPTED (Wave 2)** — bypasses X925's `1.0/c` `UMOV`/`INS` bottleneck! |
 | **Task E1** (TAA 1/8 / 4px) | `USUBL` 10-insn (`10.93c` X) | **`UHADD+URHADD` 3-insn** (`5.44c` X / `6.05c` A) | **`2.01×`** | **`1.98×`** | **ADOPTED** — 0/255 bit-exact across all 65,536 byte pairs |
 | **Task E2** (ACES+Gamma / 8px) | `FP32 FDIV` (`57.53c` X) | **`FP16 0-NR`** (`23.09c`) / **`FP16 1-NR`** (`31.42c`) | **`2.49×` / `1.83×`** | **`2.15×` / `1.86×`** | `RPRES=0`: `0-NR` `max_err=2/255` (`52.4 dB` PSNR), `1-NR` `1/255` (`94.6%` exact) |
@@ -276,3 +276,82 @@ Instead of maintaining a divergent fork, `scripts/emit_m1_hex.py` supports `--ta
    - **L2-Hot Half-Res FP16 Depth Pyramid (`OFF_DEPTH_HALF = 0x59200000`)**: Populated L1d-hot in `p4_tile_done`, collapsing `P9 Tiled GTAO` from `4.67%` down to `3.00%` of 4K silicon samples.
    - **Linear-`VFADD` Running-Pointer `p4_vx8`**: Upgraded N1X's 8-pixel paired V-Buffer rasterizer to share `v17=iz_row`, `v18=diz_dx4`, `v30=diz_dy` and running pointers `x16/x17` (eliminating 6× `vfmul/vfmla` + 3× `add_reg` per 8 pixels and cutting 4K `P4 Raster` from `6.81%` down to `6.04%`).
    - **Separable 2D 3×3 `p5s_x` Min/Max** (preserving `v15` for N1X's `DC ZVA` dark-skip), **3-channel interleaved FP16 `p4q8_aces`**, **hoisted `p4q_lights` constants**, and **unified 192B zero-SP-shift `phase7_grade` stack frame** pushed Native 4K UHD past **62 FPS (`16.06 ms`)** and 720p to **362 FPS (`2.75 ms`)**!
+
+---
+
+## 7. Unconventional AArch64 Audio-DSP ISA Study & 4.5 KiB 16-Voice Hybrid Sound Engine
+
+Following the exact same empirical philosophy ("use the most optimal ISA instruction regardless of what it was originally designed for"), `win32/n1x_audio_isa_probe.c` benchmarked six unconventional audio-DSP primitives on bare N1X silicon (`512`-sample `48 kHz` blocks = `10.67 ms` real-time budget):
+
+| Audio Task (`512` samples @ `48 kHz`) | Baseline | Unconventional ISA Winner | X925 (`3.96 GHz`) | A725 (`2.67 GHz`) | Adopted Role in `emit_audio_engine.py` |
+|---|---|---|---:|---:|---|
+| **A. Blast / Foley Noise** | Scalar LCG (`390.3 ns`) | **`AESE + AESMC` 4-Way Crypto CTR (`8.3 ns`!)** | **`46.82×`** (`0.064 c/s`) | **`21.79×`** | P320 gunshot blast, concrete impacts, footsteps |
+| **B. 8-Partial Damped Modal Osc** | `sinf()` ×8 (`8,183 ns`) | **`FCMLA` 5G Complex FMA (`383.5 ns` 4× interl.)** | **`21.34×`** (`2.96 c/s`) | **`33.74×`** | AR500 steel target dings, brass shell pings, sub-bass punch |
+| **C. 16-Voice Stereo Polyphonic Mix** | Scalar FP32 (`1,076 ns`) | **`FMLA.8H` FP16 (`155.7 ns`)** *(RDM `SQRDMLAH`: `201 ns`)* | **`6.91×`** (`1.20 c/frm`) | **`4.04×`** | Simultaneous 16-voice stereo accumulation |
+| **D. 8-Tap Shoothouse Room FIR** | `FMLA.4S` (`92.9 ns`) | **`FMLA.8H` (`46.0 ns`)** *(AI `TBL+SDOT`: `57.4 ns`)* | **`2.02×`** (`0.36 c/s`) | **`2.34×`** | Indoor concrete early reflections & lowpass |
+| **E. Soft-Clip Limiter + Stereo Pack** | `FDIV.4S` (`271.0 ns`) | **`FABS.8H + FRECPE.8H + FCVTZS.8H + ZIP1/2.8H` (`72.6 ns`)** | **`3.73×`** (`0.56 c/frm`) | **`1.06×`** | Branchless `x/(1+|x|)` limiter + `int16` L/R interleave |
+| **F. Fractional Pitch Resampling** | Scalar linear (`393.2 ns`) | **`SVE2 LD1SH` Gather + FMLA (`163.6 ns`)** | **`2.40×`** (`1.26 c/s`) | **`1.51×`** | Pitch-shifted PCM sample resampling |
+
+- **Implemented in `scripts/emit_audio_engine.py` (`~4.5 KiB` in both `neon3d_m1_obj.hex` (`103,864 B`) and `neon3d_n1x.hex` (`113,816 B` in Wave 11 / `129,536 B` Win64 pure-PE)):**
+  - **Hybrid Studio WAV + Looping Stereo BGM + Spatialized Ambience + Lua 3D Shell Casing Physics + Zero-Asset Procedural 16-Voice Engine:** Plays `14` ElevenLabs studio shoothouse clips in `assets/audio/` — looping stereo tactical BG music (`bgm_tactical.wav`, overridable via `--bgm <file.wav>`), looping stereo concrete warehouse room tone (`ambience.wav`), periodic AES-entropy-scheduled spatialized ambient room accents (`ambient_metal.wav`, `ambient_distant.wav`), and `10` interactive action SFX (gunshot, slide clack, Lua-simulated 3D bouncing brass shells via lock-free SPSC `audio.play_3d`, AR500 steel target + `+2/+4` semitone Combo x2/x3+, crate impact, 3-stage reload mag-out/mag-in/rack, alternating footsteps & jump landing) — accelerated with AArch64 **`LD2.8H`** stereo de-interleaving loads, **`SCVTF.8H` + `FMLA.8H`** 1:1 bulk mixing, and a `48.16` fixed-point linear resampler, while seamlessly falling back to zero-asset **`AESE+AESMC` + `FCMLA.4S`** procedural synthesis (`--proc-only`).
+  - Both looping stereo tracks (`SFX_AMBIENCE` & `SFX_BGM`) are protected from round-robin voice stealing, mixed with `64 KiB` stereo concrete-warehouse early-reflection reverb and `FRECPE.8H` hyperbolic soft-clipper.
+  - **Measured Full 16-Voice Polyphonic Showcase (`--audio-demo`, `3.80s` @ `48 kHz` stereo):**
+    - **ElevenLabs 14-Clip (BGM + Ambience + Ambient FX + Action SFX):** **`0.52 ms` total (`1.46 µs` per `10.67 ms` block = `7,306×` faster than real time / `0.014%` of 1 core)**, peak `20,160 / 32,767` (`61.5%`, zero clipping), RMS `4,525.0`.
+    - **Zero-Asset Procedural Fallback (`--proc-only`, `AESE+FCMLA`):** **`0.79 ms` total (`2.21 µs` / block = `4,826×` realtime / `0.021%` of 1 core)**, peak `22,688 / 32,767` (`69.2%`), RMS `2,965.4`.
+  - Live speaker playback runs on Linux (PulseAudio wire protocol over `AF_UNIX`, `devlog.md` §62) and on **Windows 11 ARM64** (`win32/neon3d_win32.c` `winmm waveOut`, `4 × 512` frames, `TIME_CRITICAL` thread, `--bgm <wav>`, `--no-bgm`, `--no-ambience`, zero overhead in `--bench`); Linux ALSA/PipeWire output is not yet wired.
+
+
+---
+
+## 8. Cross-Domain Exotic Instruction-Abuse Study (v2, Plain-C Verified + Load/Store) & Pure-`.hex` PE32+
+
+Measured directly on pinned **Cortex-X925 (`cpu15`, `3.79 GHz`)** and **Cortex-A725 (`cpu0`, `2.62 GHz`)** with **7 repeated trials (median)**, equal unrolling, real L1d load→compute→store buffers, `USMMLA` (replacing sign-wrapping `SMMLA`), and full verification against plain C ([`win32/n1x_exotic_isa_probe.c`](../win32/n1x_exotic_isa_probe.c)):
+
+| Cross-Domain Trick | Original Domain | Plain-C Verify | X925 (load+store) | A725 (load+store) | Honest Verdict |
+|---|---|---|---:|---:|---|
+| **`PMULL.1Q(x, ~0)`** | AES-GCM GHASH | **EXACT** | **`0.52c`** (`4.18×` vs C / `2.89×` vs NEON) | **`1.01c`** (`3.71×` vs C / `3.67×` vs NEON) | Real bit-exact 1-insn win |
+| **`PMULL.8H(x, x)`** | AES-GCM GHASH | **EXACT** | **`0.159c/px`** (`3.43×` vs ShMask / `3.07×` vs `BDEP`) | **`0.317c/px`** (`4.29×` vs ShMask / `1.91×` vs `BDEP`) | Real win; beats `SVE2 BDEP` |
+| **`USDOT.4S` (AoS 3×3 Mat)** | INT8 AI | **EXACT (`max=0`)** | **`0.713c/px`** (`2.56×` vs C / `1.92×` vs FP16) | **`1.991c/px`** (`2.18×` vs C / `1.82×` vs FP16) | Real AoS color-matrix winner |
+| **`USMMLA` (`u8 × s8` Mat)** | INT8 AI (`I8MM`) | **EXACT (`max=0`)** | **`1.177c/px`** (`1.55×` vs C / `1.16×` vs FP16) | **`3.032c/px`** (`1.43×` vs C / `1.19×` vs FP16) | Safe `u8` fix for `SMMLA`; `USDOT` faster at 4 px/iter |
+| **`UDOT.4S` (2×2 Bilinear)** | INT8 AI | **EXACT (`0.0`)** | **`1.767c/px`** (`1.21×` vs engine `MUL+MLA`) | **`4.011c/px`** (`1.24×` vs engine `MUL+MLA`) | `0.00%` on real frame (only ~6% viewmodel px) → reverted |
+| **`2-Reg TBL.16B` (32-LUT)** | Byte permute | **EXACT** | **`0.078c/px` (`12.7 px/c`)** | **`0.102c/px` (`9.8 px/c`)** | Genuine parallel 5-bit curve LUT |
+| **FP16 Int `(bits>>1)+0x1DE4`** | Int shift+add | `max=0.0292` (10× worse) | `0.135c` (`1.11×` vs engine `FRSQRTE+FMUL`, `7.21×` vs `FSQRT`) | `0.316c` (`1.58×` vs `FRSQRTE+FMUL`, `3.15×` vs `FSQRT`) | **Reverted:** 10× error for `0.00%` frame gain |
+| **FP32 `SQDMULH+ADD` sRGB** | Q31 DSP | **`36.7 dB`** vs `32.5 dB` | `0.270c` (`0.95×` vs engine `FRSQRTE+FMUL`, `3.61×` vs `FSQRT`) | `0.408c` (`1.45×` vs `FRSQRTE+FMUL`, `2.44×` vs `FSQRT`) | Better sRGB curve, slight X925 loss vs `FRSQRTE+FMUL` |
+| **Chained 1r `AESE+AESMC`** | AES-128 crypto | 128b PRNG | `1.91c` (**`0.85×` SLOWER** vs engine `4×INS+2r AES` `1.63c`) | `1.96c` (`1.75×` vs `3.42c`) | **Reverted:** loop-carried chain hurts X925 (`-1.2%` frame) |
+| **`BFMMLA` (`Mat4 × Vec4`)** | BF16 AI | `max=0.0099` | `1.056c/vtx` (**`0.86×` SLOWER** vs FP32 `FMLA` `0.910c`) | `2.644c/vtx` (**`0.85×` SLOWER** vs FP32 `2.243c`) | **Trap:** `BFCVTN` + `TRN` overhead loses with real load/store |
+| **`SHA3 EOR3 / BCAX`** | SHA-3 Keccak | **EXACT** | `1.05×` / `1.01×` | `1.00×` / `0.98×` | **No win** once real 3-input loads + store are included |
+| **Int `0x7EF311C3-bits` `1/x`** | Int subtract | `rel=0.0017` | `0.255c` (`0.99×` vs `FRECPE` `0.253c`) | `0.518c` (`0.96×` vs `FRECPE` `0.498c`) | **No win** vs hardware `FRECPE` |
+
+- **Pure-`.hex` Windows 11 ARM64 PE32+ Executable (`scripts/emit_win32_pe.py` → `build/neon3d_n1x.exe` & `src/aarch64/neon3d_n1x_pe.hex`, `119,808 B` / `117.0 KiB`):** Eliminates Clang/C on Windows completely (`0` instructions writing GPR `x18` TEB verified automatically across `.text`, worker `TEB.StackBase`/`StackLimit` sync, pure-AArch64 VEH crash logger, Per-Monitor V2 DPI, Raw Input, and `winmm waveOut` audio). Interleaved & ABBA-alternated real-frame tests (`600` frames/cfg) confirmed all 4 Wave 10 exotic candidates were neutral or slightly slower (`0.00%` at 4K `16.43 ms`, `-0.4%` to `-3.5%` at 720p/1080p) vs the already-optimized engine, so all 4 were reverted — shipping **`372–382 FPS` (`2.61–2.68 ms`)** @ 720p, **`197 FPS` (`5.05 ms`)** @ 1080p, and **`60–61 FPS` (`16.43 ms`)** @ 4K UHD.
+
+
+---
+
+## 9. Wave 11: Specialized 8-Wide FP16 Shaders, Barrier / `WFE` / A725 Audits & Real-Silicon Superoptimizer
+
+### 9.1 `WFE` / `WFET` Idle Wakeup & Clock Probe (`win32/n1x_wfet_probe.c`, Pinned X925 `cpu15` Signaler)
+
+| Target Worker Core | `YIELD` p50 Wake | `WFE+SEV` p50 Wake | `WFE` / `WFET` p99 Tail | Synthetic X925 Clock Boost (`150 ms`) | Real-Frame ABBA (`SH-720p` / `SH-4K` / `FER-720p`) |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| **C1 X925 (same cluster)** | `64 ns` | `80 ns` | `< 1 µs` | `+151 MHz` (5 active: `3.790→3.941 GHz`) | `WFE`: `-0.73% / -2.47% / -2.67%` → **REVERTED** |
+| **C0 X925 (cross cluster)** | `192 ns` | `208 ns` | `< 2 µs` | `+247 MHz` (10 active: `3.739→3.986 GHz`) | `WFET`: `-4.01% / -1.79% / -2.26%` → **REVERTED** |
+| **C1 A725 (same cluster)** | `64 ns` | `128 ns` | **`307,120 ns` (`307 µs`!)** | — | Microsecond barriers cannot bank DVFS boost; `307 µs` A725 wake tail hurts frame time |
+| **C0 A725 (cross cluster)** | `208 ns` | `272 ns` | `< 3 µs` | — | Keep `YIELD` spin for mid-frame waits |
+
+### 9.2 Real-Silicon Micro-Superoptimizer (`scripts/n1x_superopt.py`, 7 Trials, Real L1d Load→Compute→Store)
+
+| Kernel Candidate | X925 (`cpu15`, `3.594 GHz`) | A725 (`cpu0`, `2.644 GHz`) | Accuracy / Proof | Real-Frame / Silicon Verdict |
+| :--- | ---: | ---: | :--- | :--- |
+| **`3ch_emitter_cur` (baseline 3-ch ACES)** | `12.13 cyc/8px` (`1.00×`) | `34.13 cyc/8px` (`1.00×`) | Reference | Existing 3-ch FP16 `p4q8_aces` |
+| **`3ch_sched_r0..r3` (pure topo reordering)** | `11.75–11.91 cyc` (`1.02–1.03×`) | `33.2–34.0 cyc` (`1.01×`) | Bit-exact | X925's 768-entry ROB absorbs almost all local scheduling |
+| **`6ch_16px_par255` (6-ch Even+Odd + par `*255`)** | **`11.00 cyc/8px` (`1.10×`!)** | `31.9 cyc/8px` (`1.07×`) | `50.86 dB` (`max=1`) | **KEPT in `p16_aces`:** **`+0.94%` 4K** (`14.94→14.80 ms`), `60.86 dB` full-frame |
+| **`3ch_fsqrt` (`FSQRT.8H` gamma)** | `22.03 cyc/8px` (`0.55×`) | **`26.25 cyc/8px` (`1.30×`!)** | Exact FP16 sqrt | **Opposite silicon winner!** Offloads A725's 2 NEON pipes to dedicated sqrt unit |
+| **`3ch_fdiv_fsqrt` (`FDIV.8H + FSQRT.8H`)** | `43.60 cyc/8px` (`0.28×`) | `46.8 cyc/8px` (`0.73×`) | Exact FP16 | Severe `0.13/c` `FDIV.8H` trap |
+| **`taa_uhadd_2x` (TAA 1/8 blend)** | **`0.78 cyc/16B` (`3.10×`)** | **`3.37×`** | **`0/65536` proved** | Exhaustively verified bit-exact integer TAA blend |
+
+### 9.3 Wave 11 Controlled ABBA Summary & Final Pure-`.hex` PE32+ Numbers (`129,536 B` / `126.5 KiB`)
+- **KEPT — Specialized 8-Wide FP16 Shaders (`p4q16_fps_fp16` + `p4q8_proc_fp16` + `p4q_lights_8h` w/ Scaled-64× GGX & FP32 unit `H`) + Superoptimized `6ch_16px_par255` ACES:** Won **25/25** ABBA rounds (`SH-720p +5.11%`, `SH-1080p +8.38%`, **`SH-4K +11.44%` / `-1.91 ms` + `+0.94%` superopt**, `FER-720p +2.97%`, `FER-4K +3.65%`; `40.0 dB` Shoothouse, `36.7 dB` glossy Ferrari, `999.00 dB` Soldier). Also caught & fixed a pre-existing `IS_N1X` `p4q_lights` dual-light lockstep bug clobbering hoisted `v23/v24/v29`.
+- **REJECTED & REVERTED:** `P4→P5` 3×3 tile DAG (`-1.1%` to `-5.7%` from `18,360` cross-cluster `LDADDAL`s + lost `FLAG_INTERLEAVE4` L3 locality), static-TID single-barrier Bloom S1..S4 (`-2.3%` to `-18.0%` from Windows OS preemption stalls), `WFE`/`WFET` idle sleep (`-0.7%` to `-4.0%`), and A725 `tid >= 10` scalar gather split (`-2.09%` 4K due to 16× scalar ROB pressure on A725's 224-entry ROB).
+- **Final Verified N1X Pure-`.hex` PE32+ (`build/neon3d_n1x.exe`, `129,536 B` / `126.5 KiB`, `src/aarch64/neon3d_n1x.hex` `113,816 B`, `--fx-ultra -j 20`):**
+  - **Shoothouse:** **360p `912 FPS`** (`1.09 ms`) · **720p `393 FPS`** (`2.54 ms`) · **900p `273 FPS`** (`3.65 ms`) · **1080p `211 FPS`** (`4.73 ms`) · **1440p `140 FPS`** (`7.13 ms`) · **4K UHD `67 FPS`** (`14.73 ms`, peak **`72.5 FPS`**).
+  - **Secondary:** Ferrari 458 **`212 FPS`** 720p / **`57 FPS`** 4K · Vanguard Soldier **`550 FPS`** 720p · `--phys-sim 2.0 --ppm` **`225 PTS x2`** · `-j 1` `CRC32C=0x436f4d27` · Linux Oryon `build/neon3d_m1_obj` untouched at `103,864 B` (`sha256:0c6a4937e38b...`).

@@ -14,13 +14,13 @@ the desktop session. Frames come back through wl_shm; world state is read from /
         g.png("/tmp/frame.png")
         print(g.player(), g.ent(12))
 """
-import array, math, mmap, os, select, signal, socket, struct, subprocess, sys, tempfile, time, zlib
+import array, ctypes, math, mmap, os, select, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 import numpy as np
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SCENE = ["assets/pistol_fps.obj", "--fps", "--tex", "assets/pistol_range.n3vt", "--anim", "assets/pistol.skl", "--ecs", "assets/pistol_range.ecs",
          "--lua", "assets/range_game.nlua", "--fx-ultra"]
-KEYS = dict(W=17, A=30, S=31, D=32, SHIFT=42, CTRL=29, SPACE=57, R=19, G=34, V=47, T=20, X=45, F=33, E=18, Q=16,
+KEYS = dict(W=17, A=30, S=31, D=32, SHIFT=42, CTRL=29, SPACE=57, M=50, R=19, G=34, V=47, T=20, X=45, F=33, E=18, Q=16,
             ESC=1, F5=63, LEFT=105, RIGHT=106, UP=103, DOWN=108, H=35, Y=21, U=22, K=37)
 BTN_LEFT = 272
 ARENA = 1536 * 1024 * 1024
@@ -37,15 +37,92 @@ def write_png(path, rgb):
                 ch(b"IDAT", zlib.compress(raw, 3)) + ch(b"IEND", b""))
 
 
+def confine(cpus):
+    """preexec_fn: keep a game on these CPUs. The engine pins its threads itself, so sched_setaffinity is made to fail (seccomp, EPERM)."""
+    def f():
+        os.sched_setaffinity(0, cpus); libc = ctypes.CDLL(None, use_errno=True)
+        code = struct.pack("<" + "HBBI" * 4, 0x20, 0, 0, 0, 0x15, 0, 1, 122, 0x06, 0, 0, 0x00050001, 0x06, 0, 0, 0x7FFF0000)      # nr == 122 (aarch64) ? ERRNO | EPERM : ALLOW
+        buf = ctypes.create_string_buffer(code); prog = struct.pack("<H6xQ", 4, ctypes.addressof(buf))
+        libc.prctl(38, 1, 0, 0, 0); libc.prctl(22, 2, ctypes.c_char_p(prog), 0, 0)
+    return f
+
+
+class PulseSink:
+    """Just enough of a PulseAudio server to accept one playback stream and record it (`--audio-socket`).
+
+    It plays back in real time like a sound card would: `pcm()` is what a listener has heard so far (int16, L/R)."""
+    def __init__(self, path, target=6144):
+        self.path, self.target = path, target
+        self.data, self.t0, self.err, self.hello, self.underruns, self.stop = bytearray(), None, None, [], 0, False
+        self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); self.srv.bind(path); self.srv.listen(1); self.srv.settimeout(.2); self.c = None
+        self.th = threading.Thread(target=self._run, daemon=True); self.th.start()
+
+    @staticmethod
+    def _u(*v): return b"".join(b"L" + struct.pack(">I", x & 0xFFFFFFFF) for x in v)
+    def _ctl(self, body): self.c.sendall(struct.pack(">5I", len(body), 0xFFFFFFFF, 0, 0, 0) + body)
+
+    def _exact(self, n):
+        d = b""
+        while len(d) < n:
+            try: r = self.c.recv(n - len(d))
+            except socket.timeout:
+                if self.stop: raise EOFError
+                self._feed(); continue
+            if not r: raise EOFError
+            d += r
+        return d
+
+    def _feed(self):
+        """Hand out credit as the virtual sound card consumes the queue."""
+        if self.t0 is None: return
+        played = int((time.perf_counter() - self.t0) * 48000) * 4
+        if played > self.asked: self.underruns += len(self.data) >= self.target and played > len(self.data)
+        want = (played + self.target - self.asked) // 2048 * 2048
+        if want > 0: self.asked += want; self._ctl(self._u(61, -1, 0, want))
+
+    def _run(self):
+        try:
+            while self.c is None:
+                try: self.c, _ = self.srv.accept()
+                except socket.timeout:
+                    if self.stop: return
+            self.c.settimeout(.002)
+            while not self.stop:
+                ln, ch, hi, lo, fl = struct.unpack(">5I", self._exact(20)); body = self._exact(ln)
+                if ch == 0xFFFFFFFF:
+                    cmd, tag = struct.unpack(">xIxI", body[:10]); self.hello.append((cmd, body))
+                    if cmd == 8: self._ctl(self._u(2, tag, 35))
+                    elif cmd == 9: self._ctl(self._u(2, tag, 1))
+                    elif cmd == 3: self.asked = self.target; self.t0 = time.perf_counter(); self._ctl(self._u(2, tag, 0, 7, self.target))
+                    else: raise ValueError(f"unexpected command {cmd}")
+                else:
+                    assert (ch, hi, lo, fl) == (0, 0, 0, 0) and ln <= self.asked - len(self.data), f"bad block {(ln, ch, hi, lo, fl)}"
+                    self.data += body
+                self._feed()
+        except (EOFError, ConnectionError, OSError): pass
+        except Exception as e: self.err = repr(e)
+
+    def pcm(self): return np.frombuffer(bytes(self.data[:len(self.data) // 4 * 4]), "<i2").reshape(-1, 2)
+
+    def wav(self, path):
+        import wave
+        with wave.open(path, "wb") as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(self.pcm().tobytes())
+        return path
+
+    def close(self): self.stop = True; self.th.join(2); self.srv.close(); self.c and self.c.close()
+
+
 class Game:
-    def __init__(self, binary="build/neon3d_m1_obj", res=(1280, 720), hz=60.0, scene=None, extra=(), threads=17):
+    def __init__(self, binary="build/neon3d_m1_obj", res=(1280, 720), hz=60.0, scene=None, extra=(), threads=17, audio=True, cpus=None):
         self.res, self.hz = res, hz
         self.dir = tempfile.mkdtemp(prefix="wl_")
         self.sock_path = os.path.join(self.dir, "wl")
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); srv.bind(self.sock_path); srv.listen(1)
         cmd = [os.path.join(ROOT, binary) if not os.path.isabs(binary) else binary] + (scene or SCENE)
         cmd += ["--res", f"{res[0]}x{res[1]}", "-j", str(threads), "--wl-socket", self.sock_path, *extra]
-        self.p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.sink = PulseSink(os.path.join(self.dir, "pulse")) if audio else None               # never the speakers of whoever runs the tests
+        cmd += ["--audio-socket", self.sink.path] if audio else ["--no-audio"]
+        self.p = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=confine(cpus) if cpus else None)
         srv.settimeout(20); self.c, _ = srv.accept(); srv.close(); self.c.setblocking(False)
         self.rx, self.fds, self.ifc, self.bufs = b"", [], {1: "wl_display"}, {}
         self.pool = self.att = None; self.cb = None; self.committed = False; self.serial = 1
@@ -234,6 +311,7 @@ class Game:
             try: self.key("ESC", 1); self.p.wait(3)
             except Exception: self.p.kill(); self.p.wait()
         self.exit = self.p.returncode
+        if self.sink: self.sink.close(); os.unlink(self.sink.path)
         try: os.unlink(self.sock_path); os.rmdir(self.dir)
         except OSError: pass
         return self.exit

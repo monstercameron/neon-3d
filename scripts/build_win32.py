@@ -56,7 +56,7 @@ def _win32_isb(self):
     self.movz(8, 900)
     self.svc(0)
 
-def _win32_finalize_blob(self, _unused_path):
+def _win32_finalize_blob(self, _unused_path, out_bin=None):
     # Append win32_svc_tramp and 64-bit host dispatch pointer slot
     self.align(16)
     self.label("win32_svc_tramp")
@@ -101,7 +101,7 @@ def _win32_finalize_blob(self, _unused_path):
         hf.write("#pragma once\\n")
         hf.write("#include <stdint.h>\\n\\n")
         hf.write(f"#define BLOB_TOTAL_SIZE 0x{total_size:x}u\\n")
-        for sym in ("_start", "worker_entry", "win32_svc_tramp", "win32_host_entry_ptr"):
+        for sym in ("_start", "worker_entry", "win32_svc_tramp", "win32_host_entry_ptr", "audio_mix_block", "audio_trigger_voice"):
             hf.write(f"#define SYM_{sym.upper()} 0x{self.labels[sym]:x}u\\n")
         hf.write(f"#define ENGINE_ARENA_BYTES 0x{ARENA_BYTES:x}ULL\\n")
         hf.write(f"#define ENGINE_OFF_WPOOL   0x{OFF_WPOOL:x}ULL\\n")

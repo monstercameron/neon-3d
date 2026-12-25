@@ -1,369 +1,374 @@
 package ui
 
 import (
-	"context"
-
-	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWidgets/charts"
 	"github.com/monstercameron/GoWebFrameWidgets/kit"
 	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 // PrecedenceRow captures one optimization milestone in causal dependency order
-// (Tier T0 -> T4) rather than wall-clock timestamps.
+// (Tier T0 -> T4) with human-readable prerequisite and unlock names.
 type PrecedenceRow struct {
-	ID           string
-	Tier         string
-	Order        int
-	Stage        string
-	Subsystem    string
+	ID            string
+	Tier          string
+	Order         int
+	Stage         string
+	ShortLabel    string
+	Metric        string
+	Subsystem     string
 	Prerequisites string
-	Unlocks      string
-	BeforeAfter  string
-	Speedup      string
-	BinaryKB     string
-	Summary      string
+	Unlocks       string
+	BeforeAfter   string
+	Speedup       string
+	BinaryKB      string
+	Summary       string
+	Col           int // 0..4 (T0..T4)
+	Row           int // row inside column
+}
+
+type dagEdge struct {
+	From string
+	To   string
 }
 
 var precedenceRows = []PrecedenceRow{
 	{
-		ID:            "N0",
+		ID:            "elf64",
 		Tier:          "T0 · Foundation",
 		Order:         1,
-		Stage:         "Bare-Metal ELF64 + Zero Prove",
+		Stage:         "Bare-Metal ELF64 Emitter",
+		ShortLabel:    "Bare-Metal ELF64",
+		Metric:        "614 B smoke ELF",
 		Subsystem:     "Core / ISA",
 		Prerequisites: "None (Root)",
-		Unlocks:       "N1, N2, N3, N6, N7, N8",
-		BeforeAfter:   "0 -> 614 B smoke ELF (no C/LLVM/libc)",
-		Speedup:       "Zero toolchain",
+		Unlocks:       "Ticket Barrier · 64x64 TBDR · ISA Matrix",
+		BeforeAfter:   "0 -> 614 B Linux ELF64 (rebuilds byte for byte)",
+		Speedup:       "Zero libc",
 		BinaryKB:      "0.6 KiB",
-		Summary:       "Direct AArch64 machine-code emission via zerolang + formal verification via zero prove; direct Linux syscalls + Wayland wl_shm client.",
+		Summary:       "Direct AArch64 ELF64 emission via zerolang; 3 standalone leaf micro-kernels ship SMT-LIB2 VCs from zero prove (checked via zero verify-leaf + oracle tests, solver: none), full binary verified for zero undefined instructions.",
+		Col:           0, Row: 1,
 	},
 	{
-		ID:            "N1",
+		ID:            "barrier",
 		Tier:          "T0 · Foundation",
 		Order:         2,
-		Stage:         "18-Core Affinity & Single-Word Barrier",
+		Stage:         "18-Core Affinity & 64-Bit Job Word",
+		ShortLabel:    "64-Bit Job Barrier",
+		Metric:        "0/93 hangs · 11.6x",
 		Subsystem:     "Concurrency",
-		Prerequisites: "N0",
-		Unlocks:       "N2, N6",
-		BeforeAfter:   "Preemption deadlocks -> 0/93 hangs (64-bit ticket)",
+		Prerequisites: "Bare-Metal ELF64",
+		Unlocks:       "64x64 TBDR · SoA ECS Slab",
+		BeforeAfter:   "7/43 preemption hangs -> 0/93 hangs",
 		Speedup:       "11.6x scaling",
 		BinaryKB:      "34.2 KiB",
-		Summary:       "Cluster-aware affinity (Prime C1/C2 + Perf C0) and a single atomic 64-bit (epoch|phase|total) work-stealing ticket barrier immune to phase skew.",
+		Summary:       "Packs phase (63..56), item count (55..32), and monotonic epoch/futex word (31..0) into one atomic 64-bit ST_EPOCH word, with CASAL work-stealing on ST_TICKET.",
+		Col:           0, Row: 3,
 	},
 	{
-		ID:            "N2",
+		ID:            "tbdr",
 		Tier:          "T1 · Silicon & TBDR",
 		Order:         3,
-		Stage:         "64x64 TBDR V-Buffer & Split Shadow Pass",
+		Stage:         "64x64 TBDR V-Buffer & Split Shadows",
+		ShortLabel:    "64x64 TBDR V-Buffer",
+		Metric:        "4.8x overdraw cut",
 		Subsystem:     "Raster / TBDR",
-		Prerequisites: "N0, N1",
-		Unlocks:       "N4, N5, N8, N10",
-		BeforeAfter:   "Monolithic -> 10-phase tiled deferred pipeline",
-		Speedup:       "4.8x overdraw cut",
+		Prerequisites: "Bare-Metal ELF64 · 64-Bit Job Barrier",
+		Unlocks:       "4-Wide SoA PBR · Studio Floor LUT · Col-Major Bones",
+		BeforeAfter:   "Monolithic -> 32 KiB L1d-resident V-Buffer",
+		Speedup:       "4.8x overdraw",
 		BinaryKB:      "48.6 KiB",
-		Summary:       "Decouples rasterization from PBR shading via compact 64x64 V-Buffer tiles, batched per-worker binlists, and 64-band branchless shadow maps.",
+		Summary:       "Decouples rasterization from PBR shading via 32 KiB 64x64 V-Buffer tiles, per-worker binlists, and 64-band branchless shadow maps.",
+		Col:           1, Row: 1,
 	},
 	{
-		ID:            "N3",
+		ID:            "isa",
 		Tier:          "T1 · Silicon & TBDR",
 		Order:         4,
 		Stage:         "Oryon ISA Matrix & FPCR.AH=1",
+		ShortLabel:    "ISA Matrix + FPCR.AH",
+		Metric:        "22.5-bit rcp · no SME",
 		Subsystem:     "Core / ISA",
-		Prerequisites: "N0",
-		Unlocks:       "N4, N5, N11, N12",
-		BeforeAfter:   "16.9-bit rcp / branchy HDRI -> 22.5-bit + FCSEL",
-		Speedup:       "1.25x + SME dropped",
+		Prerequisites: "Bare-Metal ELF64",
+		Unlocks:       "4-Wide SoA PBR · 24-Reg Lua JIT · NEON Skinning",
+		BeforeAfter:   "SME 6x slower -> 18-core NEON + FPCR.AH=1",
+		Speedup:       "1.25x + 6x vs SME",
 		BinaryKB:      "54.1 KiB",
-		Summary:       "Measured Oryon microarchitecture: dropped cluster-shared SME (6x slower at scale than 18-core NEON), enabled FPCR.AH=1 RPRES, made octant HDRI branchless.",
+		Summary:       "Dropped cluster-shared SME after proving 18-core NEON beat it by 6x; enabled FPCR.AH=1 RPRES for 22.5-bit FRECPE/FRSQRTE and branchless octant HDRI.",
+		Col:           1, Row: 3,
 	},
 	{
-		ID:            "N4",
+		ID:            "pbr",
 		Tier:          "T2 · Shading & Slabs",
 		Order:         5,
-		Stage:         "4-Wide SoA PBR + 16-Slot L1d Tri-Cache",
+		Stage:         "4-Wide SoA PBR + 16-Slot Tri-Cache",
+		ShortLabel:    "4W SoA PBR + Cache",
+		Metric:        "2.52x Ferrari",
 		Subsystem:     "Shading / NEON",
-		Prerequisites: "N2, N3",
-		Unlocks:       "N9, N13",
-		BeforeAfter:   "Ferrari 8.68 -> 3.45 ms | Ultra 4.30 -> 3.06 ms",
+		Prerequisites: "64x64 TBDR V-Buffer · ISA Matrix + FPCR.AH",
+		Unlocks:       "8px Shade & 3-Barrier Fusion · Near-Plane Clip",
+		BeforeAfter:   "Ferrari 8.68 -> 3.45 ms (75.1% cache hit)",
 		Speedup:       "2.52x Ferrari",
 		BinaryKB:      "68.4 KiB",
-		Summary:       "Unified 4-wide NEON SoA shader for all materials (lx=0..3) with plane-equation caching in a 16-slot L1d triangle cache (75.1% hit rate) and 4-load CAS.",
+		Summary:       "Unified 4-wide NEON SoA PBR shader with a 16-slot direct-mapped L1d triangle plane-equation cache (75.1% hit rate).",
+		Col:           2, Row: 0,
 	},
 	{
-		ID:            "N5",
+		ID:            "floorlut",
 		Tier:          "T2 · Shading & Slabs",
 		Order:         6,
-		Stage:         "Baked 256 KiB Floor LUT + Shadow Mask",
+		Stage:         "Studio Floor 256 KiB LUT (Non-FPS Scenes)",
+		ShortLabel:    "Studio Floor LUT",
+		Metric:        "1.71x studio floor",
 		Subsystem:     "Caching",
-		Prerequisites: "N2, N3",
-		Unlocks:       "N9",
-		BeforeAfter:   "Full PBR per floor px -> 1 table load on 88% quads",
-		Speedup:       "1.71x floor pass",
+		Prerequisites: "64x64 TBDR V-Buffer · ISA Matrix + FPCR.AH",
+		Unlocks:       "8px Shade & 3-Barrier Fusion",
+		BeforeAfter:   "Studio turntable floors -> 1 load on 88% quads",
+		Speedup:       "1.71x studio floor",
 		BinaryKB:      "71.0 KiB",
-		Summary:       "Pre-bakes unshadowed PBR floor albedo/normal/IBL into a 256 KiB Morton LUT gated by a 64x64 dilated shadow occupancy bitmask.",
+		Summary:       "Pre-bakes unshadowed studio floor PBR into a 256 KiB Morton LUT for turntable scenes (Ferrari, Soldier, Camaro). Not used in Shoothouse, which shades a textured concrete floor with full PBR.",
+		Col:           2, Row: 1,
 	},
 	{
-		ID:            "N6",
+		ID:            "ecs",
 		Tier:          "T2 · Shading & Slabs",
 		Order:         7,
 		Stage:         "SoA ECS + 64B Physics Body Slab",
+		ShortLabel:    "SoA ECS + 64B Slab",
+		Metric:        "Zero-copy AABBs",
 		Subsystem:     "Physics / ECS",
-		Prerequisites: "N0, N1",
-		Unlocks:       "N10",
-		BeforeAfter:   "AoS scatter -> 64B cache-line aligned SoA slab",
+		Prerequisites: "Bare-Metal ELF64 · 64-Bit Job Barrier",
+		Unlocks:       "NEON Jolt Physics",
+		BeforeAfter:   "AoS scatter -> 64B cache-line SoA slab",
 		Speedup:       "Zero-copy layout",
 		BinaryKB:      "76.8 KiB",
-		Summary:       "Cache-line-aligned Jolt-style rigid-body ECS slab with compact 16B broadphase AABBs shared directly between physics and renderer.",
+		Summary:       "Cache-line-aligned rigid-body slab with compact 16B broadphase AABBs shared directly between physics and renderer frustum culling.",
+		Col:           2, Row: 2,
 	},
 	{
-		ID:            "N7",
+		ID:            "nlua",
 		Tier:          "T2 · Shading & Slabs",
 		Order:         8,
 		Stage:         "NLUA v2 Optimizing Bytecode Compiler",
+		ShortLabel:    "NLUA v2 Compiler",
+		Metric:        "1.23x VM + FMA IR",
 		Subsystem:     "Lua JIT",
-		Prerequisites: "N0",
-		Unlocks:       "N11",
-		BeforeAfter:   "115 -> 54 VM insns | 95.3 -> 77.6 us/frame",
+		Prerequisites: "Bare-Metal ELF64",
+		Unlocks:       "24-Reg Lua JIT",
+		BeforeAfter:   "297 -> 166 ops on 640-particle benchmark",
 		Speedup:       "1.23x VM + IR",
 		BinaryKB:      "81.2 KiB",
-		Summary:       "Eliminates redundant register copies, folds constants, and fuses multiply-add / array-indexing bytecode ops to prepare straight-line SSA-like IR for JIT.",
+		Summary:       "Folds constants, eliminates redundant temp MOVs, and emits fused FMADD/FMSUB/FORLOOP super-opcodes for straight-line JIT lowering.",
+		Col:           2, Row: 3,
 	},
 	{
-		ID:            "N8",
+		ID:            "bones",
 		Tier:          "T2 · Shading & Slabs",
 		Order:         9,
 		Stage:         "64B Column-Major Skeletal Bone Slab",
+		ShortLabel:    "64B Col-Major Bones",
+		Metric:        "1.35x skinning",
 		Subsystem:     "Animation",
-		Prerequisites: "N0, N2",
-		Unlocks:       "N12",
-		BeforeAfter:   "Row-major transpose/vert -> 48B col-major + pad",
+		Prerequisites: "Bare-Metal ELF64 · 64x64 TBDR V-Buffer",
+		Unlocks:       "NEON Skinning",
+		BeforeAfter:   "Row-major per-vert transpose -> 64B col-major",
 		Speedup:       "1.35x skinning",
 		BinaryKB:      "84.5 KiB",
-		Summary:       "Pre-transposes 3x4 affine bone matrices into 64B cache-line-aligned column-major blocks with zero-copy ping-pong vertex buffers.",
+		Summary:       "Pre-transposes 3x4 affine bones into 64B cache-line-aligned column-major blocks with 1-instruction EOR ping-pong buffers.",
+		Col:           2, Row: 4,
 	},
 	{
-		ID:            "N9",
+		ID:            "fusion",
 		Tier:          "T3 · Fusion & Carmack",
 		Order:         10,
-		Stage:         "Decoupled 8px Shading, 2.5D Z-Bands & 3-Barrier Fusion",
+		Stage:         "8px Shading, 2.5D Z-Bands & 3-Barrier Fusion",
+		ShortLabel:    "8px + 3-Barrier Post",
+		Metric:        "322 -> 501 FPS",
 		Subsystem:     "Caching",
-		Prerequisites: "N4, N5",
-		Unlocks:       "N13, N14",
-		BeforeAfter:   "720p Ultra 322 -> 501 FPS (1.99 ms/frame)",
-		Speedup:       "1.56x full frame",
+		Prerequisites: "4W SoA PBR + Cache · Studio Floor LUT",
+		Unlocks:       "Near-Plane Clip · 4x4 PCF + Warehouse IBL",
+		BeforeAfter:   "720p Ultra 322 -> 501 FPS (removed 5 barriers)",
+		Speedup:       "1.56x frame",
 		BinaryKB:      "89.4 KiB",
-		Summary:       "8-bit 2.5D depth-band tiled light culling, decoupled 8px horizontal shading, 2x2 GTAO/Bloom LUTs, and fused Phase 5/7/9 post-processing removing 5 barriers.",
+		Summary:       "8-bit 2.5D depth-band tiled light culling, decoupled 8px shading, and fused Phase 5/7/9 post-processing cutting 5 worker barriers per frame.",
+		Col:           3, Row: 0,
 	},
 	{
-		ID:            "N10",
+		ID:            "jolt",
 		Tier:          "T3 · Fusion & Carmack",
 		Order:         11,
-		Stage:         "46x NEON Jolt Physics & Shared Gfx<->Phys Frustum Cull",
+		Stage:         "46x–71x NEON Jolt Physics & Shared Cull",
+		ShortLabel:    "NEON Jolt Physics",
+		Metric:        "46x chaos · 71x sleep",
 		Subsystem:     "Physics / ECS",
-		Prerequisites: "N6, N2",
-		Unlocks:       "N14",
-		BeforeAfter:   "Chaos 410 -> 8.9 us | Settled 350 -> 4.9 us",
-		Speedup:       "46.0x / 71.3x",
-		BinaryKB:      "92.1 KiB",
-		Summary:       "4-wide NEON contact constraints, velocity-threshold body sleeping, and zero-copy shared AABB frustum culling cutting P1/P2 vertex work by 1.32x.",
+		Prerequisites: "SoA ECS + 64B Slab · 64x64 TBDR V-Buffer",
+		Unlocks:       "4x4 PCF + Warehouse IBL",
+		BeforeAfter:   "Chaos 810.4 -> 17.63 us | Settled 365 -> 5.12 us",
+		Speedup:       "46x–71x",
+		BinaryKB:      "89.2 KiB",
+		Summary:       "4-wide NEON sequential-impulse solver + velocity sleeping across 103 entities (76 dynamic), plus shared AABB frustum culling.",
+		Col:           3, Row: 2,
 	},
 	{
-		ID:            "N11",
+		ID:            "luajit",
 		Tier:          "T3 · Fusion & Carmack",
 		Order:         12,
 		Stage:         "24-Reg Zero-Spill AArch64 Lua JIT",
+		ShortLabel:    "24-Reg Lua JIT",
+		Metric:        "30.7x Lua (2.50 us)",
 		Subsystem:     "Lua JIT",
-		Prerequisites: "N7, N3",
-		Unlocks:       "N14",
-		BeforeAfter:   "95.3 -> 2.50 us (640 particles + 32 calls)",
-		Speedup:       "39.0x Lua",
-		BinaryKB:      "94.3 KiB",
-		Summary:       "1.1 KiB pure-zerolang AArch64 native JIT keeping 24 live FP vars in s8..s31 with pinned x24 array base and DC CVAU/IC IVAU cache maintenance (3.08 ns/particle).",
+		Prerequisites: "NLUA v2 Compiler · ISA Matrix + FPCR.AH",
+		Unlocks:       "4x4 PCF + Warehouse IBL · Hybrid Audio",
+		BeforeAfter:   "76.82 -> 2.50 us pure Lua (640p); 3.08 ns/p (6,400p)",
+		Speedup:       "30.7x Lua",
+		BinaryKB:      "93.5 KiB",
+		Summary:       "1.1 KiB self-hosted AArch64 JIT pinning 24 live Lua locals in s8..s31 with zero stack spills and x24 pinned to the array base.",
+		Col:           3, Row: 3,
 	},
 	{
-		ID:            "N12",
+		ID:            "skin",
 		Tier:          "T3 · Fusion & Carmack",
 		Order:         13,
-		Stage:         "Fused 4-Wide NEON Skinning + 1-Bone Fast Path",
+		Stage:         "Fused 4-Wide NEON Skinning + 1-Bone Skip",
+		ShortLabel:    "4W NEON Skinning",
+		Metric:        "1.64x P1 skin",
 		Subsystem:     "Animation",
-		Prerequisites: "N8, N3",
-		Unlocks:       "N14",
-		BeforeAfter:   "Soldier P1 1.64x faster | 720p Ultra 510 -> 527 FPS",
+		Prerequisites: "64B Col-Major Bones · ISA Matrix + FPCR.AH",
+		Unlocks:       "4x4 PCF + Warehouse IBL",
+		BeforeAfter:   "Soldier P1 1.64x faster (84.24 dB PSNR)",
 		Speedup:       "1.64x P1 skin",
-		BinaryKB:      "96.2 KiB",
-		Summary:       "Fuses 4-wide NEON matrix-vector skinning with exact pose caching, cmp w5,#255 1-bone rigid skip (67% of pistol mesh), and 8-insn NEON shadow transforms.",
+		BinaryKB:      "93.6 KiB",
+		Summary:       "Fuses 4-wide NEON skinning with a 1-bone rigid skip (67% of pistol mesh) and 8-instruction NEON shadow transforms.",
+		Col:           3, Row: 4,
 	},
 	{
-		ID:            "N13",
-		Tier:          "T4 · Triple-A Polish",
+		ID:            "clip",
+		Tier:          "T4 · Release & Audio",
 		Order:         14,
-		Stage:         "3D Sutherland-Hodgman Near-Plane Clipping",
+		Stage:         "3D Near-Plane Clip & 4x4 PCF + IBL",
+		ShortLabel:    "Near-Clip + 4x4 PCF",
+		Metric:        "AAA @ 462 FPS",
 		Subsystem:     "Visuals",
-		Prerequisites: "N4, N9",
-		Unlocks:       "N14",
-		BeforeAfter:   "Wrap-around wall skew -> exact z_near=0.08 clip",
+		Prerequisites: "8px + 3-Barrier Post · NEON Jolt · Lua JIT · Skinning",
+		Unlocks:       "PMU Flamegraph + Dual-Silicon",
+		BeforeAfter:   "Exact z_near=0.08 clip + bilinear 4x4 PCF",
 		Speedup:       "Zero artifacts",
-		BinaryKB:      "97.4 KiB",
-		Summary:       "Exact 3D near-plane triangle clipping (1->1 or 1->2 split) preserving world position, normals, UVs, and tangents at extreme close camera angles.",
-	},
-	{
-		ID:            "N14",
-		Tier:          "T4 · Triple-A Polish",
-		Order:         15,
-		Stage:         "Sub-Texel 4x4 NEON PCF + Indoor Warehouse IBL",
-		Subsystem:     "Visuals",
-		Prerequisites: "N9, N10, N11, N12, N13",
-		Unlocks:       "N15 (Flamegraph + Dual-Silicon)",
-		BeforeAfter:   "Stair-step shadows -> smooth penumbra @ 462 FPS",
-		Speedup:       "AAA @ 462 FPS",
 		BinaryKB:      "95.7 KiB",
-		Summary:       "Endpoint-verified bilinear 4x4 NEON PCF shadows, indoor overhead industrial bay frustum, interior warehouse IBL, and full-screen interior point-light tiles.",
+		Summary:       "Sutherland-Hodgman 3D near-plane clipping, endpoint-verified 4x4 bilinear NEON PCF shadows, and indoor warehouse IBL.",
+		Col:           4, Row: 1,
 	},
 	{
-		ID:            "N15",
-		Tier:          "T4 · Triple-A Polish",
-		Order:         16,
-		Stage:         "PMU Flamegraph Pass + Dual-Silicon Meta-Emitter",
+		ID:            "pmu",
+		Tier:          "T4 · Release & Audio",
+		Order:         15,
+		Stage:         "PMU Flamegraph Pass + Dual-Silicon Targets",
+		ShortLabel:    "PMU Pass + N1X Target",
+		Metric:        "506/68 Oryon · 362/62 N1X",
 		Subsystem:     "Shading / NEON",
-		Prerequisites: "N14",
-		Unlocks:       "Production Dual-Silicon Release",
-		BeforeAfter:   "Oryon 462->506-515 FPS (68-72 4K) · N1X 239->362 FPS (62 4K)",
+		Prerequisites: "Near-Clip + 4x4 PCF",
+		Unlocks:       "Hybrid Audio + Lua 3D SFX",
+		BeforeAfter:   "4K GTAO 3.04x faster; >60 FPS 4K on both CPUs",
 		Speedup:       "3.04x 4K GTAO",
 		BinaryKB:      "96.5 KiB",
-		Summary:       "L2-hot FP16 half-res depth pyramid (3.04x 4K GTAO), always-fused Bloom0, same-texel 4x4 PCF, separable TAA min/max, linear VFADD raster, and parameterized --target oryon|n1x emission.",
+		Summary:       "L2-hot FP16 half-res depth pyramid, always-fused Bloom0, same-texel shadow block, linear VFADD raster, and parameterized --target oryon|n1x emission.",
+		Col:           4, Row: 2,
+	},
+	{
+		ID:            "audio",
+		Tier:          "T4 · Release & Audio",
+		Order:         16,
+		Stage:         "4.5 KiB Hybrid Audio + Lua 3D Shell Physics",
+		ShortLabel:    "Hybrid Audio + 3D SFX",
+		Metric:        "1.46 us / 512f (Win)",
+		Subsystem:     "Audio / DSP",
+		Prerequisites: "PMU Pass + N1X Target · 24-Reg Lua JIT",
+		Unlocks:       "Current Release (101.4 KiB ELF64)",
+		BeforeAfter:   "14 ElevenLabs WAVs + AESE/FCMLA fallback -> 7,306x RT",
+		Speedup:       "7,306x RT DSP",
+		BinaryKB:      "101.4 KiB",
+		Summary:       "16-voice AArch64 mixer (LD2.8H, FMLA.8H, AESE+AESMC, FCMLA.4S, FRECPE.8H) + lock-free Lua audio.play_3d driving real 3D brass shell casing bounces. Live playback on Windows waveOut and, since the range rebuild, on Linux through the PulseAudio socket.",
+		Col:           4, Row: 3,
 	},
 }
 
-// buildPrecedenceNodes constructs the 15-node Causal Precedence DAG laid out
-// strictly by dependency tier (left-to-right), never by calendar date.
-func buildPrecedenceNodes() []widgets.EditorNode {
-	node := func(id, title, subtitle string, x, y int, hasIn, hasOut bool, row PrecedenceRow) widgets.EditorNode {
-		var ins, outs []widgets.NodePort
-		if hasIn {
-			ins = []widgets.NodePort{{ID: "in", Label: kit.Lit("Requires"), Type: "dep", Direction: widgets.PortInput, Multiple: true}}
-		}
-		if hasOut {
-			outs = []widgets.NodePort{{ID: "out", Label: kit.Lit("Unlocks"), Type: "dep", Direction: widgets.PortOutput, Multiple: true}}
-		}
-		r := row
-		return widgets.EditorNode{
-			ID:      id,
-			Label:   kit.Lit(title),
-			Detail:  kit.Lit(subtitle),
-			X:       x,
-			Y:       y,
-			Inputs:  ins,
-			Outputs: outs,
-			Details: func(ctx context.Context) h.Node {
-				return widgets.Stack(ctx, widgets.StackOpts{
-					Gap: widgets.GapSM,
-					Items: []func(context.Context) h.Node{
-						func(ctx context.Context) h.Node {
-							return widgets.Stack(ctx, widgets.StackOpts{
-								Row:  true,
-								Wrap: true,
-								Gap:  widgets.GapXS,
-								Items: []func(context.Context) h.Node{
-									func(ctx context.Context) h.Node {
-										return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit(r.Tier), Tone: widgets.ToneInfo})
-									},
-									func(ctx context.Context) h.Node {
-										return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit(r.Subsystem), Tone: widgets.ToneNeutral})
-									},
-									func(ctx context.Context) h.Node {
-										return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit(r.Speedup), Tone: widgets.ToneSuccess})
-									},
-									func(ctx context.Context) h.Node {
-										return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("ELF: " + r.BinaryKB), Tone: widgets.ToneWarning})
-									},
-								},
-							})
-						},
-						func(_ context.Context) h.Node {
-							return h.P(h.T(r.Summary))
-						},
-						func(_ context.Context) h.Node {
-							return h.P(
-								h.Strong(h.T("Measured Delta: ")),
-								h.T(r.BeforeAfter),
-							)
-						},
-						func(_ context.Context) h.Node {
-							return h.P(
-								h.Strong(h.T("Prerequisites: ")),
-								h.T(r.Prerequisites+"  |  "),
-								h.Strong(h.T("Unlocks: ")),
-								h.T(r.Unlocks),
-							)
-						},
-					},
-				})
-			},
-		}
-	}
-
-	byID := map[string]PrecedenceRow{}
-	for _, r := range precedenceRows {
-		byID[r.ID] = r
-	}
-
-	return []widgets.EditorNode{
-		// Tier 0 (Column X = 1)
-		node("N0", "T0 · ELF64 + Zero Prove", "0.6 KiB bare-metal root", 1, 2, false, true, byID["N0"]),
-		node("N1", "T0 · 18-Core Ticket Barrier", "0/93 deadlocks · 11.6x", 1, 4, true, true, byID["N1"]),
-
-		// Tier 1 (Column X = 2)
-		node("N2", "T1 · 64x64 TBDR V-Buffer", "10-phase split pipeline", 2, 2, true, true, byID["N2"]),
-		node("N3", "T1 · Oryon ISA + FPCR.AH", "Drop SME · 22.5-bit rcp", 2, 4, true, true, byID["N3"]),
-
-		// Tier 2 (Column X = 3)
-		node("N4", "T2 · 4-Wide SoA + Tri-Cache", "2.52x Ferrari · 75% hit", 3, 1, true, true, byID["N4"]),
-		node("N5", "T2 · Baked 256K Floor LUT", "88% floor fast-path", 3, 2, true, true, byID["N5"]),
-		node("N6", "T2 · SoA ECS + 64B Slab", "Zero-copy rigid bodies", 3, 3, true, true, byID["N6"]),
-		node("N7", "T2 · NLUA v2 Optimizer", "115 -> 54 VM insns", 3, 4, true, true, byID["N7"]),
-		node("N8", "T2 · 64B Col-Major Bones", "Pre-transposed 3x4", 3, 5, true, true, byID["N8"]),
-
-		// Tier 3 (Column X = 4)
-		node("N9", "T3 · 8px Shade + Z-Bands", "501 FPS · 3-barrier post", 4, 1, true, true, byID["N9"]),
-		node("N10", "T3 · 46x NEON Jolt + Cull", "71.3x sleep · 1.32x P1", 4, 3, true, true, byID["N10"]),
-		node("N11", "T3 · 24-Reg Lua JIT", "39.0x · 3.08 ns/part", 4, 4, true, true, byID["N11"]),
-		node("N12", "T3 · 4-Wide NEON Skinning", "1.64x P1 · 527 FPS", 4, 5, true, true, byID["N12"]),
-
-		// Tier 4 (Column X = 5)
-		node("N13", "T4 · 3D Near-Plane Clip", "z_near=0.08 · zero skew", 5, 1, true, true, byID["N13"]),
-		node("N14", "T4 · 4x4 PCF + Indoor IBL", "95.7 KiB AAA @ 462 FPS", 5, 3, true, true, byID["N14"]),
-		node("N15", "T4 · Flamegraph + Dual-Silicon", "Oryon 506/68 · N1X 362/62", 5, 5, true, false, byID["N15"]),
-	}
+var precedenceEdges = []dagEdge{
+	{From: "elf64", To: "barrier"},
+	{From: "elf64", To: "tbdr"},
+	{From: "elf64", To: "isa"},
+	{From: "barrier", To: "tbdr"},
+	{From: "barrier", To: "ecs"},
+	{From: "tbdr", To: "pbr"},
+	{From: "tbdr", To: "floorlut"},
+	{From: "tbdr", To: "bones"},
+	{From: "isa", To: "pbr"},
+	{From: "isa", To: "floorlut"},
+	{From: "isa", To: "luajit"},
+	{From: "isa", To: "skin"},
+	{From: "pbr", To: "fusion"},
+	{From: "floorlut", To: "fusion"},
+	{From: "ecs", To: "jolt"},
+	{From: "nlua", To: "luajit"},
+	{From: "bones", To: "skin"},
+	{From: "fusion", To: "clip"},
+	{From: "jolt", To: "clip"},
+	{From: "luajit", To: "clip"},
+	{From: "skin", To: "clip"},
+	{From: "clip", To: "pmu"},
+	{From: "pmu", To: "audio"},
+	{From: "luajit", To: "audio"},
 }
 
-var precedenceEdges = []widgets.EditorEdge{
-	{ID: "e01", FromNode: "N0", FromPort: "out", ToNode: "N1", ToPort: "in"},
-	{ID: "e02", FromNode: "N0", FromPort: "out", ToNode: "N2", ToPort: "in"},
-	{ID: "e03", FromNode: "N0", FromPort: "out", ToNode: "N3", ToPort: "in"},
-	{ID: "e12", FromNode: "N1", FromPort: "out", ToNode: "N2", ToPort: "in"},
-	{ID: "e16", FromNode: "N1", FromPort: "out", ToNode: "N6", ToPort: "in"},
-	{ID: "e24", FromNode: "N2", FromPort: "out", ToNode: "N4", ToPort: "in"},
-	{ID: "e25", FromNode: "N2", FromPort: "out", ToNode: "N5", ToPort: "in"},
-	{ID: "e28", FromNode: "N2", FromPort: "out", ToNode: "N8", ToPort: "in"},
-	{ID: "e34", FromNode: "N3", FromPort: "out", ToNode: "N4", ToPort: "in"},
-	{ID: "e35", FromNode: "N3", FromPort: "out", ToNode: "N5", ToPort: "in"},
-	{ID: "e311", FromNode: "N3", FromPort: "out", ToNode: "N11", ToPort: "in"},
-	{ID: "e312", FromNode: "N3", FromPort: "out", ToNode: "N12", ToPort: "in"},
-	{ID: "e49", FromNode: "N4", FromPort: "out", ToNode: "N9", ToPort: "in"},
-	{ID: "e59", FromNode: "N5", FromPort: "out", ToNode: "N9", ToPort: "in"},
-	{ID: "e610", FromNode: "N6", FromPort: "out", ToNode: "N10", ToPort: "in"},
-	{ID: "e210", FromNode: "N2", FromPort: "out", ToNode: "N10", ToPort: "in"},
-	{ID: "e711", FromNode: "N7", FromPort: "out", ToNode: "N11", ToPort: "in"},
-	{ID: "e812", FromNode: "N8", FromPort: "out", ToNode: "N12", ToPort: "in"},
-	{ID: "e913", FromNode: "N9", FromPort: "out", ToNode: "N13", ToPort: "in"},
-	{ID: "e914", FromNode: "N9", FromPort: "out", ToNode: "N14", ToPort: "in"},
-	{ID: "e1014", FromNode: "N10", FromPort: "out", ToNode: "N14", ToPort: "in"},
-	{ID: "e1114", FromNode: "N11", FromPort: "out", ToNode: "N14", ToPort: "in"},
-	{ID: "e1214", FromNode: "N12", FromPort: "out", ToNode: "N14", ToPort: "in"},
-	{ID: "e1314", FromNode: "N13", FromPort: "out", ToNode: "N14", ToPort: "in"},
-	{ID: "e1415", FromNode: "N14", FromPort: "out", ToNode: "N15", ToPort: "in"},
+// Head-to-head evidence: ACTUAL .hex binary (SYM_AUDIO_MIX_BLOCK) vs same-algorithm Clang -O3 C
+// (measured on Cortex-X925 via win32/bench_c_vs_asm.c and Oryon popcount via devlog.md §4).
+var cVsAsmLabels = kit.Lits(
+	"4-Voice Audio: Same-Algo C vs Idiomatic C (X925)",
+	"4-Voice Audio: Real .hex vs Idiomatic C (X925)",
+	"720p ACES: FP16 0-NR C vs FP32 C (X925)",
+	"16 MiB Popcount: .hex vs <arm_neon.h> C (Oryon)",
+)
+
+var cVsAsmValues = []charts.Values{
+	{
+		Key:    "speedup",
+		Name:   kit.Lit("Speedup vs Idiomatic Portable C (or vs Same-Algo C on Popcount)"),
+		Slot:   1,
+		Values: []float64{4.72, 4.58, 4.40, 1.00},
+	},
+}
+
+type CCompareRow struct {
+	ID        string
+	Kernel    string
+	CompilerC string
+	BareMetal string
+	Delta     string
+	Why       string
+}
+
+var cCompareRows = []CCompareRow{
+	{
+		ID:        "audio-hex",
+		Kernel:    "4-Voice Audio + 4-Tap Reverb (512f @ 48 kHz, X925)",
+		CompilerC: "28.50 us idiomatic C · 6.04 us same-algo <arm_neon.h> C",
+		BareMetal: "6.22 us (ACTUAL SYM_AUDIO_MIX_BLOCK from engine blob)",
+		Delta:     "4.58x vs idiom. C · 0.97x tie vs same-algo C",
+		Why:       "Proves the 4.6x win comes from knowing the chip (AESE+FCMLA+FP16); same-algo Clang -O3 C ties our .hex within 3%.",
+	},
+	{
+		ID:        "popcount",
+		Kernel:    "16 MiB NEON Popcount (devlog.md §4, Oryon)",
+		CompilerC: "352 B · 112.6 GB/s (<arm_neon.h> GCC -O3)",
+		BareMetal: "312 B · 112.9 GB/s (popcount_neon.hex)",
+		Delta:     "1.00x tie (3.5x vs scalar C)",
+		Why:       "Dead heat with C intrinsics on streaming SIMD; bare-metal emission saves 40 bytes of code footprint.",
+	},
+	{
+		ID:        "aces-algo",
+		Kernel:    "720p ACES Tonemap (921K px, X925, Clang -O3 C vs C)",
+		CompilerC: "2,578 us idiomatic FP32 C (fdiv + sqrtf)",
+		BareMetal: "586 us FP16 0-NR <arm_neon.h> C (no FPCR.AH!)",
+		Delta:     "4.40x (algorithm/precision win in plain C)",
+		Why:       "Gain comes from FP16 and skipping Newton-Raphson (FPCR.AH=1 does not change FRECPE/FRSQRTE on N1X).",
+	},
 }
 
 // Chart 1: 720p Full --fx-ultra FPS progression across causal precedence stages.
@@ -410,34 +415,15 @@ var resLabels = kit.Lits("360p", "720p", "900p", "1080p", "1440p", "4K UHD")
 var resBarValues = []charts.Values{
 	{
 		Key:    "oryon",
-		Name:   kit.Lit("Qualcomm Oryon 18-Core (Linux -j 17, 98,768 B)"),
+		Name:   kit.Lit("Qualcomm Oryon 18-Core (Linux -j 17)"),
 		Slot:   1,
 		Values: []float64{1038, 506, 339, 249, 148, 68},
 	},
 	{
 		Key:    "n1x",
-		Name:   kit.Lit("NVIDIA RTX Spark N1X 20-Core (Win11 -j 20, 98,640 B)"),
+		Name:   kit.Lit("NVIDIA RTX Spark N1X 20-Core (Win11 Pure-PE -j 20)"),
 		Slot:   2,
-		Values: []float64{862, 362, 244, 193, 126, 62},
-	},
-}
-
-// Chart 3: Subsystem Breakthrough Speedup Multipliers (horizontal bar).
-var speedupLabels = kit.Lits(
-	"Jolt Physics (Settled Sleep)",
-	"Jolt Physics (Chaos 120 Bodies)",
-	"AArch64 Lua JIT (640 Particles)",
-	"Ferrari 458 (4-Wide SoA PBR)",
-	"Camera-Moving --fx-ultra",
-	"Skeletal Skinning Phase 1",
-)
-
-var speedupBarValues = []charts.Values{
-	{
-		Key:    "mult",
-		Name:   kit.Lit("Measured Speedup (x)"),
-		Slot:   3,
-		Values: []float64{71.3, 46.0, 39.0, 2.52, 1.97, 1.64},
+		Values: []float64{912, 393, 273, 211, 140, 67},
 	},
 }
 
@@ -519,6 +505,7 @@ var progressImages = []widgets.GalleryImage{
 var galleryImages = []widgets.GalleryImage{
 	{
 		Src:     "images/shoothouse_hero.png",
+		Thumb:   "images/shoothouse_hero_1280.webp",
 		Alt:     kit.Lit("Shooting range seen from the firing line: pistol, two benches with bottles and cans, hanging targets, light shafts"),
 		Caption: kit.Lit("Shooting Range (1920x1080 --fx-ultra) · Photoscanned PBR, 8K virtual texture, volumetric lamps, HDR probe & skeletal viewmodel"),
 		Width:   1920,
@@ -526,6 +513,7 @@ var galleryImages = []widgets.GalleryImage{
 	},
 	{
 		Src:     "images/shoothouse_muzzle_flash.png",
+		Thumb:   "images/shoothouse_muzzle_flash_1280.webp",
 		Alt:     kit.Lit("Live dynamic HDR muzzle flash illuminating the Shoothouse bay with active Jolt rigid-body physics and Lua score HUD"),
 		Caption: kit.Lit("HDR Muzzle Flash (1920x1080) · Different on every shot, lights benches and steel; the spent case is a physics body"),
 		Width:   1920,
@@ -533,6 +521,7 @@ var galleryImages = []widgets.GalleryImage{
 	},
 	{
 		Src:     "images/shoothouse_360_interior.png",
+		Thumb:   "images/shoothouse_360_interior_1280.webp",
 		Alt:     kit.Lit("View back from the far end of the shooting range past the target backs and the wheel"),
 		Caption: kit.Lit("The Far End of the Hall, Looking Back (1280x720) · Target backs, wheel and light shafts under every strip"),
 		Width:   1280,
@@ -540,31 +529,34 @@ var galleryImages = []widgets.GalleryImage{
 	},
 	{
 		Src:     "images/ferrari_458_ultra.png",
-		Alt:     kit.Lit("High-poly Ferrari 458 Italia rendered on CPU with clearcoat PBR paint, specular HDRI reflections, and soft shadows"),
-		Caption: kit.Lit("Ferrari 458 Italia High-Poly PBR (1920x1080 --fx-ultra) · 2.52x speedup via unified 4-wide SoA NEON shader"),
+		Thumb:   "images/ferrari_458_ultra_1280.webp",
+		Alt:     kit.Lit("Ferrari 458 Italia rendered on CPU with clearcoat PBR"),
+		Caption: kit.Lit("Ferrari 458 Italia · 1920x1080 --fx-ultra (2.52x 4-wide SoA PBR)"),
 		Width:   1920,
 		Height:  1080,
 	},
 	{
 		Src:     "images/soldier_skeletal_ultra.png",
-		Alt:     kit.Lit("Rigged Vanguard Soldier with skeletal animation, tangent-space normal mapping, and soft floor shadow"),
-		Caption: kit.Lit("Vanguard Soldier Skeletal Skinning (1280x720 --fx-ultra) · 64B column-major bones, 4-wide NEON skinning (84.24 dB PSNR)"),
+		Thumb:   "images/soldier_skeletal_ultra_1280.webp",
+		Alt:     kit.Lit("Rigged Vanguard Soldier with 4-wide NEON skeletal animation"),
+		Caption: kit.Lit("Vanguard Soldier · 64B column-major bones (84.24 dB PSNR)"),
 		Width:   1280,
 		Height:  720,
 	},
 	{
 		Src:     "images/camaro_fleet_10.png",
-		Alt:     kit.Lit("Fleet of ten Camaro 3D vehicles rendered simultaneously with instanced transforms and full shadows"),
-		Caption: kit.Lit("10-Vehicle Camaro Fleet (1280x720) · Instanced multi-object TBDR binning & batched shadow rasterization"),
+		Thumb:   "images/camaro_fleet_10_1280.webp",
+		Alt:     kit.Lit("Fleet of ten Camaro 3D vehicles rendered simultaneously"),
+		Caption: kit.Lit("10-Vehicle Camaro Fleet · Instanced 64x64 TBDR binning"),
 		Width:   1280,
 		Height:  720,
 	},
 }
 
 var pipelineFlowSteps = []widgets.FlowStep{
-	{Kind: widgets.FlowStart, Label: kit.Lit("P0 · Lua JIT + Jolt Physics + Skeletal Skin"), Detail: kit.Lit("2.50 us native AArch64 Lua JIT + 4.9-8.9 us NEON Jolt solver + 64B col-major bone skinning")},
-	{Kind: widgets.FlowAction, Label: kit.Lit("P1–P2 · Vertex Xform, 3D Near-Clip & Tile Bin"), Detail: kit.Lit("Shared physics AABB frustum cull, Sutherland-Hodgman z_near=0.08 clipping, lock-free 64x64 tile bins")},
-	{Kind: widgets.FlowAction, Label: kit.Lit("P3 · 64-Band Branchless Shadow Map"), Detail: kit.Lit("8-insn NEON shadow transform, 64 horizontal bands, 64x64 dilated shadow occupancy bitmask")},
-	{Kind: widgets.FlowCondition, Label: kit.Lit("P4 · 4-Wide SoA PBR + 16-Slot Tri-Cache"), Detail: kit.Lit("Baked 256 KiB floor LUT on 88% unshadowed quads; else full Cook-Torrance PBR, 4x4 sub-texel PCF & 2.5D Z-band tiled lights")},
-	{Kind: widgets.FlowEnd, Label: kit.Lit("P5–P10 · 3-Barrier Fused TAA + GTAO + Bloom + CAS"), Detail: kit.Lit("Vectorized motion blur, 2x2 GTAO, 5-stage HDR bloom, 4-load CAS sharpening, direct wl_shm Wayland commit")},
+	{Kind: widgets.FlowStart, Label: kit.Lit("P0 · Lua JIT + Jolt Physics + Skeletal Skin"), Detail: kit.Lit("5.1–17.6 us NEON Jolt solver + 24-reg Lua JIT + 64B col-major bones")},
+	{Kind: widgets.FlowAction, Label: kit.Lit("P1–P2 · Vertex Xform, 3D Near-Clip & Tile Bin"), Detail: kit.Lit("Shared physics AABB frustum cull, z_near=0.08 clip, 64x64 tile bins")},
+	{Kind: widgets.FlowAction, Label: kit.Lit("P3 · 64-Band Branchless Shadow Map"), Detail: kit.Lit("8-insn NEON shadow transform, 64 bands, dilated shadow occupancy mask")},
+	{Kind: widgets.FlowCondition, Label: kit.Lit("P4 · 4-Wide SoA PBR + 16-Slot Tri-Cache"), Detail: kit.Lit("Cook-Torrance PBR, 4x4 PCF & tiled lights (studio scenes add 256K floor LUT)")},
+	{Kind: widgets.FlowEnd, Label: kit.Lit("P5–P10 · 3-Barrier Fused TAA + GTAO + Bloom + CAS"), Detail: kit.Lit("Half-res FP16 GTAO, fused Bloom0, 4-load CAS, wl_shm / Win32 present")},
 }

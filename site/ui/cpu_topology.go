@@ -5,23 +5,18 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
-	"github.com/monstercameron/GoWebFrameWidgets/ds"
 	"github.com/monstercameron/GoWebFrameWidgets/kit"
 	"github.com/monstercameron/GoWebFrameWidgets/widgets"
 )
 
 var (
-	topoClickStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("cursor: pointer"))
-	}}
-	topoSwatchX925 = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#2563eb")) }}
-	topoSwatchA725 = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#0d9488")) }}
-	topoSwatchL3   = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#d97706")) }}
-	topoSwatchFab  = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#dc2626")) }}
-	topoSwatchDram = ds.Lazy{Build: func() css.Sheet { return css.Style(css.Decls(swatchBase + "#7c3aed")) }}
+	topoSwatchX925 = swatch("--n3d-core-big")
+	topoSwatchA725 = swatch("--n3d-core-small")
+	topoSwatchL3   = swatch("--n3d-mem-cache")
+	topoSwatchFab  = swatch("--n3d-mem-fabric")
+	topoSwatchDram = swatch("--n3d-mem-dram")
 )
 
 type topoCoreSpec struct {
@@ -59,7 +54,6 @@ type topoClusterSpec struct {
 type topoChipSpec struct {
 	Key        string
 	Title      string
-	Eyebrow    string
 	Lead       string
 	Caption    string
 	AriaLabel  string
@@ -87,19 +81,19 @@ type topoInspectorInfo struct {
 }
 
 type topoViewModel struct {
-	Spec        topoChipSpec
-	Mode        string // "inspect", "hop", "phase"
-	Phase       string // "all", "geom", "p4", "post720", "post4k"
-	SelectedID  string
-	HopSrcID    string
-	HopDstID    string
-	HasHop      bool
-	HopSrcCore  topoCoreSpec
-	HopDstCore  topoCoreSpec
-	HopLabel    string
-	HopDetail   string
-	HopCross    bool
-	Inspector   topoInspectorInfo
+	Spec       topoChipSpec
+	Mode       string // "inspect", "hop", "phase"
+	Phase      string // "all", "geom", "p4", "post720", "post4k"
+	SelectedID string
+	HopSrcID   string
+	HopDstID   string
+	HasHop     bool
+	HopSrcCore topoCoreSpec
+	HopDstCore topoCoreSpec
+	HopLabel   string
+	HopDetail  string
+	HopCross   bool
+	Inspector  topoInspectorInfo
 }
 
 func buildN1XTopologySpec() topoChipSpec {
@@ -111,19 +105,19 @@ func buildN1XTopologySpec() topoChipSpec {
 		ID: "cluster0", Name: "CLUSTER 0 · DSU-0 (10 CORES)", Badge: "8 MiB Shared L3 · 49.2 GB/s cap",
 		X: 24, Y: 44, W: 528, H: 256,
 		SharedID: "l3_c0", SharedName: "CLUSTER 0 SHARED L3 CACHE · 8 MiB",
-		SharedSub: "7.31 ns @ 8M -> spills past 8M (45 ns @ 16M A725)",
-		SharedLat: "7.3 ns L3 hit · 161 FPS 10T",
+		SharedSub:  "7.31 ns @ 8M -> spills past 8M (45 ns @ 16M A725)",
+		SharedLat:  "7.3 ns L3 hit · 161 FPS 10T",
 		SharedNote: "Measured 8 MiB shared L3 serving cpu0–cpu9 (5× A725 + 5× X925). Spills to DRAM earlier than Cluster 1 — our 4-tier scheduler places tid 5–9 (X925) and tid 15–19 (A725) here.",
-		SharedY: 236, SharedH: 52,
+		SharedY:    236, SharedH: 52,
 	}
 	c1 := topoClusterSpec{
 		ID: "cluster1", Name: "CLUSTER 1 · DSU-1 (10 CORES · PRIMARY)", Badge: "16 MiB Shared L3 (2×!) · +18% FPS",
 		X: 608, Y: 44, W: 528, H: 256,
 		SharedID: "l3_c1", SharedName: "CLUSTER 1 SHARED L3 CACHE · 16 MiB (2× C0!)",
-		SharedSub: "7.22 ns @ 16M (26.1c!) · holds full 720p V-Buf + textures",
-		SharedLat: "7.2 ns @ 16M · 190 FPS 10T (+18%)",
+		SharedSub:  "7.22 ns @ 16M (26.1c!) · holds full 720p V-Buf + textures",
+		SharedLat:  "7.2 ns @ 16M · 190 FPS 10T (+18%)",
 		SharedNote: "Measured 16 MiB shared L3 (2× Cluster 0!) serving cpu10–cpu19. Pinning tid 0–4 (C1 X925) here keeps 100% of P1–P3 geometry, shadow maps, and hot textures resident in L3 with zero 220.1 ns fabric hops.",
-		SharedY: 236, SharedH: 52,
+		SharedY:    236, SharedH: 52,
 	}
 
 	var cores []topoCoreSpec
@@ -137,7 +131,7 @@ func buildN1XTopologySpec() topoChipSpec {
 			Tier: "big", ClusterIdx: 0,
 			X: 40 + float64(i)*100, Y: 82, W: 92, H: 66,
 			Clock: "3.61–4.00 GHz", Pipes: "8 ALU · 6×128b SIMD · ~768 ROB",
-			Caches: "64K L1i + 64K L1d (1.19 ns, 64 B/c) + 2 MiB L2 (4.49 ns) + 8 MiB C0 L3",
+			Caches:     "64K L1i + 64K L1d (1.19 ns, 64 B/c) + 2 MiB L2 (4.49 ns) + 8 MiB C0 L3",
 			EngineRole: fmt.Sprintf("Worker tid %d (Tier 2): joins P4 TBDR Shading, 10× X925 Post-FX at 720p/1080p, and all-20-core 4K; skips C1-local P1–P3 to avoid 220.1 ns cross-DSU bounces.", tid),
 			ActiveGeom: false, ActiveP4: true, ActiveP720: true, ActiveP4K: true,
 		})
@@ -151,7 +145,7 @@ func buildN1XTopologySpec() topoChipSpec {
 			Tier: "small", ClusterIdx: 0,
 			X: 40 + float64(i)*100, Y: 158, W: 92, H: 66,
 			Clock: "2.80 GHz", Pipes: "4 ALU · 2×128b SIMD · ~224 ROB",
-			Caches: "64K L1i + 64K L1d (1.57 ns, 48 B/c) + 512 KiB L2 (3.52 ns) + 8 MiB C0 L3",
+			Caches:     "64K L1i + 64K L1d (1.57 ns, 48 B/c) + 512 KiB L2 (3.52 ns) + 8 MiB C0 L3",
 			EngineRole: fmt.Sprintf("Worker tid %d (Tier 4): joins P4 TBDR Shading & 4K Post-FX (4-tile 128B interleave); parks on <=128-tile 720p Post-FX and bows out on last 8 items (Anti-A725-Tail Guard).", tid),
 			ActiveGeom: false, ActiveP4: true, ActiveP720: false, ActiveP4K: true,
 		})
@@ -167,7 +161,7 @@ func buildN1XTopologySpec() topoChipSpec {
 			Tier: "big", ClusterIdx: 1,
 			X: 624 + float64(i)*100, Y: 82, W: 92, H: 66,
 			Clock: "3.61–4.00 GHz", Pipes: "8 ALU · 6×128b SIMD · ~768 ROB",
-			Caches: "64K L1i + 64K L1d (1.10 ns, 64 B/c) + 2 MiB L2 (4.49 ns) + 16 MiB C1 L3",
+			Caches:     "64K L1i + 64K L1d (1.10 ns, 64 B/c) + 2 MiB L2 (4.49 ns) + 16 MiB C1 L3",
 			EngineRole: fmt.Sprintf("Worker tid %d (Tier 1 · Primary): runs 100%% of 5-core P1–P3 geometry/binning/shadow inside C1's 16 MiB L3, plus P4 Shading & Post-FX (92.1%% active compute at 4K!).", tid),
 			ActiveGeom: true, ActiveP4: true, ActiveP720: true, ActiveP4K: true,
 		})
@@ -181,21 +175,20 @@ func buildN1XTopologySpec() topoChipSpec {
 			Tier: "small", ClusterIdx: 1,
 			X: 624 + float64(i)*100, Y: 158, W: 92, H: 66,
 			Clock: "2.80 GHz", Pipes: "4 ALU · 2×128b SIMD · ~224 ROB",
-			Caches: "64K L1i + 64K L1d (1.57 ns, 48 B/c) + 512 KiB L2 (3.52 ns) + 16 MiB C1 L3",
+			Caches:     "64K L1i + 64K L1d (1.57 ns, 48 B/c) + 512 KiB L2 (3.52 ns) + 16 MiB C1 L3",
 			EngineRole: fmt.Sprintf("Worker tid %d (Tier 3): shares C1's 16 MiB L3; joins P4 Shading & 4K Post-FX, parks during small 720p Post-FX passes, and bows out on final 8 tiles so X925 finishes the tail.", tid),
 			ActiveGeom: false, ActiveP4: true, ActiveP720: false, ActiveP4K: true,
 		})
 	}
 
 	return topoChipSpec{
-		Key:       "n1x",
-		Eyebrow:   "INTERACTIVE SILICON DIE TOPOLOGY · CORES, CACHES & DUAL-DSU CLUSTERS",
-		Title:     "Explore NVIDIA RTX Spark N1X: 20 Cores, Asymmetric 8/16 MiB L3 & 220 ns Fabric",
-		Lead:      "Click any core, L3 slab, fabric, or DRAM bus to inspect its measured specs — switch to 'Measure Core-to-Core Hop' to click any two of the 20 cores for exact silicon bounce latency, or toggle 'Engine Phase Overlay' to see our 4-Mode Heterogeneous DSU Scheduler light up.",
-		Caption:   "NVIDIA RTX SPARK N1X DIE MAP · 51.5 MiB TOTAL CACHE (2.5M L1 + 25M L2 + 8M/16M L3) · CLICK ANY ELEMENT",
-		AriaLabel: "Interactive NVIDIA RTX Spark N1X 20-Core CPU, Cache, and Dual-Cluster Topology Graph",
-		Clusters:  []topoClusterSpec{c0, c1},
-		Cores:     cores,
+		Key:        "n1x",
+		Title:      "Explore NVIDIA RTX Spark N1X: 20 Cores, Asymmetric 8/16 MiB L3 & 220 ns Fabric",
+		Lead:       "Click any core, L3 slab, fabric, or DRAM bus to inspect its measured specs — switch to 'Measure Core-to-Core Hop' to click any two of the 20 cores for exact silicon bounce latency, or toggle 'Engine Phase Overlay' to see our 4-Mode Heterogeneous DSU Scheduler light up.",
+		Caption:    "NVIDIA RTX SPARK N1X DIE MAP · 51.5 MiB TOTAL CACHE (2.5M L1 + 25M L2 + 8M/16M L3) · CLICK ANY ELEMENT",
+		AriaLabel:  "Interactive NVIDIA RTX Spark N1X 20-Core CPU, Cache, and Dual-Cluster Topology Graph",
+		Clusters:   []topoClusterSpec{c0, c1},
+		Cores:      cores,
 		FabricName: "INTER-CLUSTER COHERENT FABRIC (DSU-0 <-> DSU-1)",
 		FabricSub:  "Intra-C X925: 71.6 ns · Intra A<->X: 82.7 ns · Cross-Cluster C0<->C1: 220.1 ns (3.08× cliff!)",
 		FabricNote: "100 cross-cluster core pairs measured 186–261 ns/hop (220.1 ns mean), 3.08× slower than intra-cluster X925 snoop (71.6 ns). Keeping P1–P3 inside C1 and using 4-tile (128 B) interleave avoids cross-DSU false sharing.",
@@ -232,28 +225,28 @@ func buildOryonTopologySpec() topoChipSpec {
 		ID: "ory_c0", Name: "CLUSTER 0 · 6× PERF (3.61 GHz)", Badge: "64K L1d · 8–12 MiB Shared L2",
 		X: 24, Y: 44, W: 352, H: 256,
 		SharedID: "ory_l2_c0", SharedName: "CLUSTER 0 SHARED L2 · 8–12 MiB",
-		SharedSub: "17.2c @ 128K · 29.0c @ 4M · 52.5c @ 8M",
-		SharedLat: "52.5c @ 8 MiB (larger L2!)",
+		SharedSub:  "17.2c @ 128K · 29.0c @ 4M · 52.5c @ 8M",
+		SharedLat:  "52.5c @ 8 MiB (larger L2!)",
 		SharedNote: "Perf cluster trades a smaller 64 KiB L1d for a larger 8–12 MiB shared L2 (52.5c @ 8 MiB vs Prime's 303c cliff). 5 cores (cpu0–cpu4) run NEON-3D workers while cpu5 stays free for Hyprland/OS (-j 17).",
-		SharedY: 236, SharedH: 52,
+		SharedY:    236, SharedH: 52,
 	}
 	c1 := topoClusterSpec{
 		ID: "ory_c1", Name: "CLUSTER 1 · 6× PRIME (4.45 GHz)", Badge: "256K L1d (4×!) · 4–6 MiB L2",
 		X: 404, Y: 44, W: 352, H: 256,
 		SharedID: "ory_l2_c1", SharedName: "CLUSTER 1 SHARED L2 · 4–6 MiB + SME",
-		SharedSub: "18.3c @ 1M · 30.2c @ 4M · 96 NEON FP32/c",
-		SharedLat: "3.26c @ 256K L1d · 30.2c @ 4M",
+		SharedSub:  "18.3c @ 1M · 30.2c @ 4M · 96 NEON FP32/c",
+		SharedLat:  "3.26c @ 256K L1d · 30.2c @ 4M",
 		SharedNote: "Primary 6-core Prime cluster: each core has 256 KiB L1d (4× Perf & 4× N1X!) hitting in 3.26 cycles — fitting our entire 256×256 Morton floor LUT + active 64×64 V-Buffer tile inside L1d! Shared SME unit intentionally skipped (6× slower than 6-core NEON).",
-		SharedY: 236, SharedH: 52,
+		SharedY:    236, SharedH: 52,
 	}
 	c2 := topoClusterSpec{
 		ID: "ory_c2", Name: "CLUSTER 2 · 6× PRIME (4.45 GHz)", Badge: "256K L1d (4×!) · 4–6 MiB L2",
 		X: 784, Y: 44, W: 352, H: 256,
 		SharedID: "ory_l2_c2", SharedName: "CLUSTER 2 SHARED L2 · 4–6 MiB + SME",
-		SharedSub: "18.3c @ 1M · 30.2c @ 4M · 96 NEON FP32/c",
-		SharedLat: "3.26c @ 256K L1d · 36.8% PMU share",
+		SharedSub:  "18.3c @ 1M · 30.2c @ 4M · 96 NEON FP32/c",
+		SharedLat:  "3.26c @ 256K L1d · 36.8% PMU share",
 		SharedNote: "Second 6-core Prime cluster mirroring Cluster 1 (36.8% of total 18-core PMU cycles vs Cluster 1's 37.3%). Absorbs shadow-heavy lower screen bands with cluster-sticky spatial locality.",
-		SharedY: 236, SharedH: 52,
+		SharedY:    236, SharedH: 52,
 	}
 
 	var cores []topoCoreSpec
@@ -276,7 +269,7 @@ func buildOryonTopologySpec() topoChipSpec {
 			Tier: tier, ClusterIdx: 0,
 			X: 40 + float64(col)*110, Y: 82 + float64(row)*76, W: 100, H: 66,
 			Clock: "3.61 GHz", Pipes: "4 ALU (0.75c fold) · 2×128b SIMD · 1× MUL",
-			Caches: "64 KiB L1d (3.00–3.16c, 31.7 B/c) + 8–12 MiB Shared L2 (52.5c @ 8M)",
+			Caches:     "64 KiB L1d (3.00–3.16c, 31.7 B/c) + 8–12 MiB Shared L2 (52.5c @ 8M)",
 			EngineRole: role,
 			ActiveGeom: active, ActiveP4: active, ActiveP720: active, ActiveP4K: active,
 		})
@@ -296,7 +289,7 @@ func buildOryonTopologySpec() topoChipSpec {
 				Tier: "big", ClusterIdx: cl,
 				X: baseX + float64(col)*110, Y: 82 + float64(row)*76, W: 100, H: 66,
 				Clock: "4.45 GHz", Pipes: "6 ALU (0.89c fold) · 4×128b SIMD · 2× MUL",
-				Caches: "256 KiB L1d (3.00–3.26c, 60.9 B/c!) + 4–6 MiB Cluster L2 (18.3–30.2c)",
+				Caches:     "256 KiB L1d (3.00–3.26c, 60.9 B/c!) + 4–6 MiB Cluster L2 (18.3–30.2c)",
 				EngineRole: fmt.Sprintf("Prime worker cpu%d (Cluster %d · 6.21%% avg PMU share): 256 KiB L1d keeps entire 256×256 floor LUT + V-Buffer hot; 1.0/c IEEE FDIV.4S & 32 FP16/c.", cpu, cl),
 				ActiveGeom: true, ActiveP4: true, ActiveP720: true, ActiveP4K: true,
 			})
@@ -304,17 +297,16 @@ func buildOryonTopologySpec() topoChipSpec {
 	}
 
 	return topoChipSpec{
-		Key:       "oryon",
-		Eyebrow:   "INTERACTIVE SILICON DIE TOPOLOGY · CORES, CACHES & 3-CLUSTER FABRIC",
-		Title:     "Explore Qualcomm Oryon 18-Core: 12 Prime (256K L1d) + 6 Perf & Cluster L2 Hierarchy",
-		Lead:      "Click any Prime or Perf core, shared cluster L2, coherent interconnect, or DRAM controller to inspect hardware PMU measurements — switch to 'Compare Two Cores' to contrast intra-cluster vs cross-cluster snoop & asymmetry, or toggle 'Engine Phase Overlay' to inspect -j 17 worker residency.",
-		Caption:   "QUALCOMM ORYON 18-CORE DIE MAP · 12 PRIME (256K L1d, 4.45 GHz) + 6 PERF (64K L1d, 3.61 GHz) · CLICK ANY ELEMENT",
-		AriaLabel: "Interactive Qualcomm Oryon 18-Core CPU, Cache, and 3-Cluster Topology Graph",
-		Clusters:  []topoClusterSpec{c0, c1, c2},
-		Cores:     cores,
+		Key:        "oryon",
+		Title:      "Explore Qualcomm Oryon 18-Core: 12 Prime (256K L1d) + 6 Perf & Cluster L2 Hierarchy",
+		Lead:       "Click any Prime or Perf core, shared cluster L2, coherent interconnect, or DRAM controller to inspect hardware PMU measurements — switch to 'Compare Two Cores' to contrast intra-cluster vs cross-cluster snoop & asymmetry, or toggle 'Engine Phase Overlay' to inspect -j 17 worker residency.",
+		Caption:    "QUALCOMM ORYON 18-CORE DIE MAP · 12 PRIME (256K L1d, 4.45 GHz) + 6 PERF (64K L1d, 3.61 GHz) · CLICK ANY ELEMENT",
+		AriaLabel:  "Interactive Qualcomm Oryon 18-Core CPU, Cache, and 3-Cluster Topology Graph",
+		Clusters:   []topoClusterSpec{c0, c1, c2},
+		Cores:      cores,
 		FabricName: "3-CLUSTER COHERENT INTERCONNECT & 64-BIT TICKET BARRIER",
 		FabricSub:  "Identical 54 HWCAP EL0 ISA across all 18 cores · 18.3c uncontended LSE LDADDAL · 3.00c FEAT_LRCPC3 LDAPR",
-		FabricNote: "Cluster-sticky tile scheduling keeps adjacent 64×64 screen bands inside the same 6-core L2 cluster. Packing (epoch|phase|total) into one 64-bit atomic ticket word eliminated preemption deadlocks (0/93 stress hangs) and collapsed barrier wait to 2.55% at 4K!",
+		FabricNote: "Cluster-sticky tile scheduling keeps adjacent 64×64 screen bands inside the same 6-core L2 cluster. Packing (phase|total|epoch) into one 64-bit ST_EPOCH job word with CASAL work-stealing on ST_TICKET eliminated preemption deadlocks (0/93 stress hangs) and collapsed barrier wait to 2.55% at 4K!",
 		DramName:   "SYSTEM CACHE & HIGH-BANDWIDTH LPDDR5X DRAM",
 		DramSub:    "Prime L1d Load: 60.9 B/c · L2 DC ZVA: 216.5 GB/s (51.9 B/c) · DRAM DC ZVA: 156 GB/s · STNP Q: 93.8 GB/s",
 		DramNote:   "DC ZVA zero-allocation line clears beat STP Q by 1.99×–2.84× in L2/DRAM, while STNP Q streaming stores preserve L2-hot textures during 4K Phase 7 framebuffer writes (+25% combined throughput).",
@@ -337,6 +329,33 @@ func buildOryonTopologySpec() topoChipSpec {
 				true
 		},
 	}
+}
+
+// phaseColor is the colour of the cores that work in a phase: the phase's own, as
+// in the flamegraph, or none for "all", where each core keeps its type's colour.
+func phaseColor(phase string) string {
+	switch phase {
+	case "geom":
+		return "var(--n3d-phase-geom)"
+	case "p4":
+		return "var(--n3d-phase-shading)"
+	case "post720", "post4k":
+		return "var(--n3d-phase-postfx)"
+	}
+	return ""
+}
+
+// phaseReadout counts the cores that work in a phase. A phase that uses every
+// worker looks like the one before it, so the map says so in words.
+func phaseReadout(spec topoChipSpec, phase string) string {
+	names := map[string]string{"all": "All phases", "geom": "P1–P3 Geom", "p4": "P4 Shading", "post720": "Post-FX 720p", "post4k": "Post-FX 4K"}
+	active := 0
+	for _, c := range spec.Cores {
+		if coreActiveInPhase(c, phase) {
+			active++
+		}
+	}
+	return fmt.Sprintf("%s: %d of %d cores active", names[phase], active, len(spec.Cores))
 }
 
 func coreActiveInPhase(c topoCoreSpec, phase string) bool {
@@ -490,6 +509,7 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 	controls := h.Div(
 		flameControlsStyle.Sheet(),
 		kit.Segmented(ctx, kit.SegmentedOpts{
+			Wrap: true, Joined: true,
 			Common: kit.Common{ID: "topo-mode-" + spec.Key, Size: kit.SizeSm},
 			Label:  kit.Lit("Topology Interaction Mode"),
 			Value:  modeSig,
@@ -507,6 +527,7 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 			},
 		}),
 		kit.Segmented(ctx, kit.SegmentedOpts{
+			Wrap: true, Joined: true,
 			Common: kit.Common{ID: "topo-phase-" + spec.Key, Size: kit.SizeSm},
 			Label:  kit.Lit("Active NEON-3D Phase Highlight"),
 			Value:  phaseSig,
@@ -534,8 +555,7 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 	)
 
 	// Full <svg> inside h.ForValues guarantees proper SVG XML namespace on every reactive state change.
-	topoSVG := h.Div(
-		infographicBoxStyle.Sheet(),
+	topoSVG := frame(spec.AriaLabel,
 		h.ForValues(viewModelList, func(_ context.Context, vm topoViewModel) h.Node {
 			items := []h.Item{
 				svgFullStyle.Sheet(),
@@ -547,9 +567,21 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 					h.Attr("y", "26"),
 					h.Attr("fill", "var(--fw-muted)"),
 					h.Attr("font-size", "11.5"),
-					h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+					h.Attr("font-family", "var(--fw-font-code)"),
 					h.T(vm.Spec.Caption),
 				),
+			}
+			if vm.Mode == "phase" {
+				items = append(items, h.Elem("text",
+					h.Attr("x", "1136"),
+					h.Attr("y", "26"),
+					h.Attr("fill", "var(--fw-fg)"),
+					h.Attr("font-size", "13"),
+					h.Attr("font-weight", svgBold),
+					h.Attr("font-family", "var(--fw-font-body)"),
+					h.Attr("text-anchor", "end"),
+					h.T(phaseReadout(vm.Spec, vm.Phase)),
+				))
 			}
 
 			// 1. Cluster enclosures & shared L2/L3 cache slabs
@@ -559,7 +591,7 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 				clStroke := "var(--fw-border)"
 				clStrokeW := "1.5"
 				if vm.SelectedID == clID || vm.SelectedID == shID {
-					clStroke = "#f59e0b"
+					clStroke = "var(--fw-fg)"
 					clStrokeW = "2.5"
 				}
 				items = append(items, h.G(
@@ -578,8 +610,8 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 						h.Attr("y", fmt.Sprintf("%.1f", cl.Y+22)),
 						h.Attr("fill", "var(--fw-fg)"),
 						h.Attr("font-size", "12"),
-						h.Attr("font-weight", "700"),
-						h.Attr("font-family", "var(--fw-font-body, sans-serif)"),
+						h.Attr("font-weight", svgBold),
+						h.Attr("font-family", "var(--fw-font-body)"),
 						h.T(cl.Name),
 					),
 					h.Elem("text",
@@ -587,14 +619,14 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 						h.Attr("y", fmt.Sprintf("%.1f", cl.Y+22)),
 						h.Attr("fill", "var(--fw-amber)"),
 						h.Attr("font-size", "10.5"),
-						h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+						h.Attr("font-family", "var(--fw-font-body)"),
 						h.Attr("text-anchor", "end"),
 						h.T(cl.Badge),
 					),
 				))
 
 				// Clickable Shared L2/L3 Slab inside cluster
-				shStroke := "#d97706"
+				shStroke := "var(--n3d-mem-cache)"
 				shStrokeW := "1.5"
 				if vm.SelectedID == shID {
 					shStroke = "var(--fw-fg)"
@@ -602,7 +634,7 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 				}
 				sharedIDCopy := shID
 				items = append(items, h.G(
-					topoClickStyle.Sheet(),
+					clickableStyle.Sheet(),
 					h.Click(func() {
 						modeSig.Set("inspect")
 						selectedSig.Set(sharedIDCopy)
@@ -614,7 +646,7 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 						h.Attr("width", fmt.Sprintf("%.1f", cl.W-28)),
 						h.Attr("height", fmt.Sprintf("%.1f", cl.SharedH)),
 						h.Attr("rx", "6"),
-						h.Attr("fill", "rgba(217,119,6,0.22)"),
+						h.Attr("fill", "var(--n3d-fill-amber)"),
 						h.Attr("stroke", shStroke),
 						h.Attr("stroke-width", shStrokeW),
 					),
@@ -624,8 +656,8 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 						h.Attr("y", fmt.Sprintf("%.1f", cl.SharedY+22)),
 						h.Attr("fill", "var(--fw-fg)"),
 						h.Attr("font-size", "11.5"),
-						h.Attr("font-weight", "700"),
-						h.Attr("font-family", "var(--fw-font-body, sans-serif)"),
+						h.Attr("font-weight", svgBold),
+						h.Attr("font-family", "var(--fw-font-body)"),
 						h.Attr("text-anchor", "middle"),
 						h.T(cl.SharedName),
 					),
@@ -635,7 +667,7 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 						h.Attr("y", fmt.Sprintf("%.1f", cl.SharedY+40)),
 						h.Attr("fill", "var(--fw-muted)"),
 						h.Attr("font-size", "10"),
-						h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+						h.Attr("font-family", "var(--fw-font-body)"),
 						h.Attr("text-anchor", "middle"),
 						h.T(cl.SharedSub),
 					),
@@ -648,21 +680,21 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 					h.Attr("y1", fmt.Sprintf("%.1f", cl.Y+cl.H)),
 					h.Attr("x2", fmt.Sprintf("%.1f", cx)),
 					h.Attr("y2", "324"),
-					h.Attr("stroke", "#d97706"),
+					h.Attr("stroke", "var(--n3d-mem-cache)"),
 					h.Attr("stroke-width", "2.5"),
 					h.Attr("stroke-dasharray", "4 3"),
 				))
 			}
 
 			// 2. Clickable Coherent Inter-Cluster Fabric bar
-			fabStroke := "#dc2626"
+			fabStroke := "var(--n3d-mem-fabric)"
 			fabStrokeW := "1.5"
 			if vm.SelectedID == "fabric" {
 				fabStroke = "var(--fw-fg)"
 				fabStrokeW = "2.5"
 			}
 			items = append(items, h.G(
-				topoClickStyle.Sheet(),
+				clickableStyle.Sheet(),
 				h.Click(func() {
 					modeSig.Set("inspect")
 					selectedSig.Set("fabric")
@@ -670,20 +702,20 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 				h.Elem("title", h.T(vm.Spec.FabricName+"\n"+vm.Spec.FabricSub+"\nClick to inspect fabric")),
 				h.SVGRect(
 					h.Attr("x", "24"), h.Attr("y", "324"), h.Attr("width", "1112"), h.Attr("height", "44"), h.Attr("rx", "7"),
-					h.Attr("fill", "rgba(220,38,38,0.16)"), h.Attr("stroke", fabStroke), h.Attr("stroke-width", fabStrokeW),
+					h.Attr("fill", "var(--n3d-fill-rose)"), h.Attr("stroke", fabStroke), h.Attr("stroke-width", fabStrokeW),
 				),
 				h.Elem("text",
 					flameLabelNoSelStyle.Sheet(),
 					h.Attr("x", "580"), h.Attr("y", "343"), h.Attr("fill", "var(--fw-fg)"),
-					h.Attr("font-size", "11.5"), h.Attr("font-weight", "700"), h.Attr("text-anchor", "middle"),
-					h.Attr("font-family", "var(--fw-font-body, sans-serif)"),
+					h.Attr("font-size", "11.5"), h.Attr("font-weight", svgBold), h.Attr("text-anchor", "middle"),
+					h.Attr("font-family", "var(--fw-font-body)"),
 					h.T(vm.Spec.FabricName),
 				),
 				h.Elem("text",
 					flameLabelNoSelStyle.Sheet(),
 					h.Attr("x", "580"), h.Attr("y", "359"), h.Attr("fill", "var(--fw-muted)"),
 					h.Attr("font-size", "10"), h.Attr("text-anchor", "middle"),
-					h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+					h.Attr("font-family", "var(--fw-font-body)"),
 					h.T(vm.Spec.FabricSub),
 				),
 			))
@@ -691,18 +723,18 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 			// Connector down to Unified DRAM bar
 			items = append(items, h.Line(
 				h.Attr("x1", "580"), h.Attr("y1", "368"), h.Attr("x2", "580"), h.Attr("y2", "384"),
-				h.Attr("stroke", "#7c3aed"), h.Attr("stroke-width", "2.5"),
+				h.Attr("stroke", "var(--n3d-mem-dram)"), h.Attr("stroke-width", "2.5"),
 			))
 
 			// 3. Clickable Unified DRAM Controller bar
-			dramStroke := "#7c3aed"
+			dramStroke := "var(--n3d-mem-dram)"
 			dramStrokeW := "1.5"
 			if vm.SelectedID == "dram" {
 				dramStroke = "var(--fw-fg)"
 				dramStrokeW = "2.5"
 			}
 			items = append(items, h.G(
-				topoClickStyle.Sheet(),
+				clickableStyle.Sheet(),
 				h.Click(func() {
 					modeSig.Set("inspect")
 					selectedSig.Set("dram")
@@ -710,31 +742,34 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 				h.Elem("title", h.T(vm.Spec.DramName+"\n"+vm.Spec.DramSub+"\nClick to inspect memory bandwidth")),
 				h.SVGRect(
 					h.Attr("x", "24"), h.Attr("y", "384"), h.Attr("width", "1112"), h.Attr("height", "46"), h.Attr("rx", "7"),
-					h.Attr("fill", "rgba(124,58,237,0.16)"), h.Attr("stroke", dramStroke), h.Attr("stroke-width", dramStrokeW),
+					h.Attr("fill", "var(--n3d-fill-violet)"), h.Attr("stroke", dramStroke), h.Attr("stroke-width", dramStrokeW),
 				),
 				h.Elem("text",
 					flameLabelNoSelStyle.Sheet(),
 					h.Attr("x", "580"), h.Attr("y", "403"), h.Attr("fill", "var(--fw-fg)"),
-					h.Attr("font-size", "11.5"), h.Attr("font-weight", "700"), h.Attr("text-anchor", "middle"),
-					h.Attr("font-family", "var(--fw-font-body, sans-serif)"),
+					h.Attr("font-size", "11.5"), h.Attr("font-weight", svgBold), h.Attr("text-anchor", "middle"),
+					h.Attr("font-family", "var(--fw-font-body)"),
 					h.T(vm.Spec.DramName),
 				),
 				h.Elem("text",
 					flameLabelNoSelStyle.Sheet(),
 					h.Attr("x", "580"), h.Attr("y", "420"), h.Attr("fill", "var(--fw-muted)"),
 					h.Attr("font-size", "10"), h.Attr("text-anchor", "middle"),
-					h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+					h.Attr("font-family", "var(--fw-font-body)"),
 					h.T(vm.Spec.DramSub),
 				),
 			))
 
 			// 4. Clickable Individual CPU Core Tiles
 			for _, c := range vm.Spec.Cores {
-				fill := "#2563eb"
+				fill := "var(--n3d-core-big)"
 				if c.Tier == "small" {
-					fill = "#0d9488"
+					fill = "var(--n3d-core-small)"
 				} else if c.Tier == "os" {
-					fill = "#475569"
+					fill = "var(--n3d-core-os)"
+				}
+				if color := phaseColor(vm.Phase); vm.Mode == "phase" && color != "" && coreActiveInPhase(c, vm.Phase) {
+					fill = color
 				}
 
 				opacity := "1"
@@ -746,15 +781,15 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 
 				stroke := "var(--fw-bg)"
 				strokeW := "1.5"
-				if (vm.Mode == "inspect" && vm.SelectedID == c.ID) ||
+				if (vm.Mode != "hop" && vm.SelectedID == c.ID) ||
 					(vm.Mode == "hop" && (vm.HopSrcID == c.ID || vm.HopDstID == c.ID)) {
-					stroke = "#fbbf24"
+					stroke = "var(--fw-fg)"
 					strokeW = "3"
 				}
 
 				coreID := c.ID
 				items = append(items, h.G(
-					topoClickStyle.Sheet(),
+					clickableStyle.Sheet(),
 					h.Attr("opacity", opacity),
 					h.Attr("data-topo-core", coreID),
 					h.Click(func() {
@@ -786,21 +821,21 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 						flameLabelNoSelStyle.Sheet(),
 						h.Attr("x", fmt.Sprintf("%.1f", c.X+c.W/2)),
 						h.Attr("y", fmt.Sprintf("%.1f", c.Y+27)),
-						h.Attr("fill", "#ffffff"),
+						h.Attr("fill", "var(--n3d-ink)"),
 						h.Attr("font-size", "11.5"),
-						h.Attr("font-weight", "700"),
+						h.Attr("font-weight", svgBold),
 						h.Attr("text-anchor", "middle"),
-						h.Attr("font-family", "var(--fw-font-body, sans-serif)"),
+						h.Attr("font-family", "var(--fw-font-body)"),
 						h.T(c.Label),
 					),
 					h.Elem("text",
 						flameLabelNoSelStyle.Sheet(),
 						h.Attr("x", fmt.Sprintf("%.1f", c.X+c.W/2)),
 						h.Attr("y", fmt.Sprintf("%.1f", c.Y+48)),
-						h.Attr("fill", "rgba(255,255,255,0.88)"),
+						h.Attr("fill", "var(--n3d-ink)"),
 						h.Attr("font-size", "9.5"),
 						h.Attr("text-anchor", "middle"),
-						h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+						h.Attr("font-family", "var(--fw-font-body)"),
 						h.T(c.SubLabel),
 					),
 				))
@@ -817,9 +852,9 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 				if cy < 48 {
 					cy = 48
 				}
-				arcColor := "#10b981"
+				arcColor := "var(--fw-emerald)"
 				if vm.HopCross {
-					arcColor = "#ef4444"
+					arcColor = "var(--fw-rose)"
 				}
 				pathD := fmt.Sprintf("M %.1f %.1f Q %.1f %.1f %.1f %.1f", x1, y1, mx, cy, x2, y2)
 				badgeY := (y1+y2)/4 + cy/2
@@ -832,8 +867,8 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 						h.Attr("stroke-width", "3.5"),
 						h.Attr("stroke-dasharray", "6 4"),
 					),
-					h.Elem("circle", h.Attr("cx", fmt.Sprintf("%.1f", x1)), h.Attr("cy", fmt.Sprintf("%.1f", y1)), h.Attr("r", "6"), h.Attr("fill", "#fbbf24"), h.Attr("stroke", "#000000"), h.Attr("stroke-width", "1.5")),
-					h.Elem("circle", h.Attr("cx", fmt.Sprintf("%.1f", x2)), h.Attr("cy", fmt.Sprintf("%.1f", y2)), h.Attr("r", "6"), h.Attr("fill", "#fbbf24"), h.Attr("stroke", "#000000"), h.Attr("stroke-width", "1.5")),
+					h.Elem("circle", h.Attr("cx", fmt.Sprintf("%.1f", x1)), h.Attr("cy", fmt.Sprintf("%.1f", y1)), h.Attr("r", "6"), h.Attr("fill", "var(--fw-yellow)"), h.Attr("stroke", "var(--fw-yellow-ink)"), h.Attr("stroke-width", "1.5")),
+					h.Elem("circle", h.Attr("cx", fmt.Sprintf("%.1f", x2)), h.Attr("cy", fmt.Sprintf("%.1f", y2)), h.Attr("r", "6"), h.Attr("fill", "var(--fw-yellow)"), h.Attr("stroke", "var(--fw-yellow-ink)"), h.Attr("stroke-width", "1.5")),
 					h.SVGRect(
 						h.Attr("x", fmt.Sprintf("%.1f", mx-76)),
 						h.Attr("y", fmt.Sprintf("%.1f", badgeY-15)),
@@ -847,11 +882,11 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 					h.Elem("text",
 						h.Attr("x", fmt.Sprintf("%.1f", mx)),
 						h.Attr("y", fmt.Sprintf("%.1f", badgeY+4)),
-						h.Attr("fill", "#ffffff"),
+						h.Attr("fill", "var(--n3d-ink)"),
 						h.Attr("font-size", "11.5"),
-						h.Attr("font-weight", "700"),
+						h.Attr("font-weight", svgBold),
 						h.Attr("text-anchor", "middle"),
-						h.Attr("font-family", "var(--fw-font-mono, monospace)"),
+						h.Attr("font-family", "var(--fw-font-body)"),
 						h.T(vm.HopLabel),
 					),
 				))
@@ -900,7 +935,6 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit(spec.Eyebrow),
 						Title:        kit.Lit(spec.Title),
 						Lead:         kit.Lit(spec.Lead),
 						HeadingLevel: 2,

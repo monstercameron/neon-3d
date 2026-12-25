@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/monstercameron/GoWebFrameWerks/css"
 	"github.com/monstercameron/GoWebFrameWerks/h"
 	"github.com/monstercameron/GoWebFrameWerks/router"
 	"github.com/monstercameron/GoWebFrameWerks/rx"
@@ -16,41 +15,21 @@ import (
 )
 
 var (
-	heatmapWrapStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"overflow-x: auto; border: 1px solid var(--fw-border); border-radius: var(--fw-radius-md); padding: var(--fw-space-3); background: var(--fw-surface)",
-		))
-	}}
-	heatmapTableStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"border-collapse: collapse; width: 100%; font-family: var(--fw-font-mono); font-size: 11px; text-align: center; white-space: nowrap",
-		))
-	}}
-	heatmapHeadStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"padding: 4px 5px; font-weight: 700; color: var(--fw-muted); border-bottom: 1px solid var(--fw-border)",
-		))
-	}}
-	heatmapCellBase = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls(
-			"padding: 3px 4px; border: 1px solid rgba(128,128,128,0.16); font-variant-numeric: tabular-nums",
-		))
-	}}
-	heatmapSelf = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("background: rgba(128,128,128,0.12); color: var(--fw-muted)"))
-	}}
-	heatmapFast = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("background: rgba(16,185,129,0.28); color: var(--fw-fg)"))
-	}}
-	heatmapMed = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("background: rgba(56,189,248,0.24); color: var(--fw-fg)"))
-	}}
-	heatmapWarm = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("background: rgba(245,158,11,0.24); color: var(--fw-fg)"))
-	}}
-	heatmapCross = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Decls("background: rgba(239,68,68,0.26); color: var(--fw-fg)"))
-	}}
+	heatmapTableStyle = sheet("border-collapse: collapse; width: 100%; min-width: var(--fw-size-calendar-fluid); font-size: var(--fw-text-xs); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap")
+	heatmapHeadStyle  = sheet("padding: var(--fw-space-2xs); font-weight: var(--fw-weight-semibold); color: var(--fw-muted)")
+	// The row names stay in view while the matrix scrolls under them.
+	heatmapRowStyle = sheet("position: sticky; inset-inline-start: 0; padding: var(--fw-space-2xs) var(--fw-space-xs); text-align: start; font-weight: var(--fw-weight-semibold); color: var(--fw-muted); background: var(--fw-surface)")
+	heatmapCellBase = sheet("padding: var(--fw-space-2xs); border: var(--fw-line-subtle)")
+	heatmapSelf     = sheet("background: var(--fw-surface-alt); color: var(--fw-muted)")
+	heatmapFast     = sheet("background: var(--n3d-heat-fast); color: var(--fw-fg)")
+	heatmapMed      = sheet("background: var(--n3d-heat-medium); color: var(--fw-fg)")
+	heatmapWarm     = sheet("background: var(--n3d-heat-warm); color: var(--fw-fg)")
+	heatmapCross    = sheet("background: var(--n3d-heat-cross); color: var(--fw-fg)")
+
+	heatSwatchFast  = swatch("--n3d-heat-fast")
+	heatSwatchMed   = swatch("--n3d-heat-medium")
+	heatSwatchWarm  = swatch("--n3d-heat-warm")
+	heatSwatchCross = swatch("--n3d-heat-cross")
 )
 
 func n1xUarchPage(ctx context.Context, rc *router.Context) h.Node {
@@ -64,7 +43,7 @@ func n1xUarchPage(ctx context.Context, rc *router.Context) h.Node {
 		Fit: widgets.FitWide,
 		Body: func(ctx context.Context) h.Node {
 			return widgets.Stack(ctx, widgets.StackOpts{
-				Gap: widgets.GapXL,
+				Gap: widgets.GapNone,
 				Items: []func(context.Context) h.Node{
 					n1xHeaderSection,
 					n1xStatStrip,
@@ -88,11 +67,11 @@ func n1xUarchPage(ctx context.Context, rc *router.Context) h.Node {
 
 func n1xHeaderSection(ctx context.Context) h.Node {
 	return h.Section(
-		sectionPadStyle.Sheet(),
+		pageTopStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-			Eyebrow:      kit.Lit("SILICON MICROARCHITECTURE EXPLORATION · WINDOWS 11 ARM64 NATIVE · CNTVCT_EL0 1.000 GHZ"),
+			Eyebrow:      kit.Lit("Measured on native Windows 11 ARM64 with CNTVCT_EL0 at 1.000 GHz"),
 			Title:        kit.Lit("NVIDIA RTX Spark N1X 20-Core (10× X925 + 10× A725) uArch, Flamegraph & ISA Matrix"),
-			Lead:         kit.Lit("Every instruction latency, cache cliff, 20x20 inter-cluster hop, hot-path replacement (Tasks B–H), and 288,520-sample PC flamegraph below was measured directly on bare N1X silicon via 1.000 GHz CNTVCT_EL0 and Win32 thread pinning — driving the parameterized --target n1x meta-emitter (neon3d_n1x.hex: +67.7% 360p, +51.5% 720p, +47.6% 4K UHD at 62 FPS while keeping Oryon's hex at 0-byte diff)."),
+			Lead:         kit.Lit("Every instruction latency, cache cliff, 20x20 inter-cluster hop, hot-path replacement (Tasks B–H), real-silicon superoptimizer search, and 288,520-sample PC flamegraph below was measured directly on bare N1X silicon via 1.000 GHz CNTVCT_EL0 and Win32 thread pinning — driving the parameterized --target n1x meta-emitter (neon3d_n1x.hex: +77.4% 360p, +64.4% 720p at 393 FPS, +59.5% 4K UHD at 67 FPS / 72.5 peak while keeping Oryon's hex at 0-byte diff)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "n1x-to-oryon", Label: kit.Lit("Compare Qualcomm Oryon uArch"), Href: "/uarch", Variant: kit.Primary},
@@ -100,20 +79,16 @@ func n1xHeaderSection(ctx context.Context) h.Node {
 				{ID: "n1x-to-home", Label: kit.Lit("Back to Thesis & Precedence"), Href: "/", Variant: kit.Outline},
 			},
 		}),
+		tileField(8),
 	)
 }
 
 func n1xStatStrip(ctx context.Context) h.Node {
-	return widgets.StatGrid(ctx, widgets.StatGridOpts{
-		Label:   kit.Lit("NVIDIA RTX Spark N1X silicon highlights"),
-		Columns: 4,
-		Strip:   true,
-		Items: []widgets.StatItem{
-			{Kind: kit.Lit("TOPOLOGY"), Label: kit.Lit("10× X925 + 10× A725"), Value: kit.Lit("3.61 / 2.80"), Unit: kit.Lit("GHz"), Note: kit.Lit("3x SIMD width gap · 768 vs 224 ROB · 51.5 MiB total cache")},
-			{Kind: kit.Lit("ASYMMETRIC L3"), Label: kit.Lit("Cluster 0 vs Cluster 1 L3"), Value: kit.Lit("8 vs 16"), Unit: kit.Lit("MiB"), Note: kit.Lit("C1 beats C0 by +18% FPS · 71.6 ns intra vs 220.1 ns cross-hop")},
-			{Kind: kit.Lit("BANDWIDTH"), Label: kit.Lit("DRAM Read & L1 DC ZVA"), Value: kit.Lit("91.7 / 210.5"), Unit: kit.Lit("GB/s"), Note: kit.Lit("49.2 GB/s 1-cluster cap · 64 B/c X925 L1d load width")},
-			{Kind: kit.Lit("N1X META-EMITTER"), Label: kit.Lit("Waves 1–9 Speedup (-j 20)"), Value: kit.Lit("362 / 62"), Unit: kit.Lit("FPS 720p/4K"), Note: kit.Lit("+51.5% 720p · +47.6% 4K (>60 FPS!) · 503 FPS Soldier")},
-		},
+	return statStrip(ctx, "NVIDIA RTX Spark N1X silicon highlights", []widgets.StatItem{
+		{Kind: kit.Lit("Topology"), Label: kit.Lit("10× X925 + 10× A725"), Value: kit.Lit("3.61 / 2.80"), Unit: kit.Lit("GHz"), Note: kit.Lit("3x SIMD width gap · 768 vs 224 ROB · 51.5 MiB total cache")},
+		{Kind: kit.Lit("Asymmetric L3"), Label: kit.Lit("Cluster 0 vs Cluster 1 L3"), Value: kit.Lit("8 vs 16"), Unit: kit.Lit("MiB"), Note: kit.Lit("C1 beats C0 by +18% FPS · 71.6 ns intra vs 220.1 ns cross-hop")},
+		{Kind: kit.Lit("Bandwidth"), Label: kit.Lit("DRAM Read & L1 DC ZVA"), Value: kit.Lit("91.7 / 210.5"), Unit: kit.Lit("GB/s"), Note: kit.Lit("49.2 GB/s 1-cluster cap · 64 B/c X925 L1d load width")},
+		{Kind: kit.Lit("N1X meta-emitter"), Label: kit.Lit("Waves 1–11 Speedup (-j 20)"), Value: kit.Lit("393 / 67"), Unit: kit.Lit("FPS 720p/4K"), Note: kit.Lit("+64.4% 720p · +59.5% 4K (72.5 pk!) · 550 FPS Soldier · 126.5 KiB PE")},
 	})
 }
 
@@ -125,7 +100,6 @@ func n1xAsymmetryAndCacheSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("02 · CORE ASYMMETRY, ROB, TLB & ASYMMETRIC L3 HIERARCHY"),
 						Title:        kit.Lit("3× SIMD Asymmetry (X925 vs A725) & Asymmetric 8 MiB / 16 MiB Dual-Cluster L3"),
 						Lead:         kit.Lit("Cortex-X925 triples Cortex-A725's NEON/SVE2 width (6× vs 2× 128-bit pipes, 24 vs 8 FP32/c, 48 vs 16 FP16/c) and OoO ROB (~768 vs ~224 entries). Even more surprising: Cluster 1 (cpu10–19) carries 2× the shared L3 cache of Cluster 0 (16 MiB vs 8 MiB)."),
 						HeadingLevel: 2,
@@ -133,9 +107,9 @@ func n1xAsymmetryAndCacheSection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Stack(ctx, widgets.StackOpts{
-						Grid:    true,
-						Columns: 2,
-						Gap:     widgets.GapLG,
+						Grid:       true,
+						Responsive: chartPair,
+						Gap:        widgets.GapLG,
 						Items: []func(context.Context) h.Node{
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
@@ -175,9 +149,9 @@ func n1xAsymmetryAndCacheSection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Stack(ctx, widgets.StackOpts{
-						Grid:    true,
-						Columns: 2,
-						Gap:     widgets.GapLG,
+						Grid:       true,
+						Responsive: chartPair,
+						Gap:        widgets.GapLG,
 						Items: []func(context.Context) h.Node{
 							func(ctx context.Context) h.Node {
 								return charts.Line(ctx, charts.LineOpts{
@@ -224,9 +198,10 @@ func n1xAsymmetryAndCacheSection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Callout(ctx, widgets.CalloutOpts{
-						Tone:  widgets.ToneSuccess,
-						Title: kit.Lit("Why Asymmetric 16 MiB Cluster 1 Changed Our Thread Scheduler"),
-						Text:  kit.Lit("At 16 MiB, X925 on Cluster 1 hits L3 in 7.22 ns (26.1 cycles), whereas Cluster 0 is already spilling to DRAM past 8 MiB — giving Cluster 1 an immediate +18.0% FPS advantage (190 vs 161 FPS). Pinning tid 0..4 to C1 X925 keeps P1–P3 geometry, shadow maps, and hot textures resident in the 16 MiB L3."),
+						Variant: widgets.CalloutTint,
+						Tone:    widgets.ToneSuccess,
+						Title:   kit.Lit("Why Asymmetric 16 MiB Cluster 1 Changed Our Thread Scheduler"),
+						Body:    calloutProse("At 16 MiB, X925 on Cluster 1 hits L3 in 7.22 ns (26.1 cycles), whereas Cluster 0 is already spilling to DRAM past 8 MiB — giving Cluster 1 an immediate +18.0% FPS advantage (190 vs 161 FPS). Pinning tid 0..4 to C1 X925 keeps P1–P3 geometry, shadow maps, and hot textures resident in the 16 MiB L3."),
 					})
 				},
 			},
@@ -242,7 +217,6 @@ func n1xBandwidthAndInterconnectSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("03 · STREAMING BANDWIDTH & 20×20 INTER-CLUSTER COHERENCY FABRIC"),
 						Title:        kit.Lit("91.7 GB/s Dual-Cluster DRAM & the 220.1 ns Inter-DSU Bounce Cliff"),
 						Lead:         kit.Lit("A single DSU cluster caps out at 49.2 GB/s DRAM read; engaging both clusters unlocks 91.7 GB/s. Meanwhile, atomic cache-line ping-pong across all 190 core pairs maps two crisp 10×10 islands separated by a 3.08× coherency wall (71.6 ns intra-X925 vs 220.1 ns C0↔C1)."),
 						HeadingLevel: 2,
@@ -263,34 +237,34 @@ func n1xBandwidthAndInterconnectSection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Stack(ctx, widgets.StackOpts{
-						Grid:    true,
-						Columns: 2,
-						Gap:     widgets.GapLG,
+						Grid:       true,
+						Responsive: chartPair,
+						Gap:        widgets.GapLG,
 						Items: []func(context.Context) h.Node{
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
-									Title:         kit.Lit("Multi-Core Aggregate DRAM Read Scaling (GB/s)"),
-									Labels:        func(*rx.Track) []kit.Text { return n1xMCBWLabels },
-									Series:        func(*rx.Track) []charts.Values { return n1xMCBWValues },
-									Horizontal:    true,
-									ShowValues:    true,
-									DataToggle:    true,
-									Legend:        charts.LegendNone,
-									ValueTitle:    kit.Lit("GB/s"),
-									FormatValue:   func(v float64) string { return fmt.Sprintf("%.1f GB/s", v) },
+									Title:       kit.Lit("Multi-Core Aggregate DRAM Read Scaling (GB/s)"),
+									Labels:      func(*rx.Track) []kit.Text { return n1xMCBWLabels },
+									Series:      func(*rx.Track) []charts.Values { return n1xMCBWValues },
+									Horizontal:  true,
+									ShowValues:  true,
+									DataToggle:  true,
+									Legend:      charts.LegendNone,
+									ValueTitle:  kit.Lit("GB/s"),
+									FormatValue: func(v float64) string { return fmt.Sprintf("%.1f GB/s", v) },
 								})
 							},
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
-									Title:         kit.Lit("Mean Cache-Line Bounce Latency by Coherency Domain (ns/hop)"),
-									Labels:        func(*rx.Track) []kit.Text { return n1xC2CSummaryLabels },
-									Series:        func(*rx.Track) []charts.Values { return n1xC2CSummaryValues },
-									Horizontal:    true,
-									ShowValues:    true,
-									DataToggle:    true,
-									Legend:        charts.LegendNone,
-									ValueTitle:    kit.Lit("ns / hop"),
-									FormatValue:   func(v float64) string { return fmt.Sprintf("%.1f ns", v) },
+									Title:       kit.Lit("Mean Cache-Line Bounce Latency by Coherency Domain (ns/hop)"),
+									Labels:      func(*rx.Track) []kit.Text { return n1xC2CSummaryLabels },
+									Series:      func(*rx.Track) []charts.Values { return n1xC2CSummaryValues },
+									Horizontal:  true,
+									ShowValues:  true,
+									DataToggle:  true,
+									Legend:      charts.LegendNone,
+									ValueTitle:  kit.Lit("ns / hop"),
+									FormatValue: func(v float64) string { return fmt.Sprintf("%.1f ns", v) },
 								})
 							},
 						},
@@ -316,42 +290,42 @@ func n1xReplacementsAndWavesSection(
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("04 · HOT-PATH ISA REPLACEMENTS (TASKS B–H) & META-EMITTER WAVES 1–9"),
-						Title:        kit.Lit("Opposite Silicon Wins vs Oryon: SVE2 Gather (3.02×), FRECPE (5.15×) & +47.6% 4K Gain (62 FPS)"),
+						Eyebrow:      kit.Lit("Hot-path replacements (tasks B–H), superoptimizer and meta-emitter waves 1–11"),
+						Title:        kit.Lit("Opposite Silicon Wins vs Oryon: SVE2 Gather (3.02×), FRECPE (5.15×) & +59.5% 4K Gain (67 FPS)"),
 						Lead:         kit.Lit("N1X flips Oryon's playbook upside down: IEEE FDIV.4S drops to 0.25/c (making FRECPE+1NR 5.15× faster and FRSQRTE+1NR 8.35× faster), while SVE2 LD1W hardware gather surges to 0.81/c (3.02× faster than scalar UMOV+LDR+INS because X925 has a single 1/c V->GPR pipe!)."),
 						HeadingLevel: 2,
 					})
 				},
 				func(ctx context.Context) h.Node {
 					return charts.Bar(ctx, charts.BarOpts{
-						Title:         kit.Lit("Measured Cortex-X925 Hot-Path Replacement Speedup (Tasks B–H · 1.0x = Baseline; AESE = 38.6x)"),
-						Labels:        func(*rx.Track) []kit.Text { return n1xTaskSpeedupLabels },
-						Series:        func(*rx.Track) []charts.Values { return n1xTaskSpeedupValues },
-						Horizontal:    true,
-						ShowValues:    true,
-						DataToggle:    true,
-						Legend:        charts.LegendNone,
-						ValueTitle:    kit.Lit("Measured X925 Speedup (x)"),
-						FormatValue:   func(v float64) string { return fmt.Sprintf("%.2fx", v) },
+						Title:       kit.Lit("Measured Cortex-X925 Hot-Path Replacement Speedup (Tasks B–H · 1.0x = Baseline; AESE = 38.6x)"),
+						Labels:      func(*rx.Track) []kit.Text { return n1xTaskSpeedupLabels },
+						Series:      func(*rx.Track) []charts.Values { return n1xTaskSpeedupValues },
+						Horizontal:  true,
+						ShowValues:  true,
+						DataToggle:  true,
+						Legend:      charts.LegendNone,
+						ValueTitle:  kit.Lit("Measured X925 Speedup (x)"),
+						FormatValue: func(v float64) string { return fmt.Sprintf("%.2fx", v) },
 					})
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.Stack(ctx, widgets.StackOpts{
-						Grid:    true,
-						Columns: 2,
-						Gap:     widgets.GapLG,
+						Grid:       true,
+						Responsive: chartPair,
+						Gap:        widgets.GapLG,
 						Items: []func(context.Context) h.Node{
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
-									Title:         kit.Lit("N1X Meta-Emitter Wave Progression (720p --fx-ultra, -j 20)"),
-									Labels:        func(*rx.Track) []kit.Text { return n1xWaveLabels },
-									Series:        func(*rx.Track) []charts.Values { return n1xWaveValues },
-									Horizontal:    true,
-									ShowValues:    true,
-									DataToggle:    true,
-									Legend:        charts.LegendNone,
-									ValueTitle:    kit.Lit("FPS"),
-									FormatValue:   func(v float64) string { return fmt.Sprintf("%.0f FPS", v) },
+									Title:       kit.Lit("N1X Meta-Emitter Wave Progression (720p --fx-ultra, -j 20)"),
+									Labels:      func(*rx.Track) []kit.Text { return n1xWaveLabels },
+									Series:      func(*rx.Track) []charts.Values { return n1xWaveValues },
+									Horizontal:  true,
+									ShowValues:  true,
+									DataToggle:  true,
+									Legend:      charts.LegendNone,
+									ValueTitle:  kit.Lit("FPS"),
+									FormatValue: func(v float64) string { return fmt.Sprintf("%.0f FPS", v) },
 								})
 							},
 							func(ctx context.Context) h.Node {
@@ -419,7 +393,6 @@ func n1xMatrixTableSection(
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("05 · FULL MEASURED 102-INSTRUCTION N1X ISA MATRIX & EL0 EXTENSION LEDGER"),
 						Title:        kit.Lit("Interactive N1X Instruction Latency, Throughput & Verdict Matrix (X925 vs A725 vs Oryon)"),
 						Lead:         kit.Lit("Filter by instruction class or adoption verdict, or search any mnemonic (e.g., FDIV, FRECPE, SVE2, LD1W, UMOV, UDOT, ST4, BDEP, PMULL, DMB)."),
 						HeadingLevel: 2,
@@ -428,6 +401,8 @@ func n1xMatrixTableSection(
 				func(ctx context.Context) h.Node {
 					return widgets.DataTable(ctx, widgets.DataTableOpts[N1XISARow]{
 						Title:      kit.Lit("NVIDIA RTX Spark N1X 102-Instruction Empirical Matrix (X925 cpu15 vs A725 cpu0 vs Oryon Prime)"),
+						PageSize:   12,
+						PageSizes:  []int{12, 24, 48},
 						Rows:       isaRowsSig,
 						Key:        func(r N1XISARow) string { return r.ID },
 						Searchable: true,
@@ -510,24 +485,25 @@ func n1xTrapsAndRegsSection(ctx context.Context) h.Node {
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.FeatureGrid(ctx, widgets.FeatureGridOpts{
-						Label:   kit.Lit("Critical N1X Silicon Traps"),
-						Columns: 3,
-						Ruled:   true,
+						Label:      kit.Lit("Critical N1X Silicon Traps"),
+						Columns:    3,
+						Responsive: widgets.ResponsiveColumns{Base: 1, MD: 1, LG: 3},
+						Ruled:      true,
 						Items: []widgets.CardOpts{
 							{
-								Eyebrow: kit.Lit("TRAP 01 · FDIV.4S / FDIV.8H"),
+								Eyebrow: kit.Lit("FDIV.4S / FDIV.8H"),
 								Title:   kit.Lit("Vector Div/Sqrt Runs at 0.25/c & 0.13/c"),
 								Tone:    widgets.ToneDanger,
 								Text:    kit.Lit("The exact opposite of Oryon: FDIV.4S/FSQRT.4S stall at 0.25/c (11c) and FDIV.8H at 0.13/c (13c). Replacing them with FRECPE/FRSQRTE + 1-NR yields 5.15x and 8.35x speedups on Cortex-X925 (even without FEAT_RPRES!)."),
 							},
 							{
-								Eyebrow: kit.Lit("TRAP 02 · SINGLE 1/c V<->GPR PIPE"),
+								Eyebrow: kit.Lit("Single 1/c V<->GPR pipe"),
 								Title:   kit.Lit("UMOV / INS / DUP (W->V) Bottleneck"),
 								Tone:    widgets.ToneWarning,
 								Text:    kit.Lit("Cortex-X925 exposes only ONE 1.0/c cross-domain transfer pipe (4c lat). Scalar UMOV+LDR+INS texture gather stalls hard — SVE2 LD1W gather is 3.02x faster, and replacing 1x UMINV+FMOV with 2x V->GPR actually regressed FPS!"),
 							},
 							{
-								Eyebrow: kit.Lit("TRAP 03 · ST2/ST3/ST4 & 1-TILE FALSE SHARING"),
+								Eyebrow: kit.Lit("ST2/ST3/ST4 and 1-tile false sharing"),
 								Title:   kit.Lit("ST4 = 0.19/c & 32B OFF_GTAO_HALF Lines"),
 								Tone:    widgets.ToneDanger,
 								Text:    kit.Lit("Multi-vector structure stores collapse to 0.38/0.32/0.19/c on X925 — always use STP Q + TBL. And 1-tile cluster interleave caused 64B false sharing across the 220.1 ns C0<->C1 fabric on OFF_GTAO_HALF (32 B/row/tile), fixed by 4-tile (128 B) interleave."),
@@ -545,7 +521,7 @@ func n1xTrapsAndRegsSection(ctx context.Context) h.Node {
 								Title: kit.Lit("Decoded N1X Silicon Registers & Windows 11 ARM64 EL0 Surface"),
 								Badge: kit.Lit("ARMv9.2-A · 1.000 GHz CNTVCT"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("Cortex-X925 r0p1 (3.610 GHz, cpu5-9/15-19: 64K L1i + 64K L1d + 2M L2, ~768 ROB, 2048 STLB) + Cortex-A725 r0p1 (2.799 GHz, cpu0-4/10-14: 64K L1i + 64K L1d + 512K L2, ~224 ROB). Shared L3: 8 MiB Cluster 0 + 16 MiB Cluster 1 (51.5 MiB total on-die cache). CNTFRQ_EL0 = 1.000 GHz (exact 1.00 ns/tick). DCZID_EL0 = 0x4 (64B DC ZVA). FPCR writable mask 0x3080007 (AH/FIZ/NEP/FZ16/FZ/DN). Present: SVE2 (128b), SVE2-BitPerm (BEXT/BDEP/BGRP), FP16+FHM, DotProd, I8MM, BF16, AES+PMULL+SHA3+SM3/SM4, LSE, RDM, FCMA, LRCPC2, WFxT. Absent: SME/SME2, FEAT_RPRES, SVE F32MM, LRCPC3, RNDR, CSSC, HBC. Windows traps IC IVAU in EL0 (SCTLR.UCI=0), bridged via Win32 FlushInstructionCache for our 24-reg Lua JIT."))
+									return prose("Cortex-X925 r0p1 (3.610 GHz, cpu5-9/15-19: 64K L1i + 64K L1d + 2M L2, ~768 ROB, 2048 STLB) + Cortex-A725 r0p1 (2.799 GHz, cpu0-4/10-14: 64K L1i + 64K L1d + 512K L2, ~224 ROB). Shared L3: 8 MiB Cluster 0 + 16 MiB Cluster 1 (51.5 MiB total on-die cache). CNTFRQ_EL0 = 1.000 GHz (exact 1.00 ns/tick). DCZID_EL0 = 0x4 (64B DC ZVA). FPCR writable mask 0x3080007 (AH/FIZ/NEP/FZ16/FZ/DN). Present: SVE2 (128b), SVE2-BitPerm (BEXT/BDEP/BGRP), FP16+FHM, DotProd, I8MM, BF16, AES+PMULL+SHA3+SM3/SM4, LSE, RDM, FCMA, LRCPC2, WFxT. Absent: SME/SME2, FEAT_RPRES, SVE F32MM, LRCPC3, RNDR, CSSC, HBC. Windows traps IC IVAU in EL0 (SCTLR.UCI=0), bridged via Win32 FlushInstructionCache for our 24-reg Lua JIT.")
 								},
 							},
 							{
@@ -553,7 +529,7 @@ func n1xTrapsAndRegsSection(ctx context.Context) h.Node {
 								Title: kit.Lit("CNTVCT_EL0 Normalization & 20-Core PC-Sampling Methodology"),
 								Badge: kit.Lit("288,520 PC Samples"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("Instruction latencies and throughputs (102 instructions + Tasks B–H) were measured via win32/n1x_isa_matrix_probe.c using unrolled 256-deep dependency chains and 12-way independent streams pinned to cpu15 (X925) and cpu0 (A725), timed with 1.000 GHz CNTVCT_EL0 and normalized to each core's active peak clock. The 20-core flamegraph was captured via opt-in randomized-interval (150–350 us) SuspendThread + GetThreadContext(CONTEXT_CONTROL) sampling across all 20 pinned threads (93,720 samples at 720p + 194,800 at 4K on commit 8dd4859) symbolized against all 1,479 labels in src/aarch64/neon3d_n1x.hex."))
+									return prose("Instruction latencies and throughputs (102 instructions + Tasks B–H) were measured via win32/n1x_isa_matrix_probe.c using unrolled 256-deep dependency chains and 12-way independent streams pinned to cpu15 (X925) and cpu0 (A725), timed with 1.000 GHz CNTVCT_EL0 and normalized to each core's active peak clock. The 20-core flamegraph was captured via opt-in randomized-interval (150–350 us) SuspendThread + GetThreadContext(CONTEXT_CONTROL) sampling across all 20 pinned threads (93,720 samples at 720p + 194,800 at 4K on commit 8dd4859) symbolized against all 1,479 labels in src/aarch64/neon3d_n1x.hex.")
 								},
 							},
 						},
@@ -592,7 +568,7 @@ func renderC2CHeatmap() h.Node {
 			clusterTag = "C1·X"
 		}
 		cells := make([]h.Item, 0, 21)
-		cells = append(cells, h.Th(heatmapHeadStyle.Sheet(), h.T(fmt.Sprintf("%s%02d", clusterTag, i))))
+		cells = append(cells, h.Th(heatmapRowStyle.Sheet(), h.Attr("scope", "row"), h.T(fmt.Sprintf("%s%02d", clusterTag, i))))
 		for j := 0; j < 20; j++ {
 			v := n1xC2CMatrix[i][j]
 			if i == j {
@@ -613,12 +589,21 @@ func renderC2CHeatmap() h.Node {
 	}
 
 	return h.Div(
-		heatmapWrapStyle.Sheet(),
-		h.P(mutedNoteStyle.Sheet(), h.T("20×20 Atomic Cache-Line Ping-Pong Matrix (ns/hop) — Green <80 ns (Intra-X925), Blue 80–99 ns (Intra-A↔X), Amber 100–179 ns (Intra-A725), Red >=180 ns (Inter-Cluster C0↔C1).")),
-		h.Table(
-			heatmapTableStyle.Sheet(),
-			h.Thead(h.Tr(headCells...)),
-			h.Tbody(rows...),
+		ds.ColStack,
+		h.P(proseStyle.Sheet(), h.Strong(h.T("20×20 Atomic Cache-Line Ping-Pong Matrix (ns/hop)"))),
+		h.Div(
+			flameLegendStyle.Sheet(),
+			legendSwatch(&heatSwatchFast, "<80 ns (Intra-X925)"),
+			legendSwatch(&heatSwatchMed, "80–99 ns (Intra-A↔X)"),
+			legendSwatch(&heatSwatchWarm, "100–179 ns (Intra-A725)"),
+			legendSwatch(&heatSwatchCross, ">=180 ns (Inter-Cluster C0↔C1)"),
+		),
+		frame("20×20 Atomic Cache-Line Ping-Pong Matrix",
+			h.Table(
+				heatmapTableStyle.Sheet(),
+				h.Thead(h.Tr(headCells...)),
+				h.Tbody(rows...),
+			),
 		),
 	)
 }

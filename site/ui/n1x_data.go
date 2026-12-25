@@ -44,11 +44,11 @@ var n1xISARows = []N1XISARow{
 	{ID: "fdiv8h", Category: "FP16 / FHM", Insn: "FDIV.8H / FSQRT.8H", X925Lat: "13.0c", X925TP: "0.13/c (1 FP16/c)", A725Lat: "13.0c", A725TP: "0.13/c", OryonTP: "1.00 / 0.50", Verdict: "TRAP / SKIP", Delta: "TRAP: 8x slower FDIV.8H!"},
 	{ID: "frecpe8h", Category: "FP16 / FHM", Insn: "FRECPE.8H / FRSQRTE.8H", X925Lat: "6.00c", X925TP: "1.0/c (8 FP16/c)", A725Lat: "6.00c", A725TP: "0.25/c", OryonTP: "1.00/c (3c)", Verdict: "ADOPT", Delta: "8x faster than FDIV.8H"},
 	{ID: "fcvtn", Category: "FP16 / FHM", Insn: "FCVTN (4S->4H) / FCVTL", X925Lat: "4.00c", X925TP: "2.0/c", A725Lat: "4.00c", A725TP: "0.50/c", OryonTP: "4.00/c (3c)", Verdict: "CONDITIONAL", Delta: "2/c X925, 0.5/c A725"},
-	{ID: "udot", Category: "DotProd / Matrix", Insn: "UDOT / SDOT / USDOT .4S", X925Lat: "1.00c", X925TP: "4.0/c (64 MAC/c)", A725Lat: "1.00c", A725TP: "2.0/c (32 MAC/c)", OryonTP: "4.00/c (2c lat)", Verdict: "ADOPT", Delta: "1c accum lat! 2.52x bilinear"},
+	{ID: "udot", Category: "DotProd / Matrix", Insn: "UDOT / SDOT / USDOT .4S", X925Lat: "1.00c", X925TP: "4.0/c (64 MAC/c)", A725Lat: "1.00c", A725TP: "2.0/c (32 MAC/c)", OryonTP: "4.00/c (2c lat)", Verdict: "CONDITIONAL", Delta: "1c accum; 1.21x bilinear w/ load+store (0% frame, reverted); USDOT 2.56x 3x3 mat"},
 	{ID: "smmla", Category: "DotProd / Matrix", Insn: "UMMLA / SMMLA (32 MAC)", X925Lat: "1.00c", X925TP: "4.0/c (128 MAC/c)", A725Lat: "1.00c", A725TP: "2.0/c (64 MAC/c)", OryonTP: "4.00/c (2c lat)", Verdict: "CONDITIONAL", Delta: "1c accum lat!"},
 	{ID: "bfdot", Category: "DotProd / Matrix", Insn: "BFDOT.4S / BFMMLA", X925Lat: "3c / 4c", X925TP: "4.0 / 3.0 (48 FMA/c)", A725Lat: "2c / 3c", A725TP: "2.0 / 2.0", OryonTP: "4.0 / 2.0 (8c)", Verdict: "CONDITIONAL", Delta: "1.50x BFMMLA, 2x lower lat"},
 	{ID: "urhadd", Category: "NEON Int / Perm", Insn: "ADD / UMIN / UHADD / URHADD / CNT", X925Lat: "2.00c", X925TP: "6.0/c (96 B/c)", A725Lat: "2.00c", A725TP: "2.0/c (32 B/c)", OryonTP: "4.00/c (64 B/c)", Verdict: "ADOPT", Delta: "1.50x TAA blend width (2.01x)"},
-	{ID: "mul4s", Category: "NEON Int / Perm", Insn: "MUL.4S / MLA.4S (acc-fwd)", X925Lat: "4c / 1.5c", X925TP: "2.8 / 4.0", A725Lat: "4c / 1c", A725TP: "1.0 / 1.0", OryonTP: "4.0 / 4.0 (3/2c)", Verdict: "KEEP", Delta: "UDOT (64 MAC/c) beats MLA!"},
+	{ID: "mul4s", Category: "NEON Int / Perm", Insn: "MUL.4S / MLA.4S (acc-fwd)", X925Lat: "4c / 1.5c", X925TP: "2.8 / 4.0", A725Lat: "4c / 1c", A725TP: "1.0 / 1.0", OryonTP: "4.0 / 4.0 (3/2c)", Verdict: "KEEP", Delta: "UDOT only 1.21x w/ load+store (0% frame)"},
 	{ID: "umaxv", Category: "NEON Int / Perm", Insn: "UMAXV.16B / UMINV.4S", X925Lat: "6.00c", X925TP: "2.0/c", A725Lat: "6.00c", A725TP: "0.50/c", OryonTP: "4.00/c (2c lat)", Verdict: "CONDITIONAL", Delta: "3x higher lat; beats 2x V->GPR"},
 	{ID: "tbl12", Category: "NEON Int / Perm", Insn: "TBL.16B (1-reg & 2-reg)", X925Lat: "2.00c", X925TP: "6.0/c (96 B/c)", A725Lat: "2.00c", A725TP: "2.0/c (32 B/c)", OryonTP: "4.00/c (64 B/c)", Verdict: "ADOPT", Delta: "3.44x vs USHR+AND unpack!"},
 	{ID: "tbl34", Category: "NEON Int / Perm", Insn: "TBL.16B (3-reg / 4-reg)", X925Lat: "4.00c", X925TP: "3.0 / 2.0", A725Lat: "4.00c", A725TP: "1.0 / 0.67", OryonTP: "1.33 / 1.33", Verdict: "CONDITIONAL", Delta: "2.2x faster 3-reg TBL"},
@@ -97,7 +97,7 @@ var n1xTaskSpeedupLabels = kit.Lits(
 	"FRECPE+1NR vs FDIV.4S",
 	"1-Reg TBL XRGB Unpack",
 	"SVE2 LD1W 3x Tex Gather",
-	"1-Reg TBL + UDOT Bilinear",
+	"1-Reg TBL + UDOT Bilinear (L/S)",
 	"PMULL 8->16b Morton",
 	"FP16 ACES+Gamma (0-NR)",
 	"UHADD/URHADD 3-Insn TAA",
@@ -106,7 +106,7 @@ var n1xTaskSpeedupLabels = kit.Lits(
 )
 
 var n1xTaskSpeedupValues = []charts.Values{
-	{Key: "x", Name: kit.Lit("Measured Cortex-X925 Speedup (x, >1.0 = Faster; AESE Grain = 38.6x)"), Slot: 3, Values: []float64{8.35, 5.15, 3.44, 3.02, 2.52, 2.49, 2.49, 2.01, 1.83, 0.80}},
+	{Key: "x", Name: kit.Lit("Measured Cortex-X925 Speedup (x, >1.0 = Faster; AESE Grain = 38.6x)"), Slot: 3, Values: []float64{8.35, 5.15, 3.44, 3.02, 1.21, 2.49, 2.49, 2.01, 1.83, 0.80}},
 }
 
 // N1XExtRow captures EL0 ISA extension availability vs Qualcomm Oryon.
@@ -125,7 +125,7 @@ var n1xExtRows = []N1XExtRow{
 	{ID: "dczva", Extension: "DC ZVA (64B Zero Line)", Status: "Present (EL0)", N1XDetail: "DCZID=0x4, 210.5 GB/s L1d, 187.9 GB/s L2", Oryon: "Present (64B)", EngineUse: "Fast tile/Z-buffer zeroing on Win64"},
 	{ID: "cntvct", Extension: "CNTVCT_EL0 / CNTFRQ_EL0", Status: "Present (EL0)", N1XDetail: "1.000 GHz exact 1.00 ns architectural tick", Oryon: "19.2 MHz (52ns)", EngineUse: "52x finer cycle-free wall timer"},
 	{ID: "fp16", Extension: "FP16 (.8H) + FHM (FMLAL)", Status: "Present (EL0)", N1XDetail: "6 pipes X925 (48 FP16 FMA/c), 2c lat", Oryon: "Present (32/c)", EngineUse: "Huge post-FX / Kawase Bloom / GTAO win"},
-	{ID: "i8mm", Extension: "DotProd + I8MM + BF16", Status: "Present (EL0)", N1XDetail: "1c accum lat UDOT (64/c) & SMMLA (128/c)", Oryon: "Present (2c)", EngineUse: "4-tap bilinear UDOT & AI/denoise kernels"},
+	{ID: "i8mm", Extension: "DotProd + I8MM + BF16", Status: "Present (EL0)", N1XDetail: "1c accum lat UDOT (64/c) & USMMLA (128/c)", Oryon: "Present (2c)", EngineUse: "USDOT 2.56x AoS 3x3 mat; UDOT bilinear (1.21x L/S) reverted (0% frame)"},
 	{ID: "crypto", Extension: "AES + PMULL + SHA3 + SM3/SM4", Status: "Present (EL0)", N1XDetail: "AESE+AESMC 2c/3.69/c; EOR3 6/c; SM3/4 OK", Oryon: "Present", EngineUse: "1-round AES film grain PRNG & PMULL Morton"},
 	{ID: "wfet", Extension: "FEAT_WFxT (WFET)", Status: "Present (EL0)", N1XDetail: "Executes cleanly in EL0 on X925 + A725", Oryon: "Present", EngineUse: "Timed low-power worker spin wait"},
 	{ID: "afp", Extension: "FEAT_AFP (FPCR.AH/FIZ/NEP)", Status: "Present (EL0)", N1XDetail: "FPCR writable mask 0x3080007 (AH/FZ/FZ16)", Oryon: "Present", EngineUse: "FZ/FZ16 prevents denormal microcode stalls"},
@@ -280,7 +280,7 @@ var n1xResCompareLabels = kit.Lits("360p", "720p", "900p", "1080p", "1440p", "4K
 var n1xResCompareValues = []charts.Values{
 	{Key: "oryon", Name: kit.Lit("Qualcomm Oryon 18-Core (Linux -j 17, 8dd4859)"), Slot: 1, Values: []float64{1038, 506, 339, 249, 148, 68}},
 	{Key: "n1x_base", Name: kit.Lit("N1X 20-Core Baseline (Oryon Hex, Win64)"), Slot: 3, Values: []float64{514, 239, 181, 141, 92, 42}},
-	{Key: "n1x_opt", Name: kit.Lit("N1X 20-Core Optimized (8dd4859, Win64)"), Slot: 2, Values: []float64{862, 362, 244, 193, 126, 62}},
+	{Key: "n1x_opt", Name: kit.Lit("N1X 20-Core Optimized (Wave 11 Pure-PE, Win64)"), Slot: 2, Values: []float64{912, 393, 273, 211, 140, 67}},
 }
 
 // Chart I: Wave-by-Wave N1X Optimization Progression (Shoothouse 720p --fx-ultra, -j 20)
@@ -292,10 +292,11 @@ var n1xWaveLabels = kit.Lits(
 	"Wave 4: Same-Texel PCF",
 	"Wave 5-8: DC ZVA + 1-FMOV",
 	"Wave 9: Merged + Linear p4_vx8",
+	"Wave 11: FP16 Shader + Superopt",
 )
 
 var n1xWaveValues = []charts.Values{
-	{Key: "fps720", Name: kit.Lit("720p --fx-ultra FPS (-j 20)"), Slot: 2, Values: []float64{239, 267, 275, 284, 309, 319, 362}},
+	{Key: "fps720", Name: kit.Lit("720p --fx-ultra FPS (-j 20)"), Slot: 2, Values: []float64{239, 267, 275, 284, 309, 319, 362, 393}},
 }
 
 type N1XOptRow struct {
@@ -314,6 +315,7 @@ var n1xOptRows = []N1XOptRow{
 	{ID: "w4", Wave: "Wave 4", Change: "Same-texel single-load 4x4 PCF (all-lit/shad box reject + in-reg penumbra)", Silicon: "4x 128b SMAP loads fired once instead of 2x-4x per quad", Impact720: "284 -> 309 FPS (+8.8%)", Impact4K: "52 -> 54 FPS (P4 -552 us)"},
 	{ID: "w5", Wave: "Wave 5-8", Change: "Whole-tile DC ZVA Bloom0 + dual-light 6-wide lockstep + 4-texel p10_up4 + P7 hoist + 1-FMOV PCF", Silicon: "210.5 GB/s DC ZVA, 6-wide pipes, single 1/c V->GPR pipe", Impact720: "309 -> 319 FPS (+33.5% tot)", Impact4K: "54 -> 57 FPS (+35.7% tot)"},
 	{ID: "w9", Wave: "Wave 9", Change: "Merged ab28068 + 8dd4859: OFF_DEPTH_HALF L2 FP16 GTAO + separable p5s_x + linear-VFADD p4_vx8 + interleaved p4q8_aces", Silicon: "4x less GTAO depth traffic, 6-pipe FP16 ILP, zero FMA in p4_vx8", Impact720: "319 -> 362 FPS (+51.5% tot)", Impact4K: "57 -> 62 FPS (+47.6% tot!)"},
+	{ID: "w11", Wave: "Wave 11", Change: "Specialized 8-wide .8H FP16 shaders (Scaled-64x GGX + FP32 unit H) + superopt 6ch_16px_par255 ACES (reverted WFE/DAG/Bloom/A725-split)", Silicon: "6-pipe 48 FP16/c on X925, zero frame-constant branches; pure-PE 126.5 KiB", Impact720: "362 -> 393 FPS (+64.4% tot)", Impact4K: "62 -> 67 FPS (72.5 pk, +59.5%!)"},
 }
 
 // N1XTaskRow captures side-by-side neon-3d hot-path replacement benchmarks (Tasks B-H) on X925 & A725.
@@ -329,13 +331,21 @@ type N1XTaskRow struct {
 
 var n1xTaskRows = []N1XTaskRow{
 	{ID: "tb", Task: "Task B: Morton (4px)", Baseline: "Shift/OR (2.93c X / 5.61c A)", Candidate: "PMULL (1.17c) vs BDEP (3.65c)", X925Gain: "2.49x (BDEP 0.80x)", A725Gain: "4.48x (BDEP 1.41x)", Verdict: "PMULL beats N1X BDEP 3.1x; keep 1-reg TBL for 4x4"},
-	{ID: "tc", Task: "Task C: 2x2 Bilinear (4px)", Baseline: "MLA.4S split-16b (16.10c X)", Candidate: "1-reg TBL + UDOT.4S (6.38c X)", X925Gain: "2.52x", A725Gain: "2.05x", Verdict: "Huge win on 1c 4/c DotProd pipes"},
+	{ID: "tc", Task: "Task C: 2x2 Bilinear (4px)", Baseline: "Engine MUL+MLA (2.14c/px L/S)", Candidate: "UDOT.4S (1.77c/px L/S; 2.52x reg-only)", X925Gain: "1.21x (L/S)", A725Gain: "1.24x (L/S)", Verdict: "REVERTED — 1.21x w/ load+store, 0.00% real frame (~6% viewmodel px)"},
 	{ID: "td", Task: "Task D: 3x Tex Gather", Baseline: "UMOV+LDR+INS (10.95c X)", Candidate: "SVE2 LD1W Gather (3.63c X)", X925Gain: "3.02x", A725Gain: "0.99x (tie)", Verdict: "ADOPTED — bypasses 1/c UMOV/INS pipe"},
 	{ID: "te1", Task: "Task E1: TAA 1/8 (4px)", Baseline: "USUBL 10-insn (10.93c X)", Candidate: "UHADD+URHADD 3-insn (5.44c X)", X925Gain: "2.01x", A725Gain: "1.98x", Verdict: "ADOPTED — 0/255 bit-exact"},
 	{ID: "te2", Task: "Task E2: ACES+Gamma (8px)", Baseline: "FP32 FDIV (57.53c X)", Candidate: "FP16 0-NR (23.1c) / 1-NR (31.4c)", X925Gain: "2.49x / 1.83x", A725Gain: "2.15x / 1.86x", Verdict: "RPRES=0: 0-NR 2/255 (52.4dB); 1-NR 1/255 (94.6%)"},
 	{ID: "tf", Task: "Task F: XRGB Unpack (16px)", Baseline: "USHR+AND (3.08c X)", Candidate: "1-reg TBL (0.90c) vs LD4 (1.22c)", X925Gain: "3.44x (LD4 2.53x)", A725Gain: "5.03x (LD4 2.49x)", Verdict: "ADOPTED — 1-reg TBL wins; ST4 (0.19/c) TRAP"},
 	{ID: "tg", Task: "Task G: Recip / Rsqrt", Baseline: "FDIV (3.56c) / FSQRT+FDIV (7.18c)", Candidate: "FRECPE-1NR (0.69c) / FRSQRTE-1NR (0.86c)", X925Gain: "5.15x / 8.35x", A725Gain: "1.75x / 3.21x", Verdict: "ADOPTED — opposite of Oryon!"},
 	{ID: "th", Task: "Task H: Film Grain (16B)", Baseline: "Wang hash (17.53c X)", Candidate: "AESE+AESMC (0.45c 1rd / 1.79c 2rd)", X925Gain: "38.6x / 9.80x", A725Gain: "35.7x / 8.91x", Verdict: "ADOPTED — full 128-bit avalanche"},
+	{ID: "aa", Task: "Audio A: Blast Noise (512s)", Baseline: "Scalar LCG (390.3 ns X)", Candidate: "AESE+AESMC 4-way CTR (8.3 ns X!)", X925Gain: "46.82x", A725Gain: "21.79x", Verdict: "ADOPTED — Crypto AES as 0.064 c/samp audio noise!"},
+	{ID: "ab", Task: "Audio B: 8-Partial Modal Osc", Baseline: "Scalar sinf() x8 (8183 ns X)", Candidate: "FCMLA 4x Time-Interl (383.5 ns X)", X925Gain: "21.34x", A725Gain: "33.74x", Verdict: "ADOPTED — 5G Complex FMA damped steel/brass synth!"},
+	{ID: "ac", Task: "Audio C: 16-Voice Stereo Mix", Baseline: "Scalar FP32 (1076 ns X)", Candidate: "FMLA.8H (155.7 ns) vs RDM (201 ns)", X925Gain: "6.91x (RDM 5.34x)", A725Gain: "4.04x", Verdict: "ADOPTED — 1.20 c/frame for all 16 stereo voices"},
+	{ID: "ad", Task: "Audio D: 8-Tap Room FIR", Baseline: "NEON FMLA.4S (92.9 ns X)", Candidate: "FMLA.8H (46.0 ns) / SDOT (57.4 ns)", X925Gain: "2.02x (SDOT 1.62x)", A725Gain: "2.34x (SDOT 2.09x)", Verdict: "ADOPTED — FP16 wins; AI SDOT beats FP32 2.09x on A725"},
+	{ID: "ae", Task: "Audio E: Soft-Clip + int16", Baseline: "FDIV.4S + FCVTZS (271.0 ns X)", Candidate: "FRECPE.8H + FCVTZS + ZIP (72.6 ns)", X925Gain: "3.73x", A725Gain: "1.06x", Verdict: "ADOPTED — 16-voice hyperbolic limiter in 0.56 c/frm"},
+	{ID: "af", Task: "Audio F: Pitch Resample", Baseline: "Scalar Linear (393.2 ns X)", Candidate: "SVE2 LD1SH Gather (163.6 ns X)", X925Gain: "2.40x", A725Gain: "1.51x", Verdict: "ADOPTED — Hardware sign-extending 16b SVE2 gather"},
+	{ID: "so1", Task: "Superopt: 6-Ch FP16 ACES", Baseline: "3-ch emitter (12.13c X / 34.13c A)", Candidate: "6ch_16px_par255 (11.00c X) vs FSQRT.8H (26.25c A!)", X925Gain: "1.10x (+0.94% 4K)", A725Gain: "1.30x (FSQRT!)", Verdict: "ADOPTED (6-ch) — Opposite silicon winner: FSQRT wins A725, loses X925 (0.55x)"},
+	{ID: "so2", Task: "Superopt: Proved TAA 1/8", Baseline: "Naive shift/add", Candidate: "UHADD 2x (0.78c/16B X, 0/65536 proved)", X925Gain: "3.10x", A725Gain: "3.37x", Verdict: "PROVED — Exhaustive 0/65536 bit-exact match"},
 }
 
 // Full 20 x 20 Core-to-Core Cache-Line Bounce Latency Matrix (ns/hop) measured on silicon.

@@ -116,6 +116,9 @@ SYS_APIS = {
     "ecs.get_material":   (57, 1, 4),   # eid -> mass kg, friction, bullet absorption 0..1, hardness 0..1
     "fps.set_dof":        (56, 2, 0),   # focus distance (m), amount 0..1 (0 = off): soft rear sight and hands, slight falloff in the world
     "light.beam":         (55, 10, 0),  # slot, x,y,z, reach (0 = off), r,g,b, cone cosine (<= 0 glows all round, > 0 shines down and casts shafts), tube half length (z)
+    "audio.play":         (59, 4, 0),   # clip, gain left, gain right, pitch
+    "audio.play_3d":      (60, 6, 0),   # clip, x,y,z, volume, pitch (panned and attenuated from the player)
+    "audio.mode":         (61, 3, 0),   # script owns the cues (1/0), master volume, music volume
 }
 
 def enc_abc(op, a, b=0, c=0):
