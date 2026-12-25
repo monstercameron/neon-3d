@@ -52,7 +52,7 @@ var phaseBudgetValues = []charts.Values{
 	},
 }
 
-// 103,816-Byte ELF64 Binary Anatomy (KiB per subsystem)
+// 103,864-Byte ELF64 Binary Anatomy (KiB per subsystem)
 var binaryAnatomyLabels = kit.Lits(
 	"P4 PBR + PCF + Tri-Cache",
 	"P5-P10 TAA/GTAO/Bloom/CAS",
@@ -159,7 +159,7 @@ func pipelineInfographicSVG() h.Node {
 			h.Attr("aria-label", "NEON-3D 10-Phase 18-Core TBDR Engine Pipeline Infographic"),
 
 			// Title bar
-			svgMono(20, 26, "NEON-3D · 10-PHASE 18-CORE TILE-BASED DEFERRED PIPELINE (103,816 B ELF64 · ZERO GPU)", "var(--fw-muted)", 12, "start"),
+			svgMono(20, 26, "NEON-3D · 10-PHASE 18-CORE TILE-BASED DEFERRED PIPELINE (103,864 B ELF64 · ZERO GPU)", "var(--fw-muted)", 12, "start"),
 
 			// Stage 1: P0 Simulation
 			svgBox(20, 48, 200, 140, "var(--fw-surface-elev)", "var(--fw-signal)", 10),
@@ -329,7 +329,7 @@ func registerPinningInfographicSVG() h.Node {
 			svgMono(20, 26, "AARCH64 32-REGISTER SIMD/FP PARTITIONING — ZERO SPILLS IN LUA JIT · EXPLICIT L1d STACK FRAME IN PBR", "var(--fw-muted)", 12, "start"),
 
 			// Lane 1: Lua JIT
-			svgTxt(20, 58, "1.1 KiB Self-Hosted Native AArch64 Lua JIT (30.7x–39.0x vs VM · Zero Stack Spills for R[0..23])", "var(--fw-fg)", 14, "700", "start"),
+			svgTxt(20, 58, "1.1 KiB Self-Hosted Native AArch64 Lua JIT (30.7x vs VM · Zero Stack Spills for R[0..23])", "var(--fw-fg)", 14, "700", "start"),
 
 			svgBox(20, 72, 220, 58, "var(--fw-surface-elev)", "var(--fw-amber)", 8),
 			svgMono(130, 95, "s0 .. s7  (8 regs)", "var(--fw-amber)", 11, "middle"),
@@ -392,8 +392,8 @@ func archHeaderSection(ctx context.Context) h.Node {
 		sectionPadStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Eyebrow:      kit.Lit("CORE ENGINE MICROARCHITECTURE · VISUAL INFOGRAPHIC"),
-			Title:        kit.Lit("Inside the 103,816-Byte Machine-Code Engine"),
-			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (or the Clang-compiled Win32 C host bridge on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — emitted via vercel-labs/zerolang + zero prove — into 506–515 FPS 720p and 68–72 FPS Native 4K CPU rendering with zero GPU (and zero C/libc on Linux)."),
+			Title:        kit.Lit("Inside the 103,864-Byte Machine-Code Engine"),
+			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (or the Clang-compiled Win32 C host bridge on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — rebuilding byte for byte from source via vercel-labs/zerolang — into 506–515 FPS 720p and 68–72 FPS Native 4K CPU rendering with zero GPU (and zero C/libc on Linux)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "to-uarch", Label: kit.Lit("Explore Oryon CPU uArch"), Href: "/uarch", Variant: kit.Primary},
@@ -411,7 +411,7 @@ func archStatStrip(ctx context.Context) h.Node {
 		Columns: 4,
 		Strip:   true,
 		Items: []widgets.StatItem{
-			{Kind: kit.Lit("FOOTPRINT"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("103,816"), Unit: kit.Lit("bytes"), Note: kit.Lit("101.4 KiB Oryon ELF64 · 103,688 B N1X target (incl. audio)")},
+			{Kind: kit.Lit("FOOTPRINT"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("103,864"), Unit: kit.Lit("bytes"), Note: kit.Lit("101.4 KiB Oryon ELF64 · 103,736 B N1X target (incl. audio)")},
 			{Kind: kit.Lit("PIPELINE"), Label: kit.Lit("Tile-Based Deferred (TBDR)"), Value: kit.Lit("64x64"), Unit: kit.Lit("px tiles"), Note: kit.Lit("32 KiB tile V-Buffer + Z · 100% L1d-resident per core")},
 			{Kind: kit.Lit("CACHE HIT"), Label: kit.Lit("16-Slot L1d Triangle Cache"), Value: kit.Lit("75.1%"), Unit: kit.Lit("hit rate"), Note: kit.Lit("Caches plane eqns (Ax+By+C) · skips 40+ reloads/quad")},
 			{Kind: kit.Lit("JIT CORE"), Label: kit.Lit("Embedded AArch64 Lua JIT"), Value: kit.Lit("1.1"), Unit: kit.Lit("KiB"), Note: kit.Lit("24 live FP regs (s8..s31) · 3.08 ns/particle · 100% exact")},
@@ -480,7 +480,7 @@ func archPhaseBudgetAndBinarySection(ctx context.Context) h.Node {
 							},
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
-									Title:       kit.Lit("103,816-Byte ELF64 Code Footprint by Subsystem (KiB)"),
+									Title:       kit.Lit("103,864-Byte ELF64 Code Footprint by Subsystem (KiB)"),
 									Labels:      func(*rx.Track) []kit.Text { return binaryAnatomyLabels },
 									Series:      func(*rx.Track) []charts.Values { return binaryAnatomyValues },
 									Horizontal:  true,
@@ -587,7 +587,7 @@ func archDeepWalkthroughSection(ctx context.Context) h.Node {
 								Title: kit.Lit("4. 1.1 KiB Self-Hosted AArch64 Lua JIT & Raw Wayland wl_shm Syscalls"),
 								Badge: kit.Lit("Zero libc (Linux) · 3.08 ns/particle"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("At startup, the engine allocates an RWX page via raw mmap, compiles NLUA v2 bytecode directly into native AArch64 instructions mapping 24 live FP variables to s8..s31 and pinning the particle array pointer in x24, executes DC CVAU / IC IVAU / DSB ISH / ISB cache synchronization, and runs 640 particles + 32 calls in 2.50 us pure Lua (30.7x) or 6,400 particles at 3.08 ns/particle (39.0x, 100% bit-exact). On Linux, display output speaks the Wayland wire protocol directly over AF_UNIX sockets (sendmsg SCM_RIGHTS + memfd_create wl_shm) — zero libwayland, zero SDL, zero X11, zero libc."))
+									return h.P(h.T("At startup, the engine allocates an RWX page via raw mmap, compiles NLUA v2 bytecode directly into native AArch64 instructions mapping 24 live FP variables to s8..s31 and pinning the particle array pointer in x24, executes DC CVAU / IC IVAU / DSB ISH / ISB cache synchronization, and runs 640 particles + 32 calls in 2.50 us pure Lua (30.7x faster than the interpreter, 100% bit-exact; 3.08 ns/particle on 6,400-particle JIT stress). On Linux, display output speaks the Wayland wire protocol directly over AF_UNIX sockets (sendmsg SCM_RIGHTS + memfd_create wl_shm) — zero libwayland, zero SDL, zero X11, zero libc."))
 								},
 							},
 						},

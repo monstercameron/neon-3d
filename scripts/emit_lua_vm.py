@@ -118,7 +118,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
 
     # openat(AT_FDCWD=-100, path, O_RDONLY=0, 0)
     b.movn(0, 99); b.movz(2, 0); b.movz(3, 0); b.movz(8, 56); b.svc(0)
-    b.cmp_imm(0, 0); b.bcc("lt", "llua_ret")
+    b.cmp_imm(0, 0); b.bcc("lt", "die_asset_open")
     b.mov(10, 0)
     b.mov_imm64(11, OFF_LUA_RAW); b.add_reg(11, 19, 11)
     b.mov(0, 10); b.mov(1, 11); b.mov_imm64(2, 256*1024); b.movz(8, 63); b.svc(0)

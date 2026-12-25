@@ -209,7 +209,7 @@ func heroSection(ctx context.Context) h.Node {
 		widgets.Hero(ctx, widgets.HeroOpts{
 			Layout: widgets.HeroVisualEnd,
 			Title:  kit.Lit("Are We Ready to Ditch Programming Languages?"),
-			Lead:   kit.Lit("NEON-3D is a 103,816-byte (101.4 KiB) Linux AArch64 AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, and zero GPU on Linux (and runs on Windows 11 ARM64 via a Clang-compiled Win32 host bridge)."),
+			Lead:   kit.Lit("NEON-3D is a 103,864-byte (101.4 KiB) Linux AArch64 AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, and zero GPU on Linux (and runs on Windows 11 ARM64 via a Clang-compiled Win32 host bridge)."),
 			Copy: func(ctx context.Context) h.Node {
 				return widgets.Stack(ctx, widgets.StackOpts{
 					Row:  true,
@@ -217,13 +217,13 @@ func heroSection(ctx context.Context) h.Node {
 					Gap:  widgets.GapXS,
 					Items: []func(context.Context) h.Node{
 						func(ctx context.Context) h.Node {
-							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("103,816 B Linux ELF64"), Tone: widgets.ToneInfo})
+							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("103,864 B Linux ELF64"), Tone: widgets.ToneInfo})
 						},
 						func(ctx context.Context) h.Node {
 							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("506 FPS 720p · 68 FPS 4K"), Tone: widgets.ToneSuccess})
 						},
 						func(ctx context.Context) h.Node {
-							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("4.33x vs Clang -O3 C"), Tone: widgets.ToneWarning})
+							return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("0.97x–1.00x Tie vs Same-Algo C"), Tone: widgets.ToneInfo})
 						},
 					},
 				})
@@ -249,7 +249,7 @@ func heroSection(ctx context.Context) h.Node {
 						h.Attr("width", "1920"),
 						h.Attr("height", "1080"),
 					),
-					h.Figcaption(mutedNoteStyle.Sheet(), h.T("1920x1080 --fx-ultra CPU render · real measured 178 FPS | 5.60 ms HUD on N1X.")),
+					h.Figcaption(mutedNoteStyle.Sheet(), h.T("1920x1080 --fx-ultra CPU render · real measured 187 FPS | 5.33 ms HUD on N1X.")),
 				)
 			},
 		}),
@@ -264,7 +264,7 @@ func statsStripSection(ctx context.Context) h.Node {
 		Items: []widgets.StatItem{
 			{Kind: kit.Lit("BINARY"), Label: kit.Lit("Linux AArch64 ELF64"), Value: kit.Lit("101.4"), Unit: kit.Lit("KiB"), Note: kit.Lit("Rebuilds byte for byte from source")},
 			{Kind: kit.Lit("4K CPU"), Label: kit.Lit("Native 4K UHD --fx-ultra"), Value: kit.Lit("68 / 62"), Unit: kit.Lit("FPS"), Note: kit.Lit("Oryon 18-core / N1X 20-core")},
-			{Kind: kit.Lit("VS CLANG -O3"), Label: kit.Lit("720p ACES Tonemap Kernel"), Value: kit.Lit("4.33"), Unit: kit.Lit("x"), Note: kit.Lit("FPCR.AH=1 + 0-NR FP16 (611 vs 2,645 us)")},
+			{Kind: kit.Lit("REAL .HEX VS C"), Label: kit.Lit("Same-Algo Audio Kernel"), Value: kit.Lit("6.22 / 6.04"), Unit: kit.Lit("us"), Note: kit.Lit("Tie (0.97x) vs Clang -O3 <arm_neon.h> · 4.6x vs idiomatic C")},
 			{Kind: kit.Lit("AUDIO DSP"), Label: kit.Lit("16-Voice Hybrid Mixer"), Value: kit.Lit("1.46"), Unit: kit.Lit("us/blk"), Note: kit.Lit("0.014% of 1 core (Windows waveOut)")},
 		},
 	})
@@ -325,46 +325,46 @@ func cVsAsmSection(ctx context.Context, cRows *rx.Signal[[]CCompareRow]) h.Node 
 			Items: []func(context.Context) h.Node{
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
-						Eyebrow:      kit.Lit("02 · THE MISSING EVIDENCE · BARE-METAL AARCH64 VS CLANG -O3 C"),
-						Title:        kit.Lit("Where C Compilers Lose — And Where They Tie"),
-						Lead:         kit.Lit("Hand-written <arm_neon.h> C matches raw machine code on standard streaming SIMD (112.6 vs 112.9 GB/s). Compilers lose 3.8x–4.3x whenever an optimization crosses IEEE-754 strictness (FPCR.AH=1) or repurposes specialized silicon units (AES crypto, 5G complex FMA). Reproducible source: win32/bench_c_vs_asm.c."),
+						Eyebrow:      kit.Lit("02 · THE HONEST EVIDENCE · REAL .HEX BINARY VS SAME-ALGORITHM CLANG -O3 C"),
+						Title:        kit.Lit("The Gains Come From Knowing the Chip — Not From Avoiding C"),
+						Lead:         kit.Lit("Running the actual shipped SYM_AUDIO_MIX_BLOCK binary against Clang -O3 C on the exact same AESE+FCMLA+FP16 algorithm produces a 3% tie (6.22 vs 6.04 us/block; 112.9 vs 112.6 GB/s on Oryon popcount). Both beat idiomatic portable C by 4.6x–4.7x. Direct emission buys 101.4 KiB binary density and explicit register/ABI control, not secret instructions C intrinsics cannot reach. Source: win32/bench_c_vs_asm.c."),
 						HeadingLevel: 2,
 					})
 				},
 				func(ctx context.Context) h.Node {
 					return charts.Bar(ctx, charts.BarOpts{
-						Title:       kit.Lit("Bare-Metal AArch64 Speedup vs Compiler C (Higher = Faster than C)"),
+						Title:       kit.Lit("Speedup vs Idiomatic Portable C: Knowing the Chip Beats Avoiding C"),
 						Labels:      func(*rx.Track) []kit.Text { return cVsAsmLabels },
 						Series:      func(*rx.Track) []charts.Values { return cVsAsmValues },
 						Horizontal:  true,
 						ShowValues:  true,
 						DataToggle:  true,
 						Legend:      charts.LegendNone,
-						ValueTitle:  kit.Lit("Speedup vs C (x)"),
+						ValueTitle:  kit.Lit("Speedup vs Idiomatic C (x)"),
 						FormatValue: func(v float64) string { return fmt.Sprintf("%.2fx", v) },
 					})
 				},
 				func(ctx context.Context) h.Node {
 					return widgets.DataTable(ctx, widgets.DataTableOpts[CCompareRow]{
-						Title:   kit.Lit("Head-to-Head Kernel Measurements (Cortex-X925 Clang -O3 & Oryon GCC -O3)"),
+						Title:   kit.Lit("Head-to-Head Kernel Measurements (Real .hex Binary vs Clang/GCC -O3 C)"),
 						Rows:    cRows,
 						Key:     func(r CCompareRow) string { return r.ID },
 						Striped: true,
 						Columns: []widgets.Column[CCompareRow]{
-							{ID: "kernel", Title: kit.Lit("Kernel"), RowHeader: true, Value: func(r CCompareRow) string { return r.Kernel }},
-							{ID: "c", Title: kit.Lit("Compiler C (-O3)"), Value: func(r CCompareRow) string { return r.CompilerC }},
-							{ID: "asm", Title: kit.Lit("NEON-3D AArch64"), Value: func(r CCompareRow) string { return r.BareMetal }},
+							{ID: "kernel", Title: kit.Lit("Benchmark"), RowHeader: true, Value: func(r CCompareRow) string { return r.Kernel }},
+							{ID: "c", Title: kit.Lit("Clang / GCC -O3 C"), Value: func(r CCompareRow) string { return r.CompilerC }},
+							{ID: "asm", Title: kit.Lit("Real .hex Binary / Same Algo"), Value: func(r CCompareRow) string { return r.BareMetal }},
 							{
 								ID: "delta", Title: kit.Lit("Result"), Value: func(r CCompareRow) string { return r.Delta },
 								Cell: func(ctx context.Context, r CCompareRow) h.Node {
-									tone := widgets.ToneSuccess
-									if strings.HasPrefix(r.Delta, "1.00x") {
-										tone = widgets.ToneInfo
+									tone := widgets.ToneInfo
+									if strings.Contains(r.Delta, "4.") {
+										tone = widgets.ToneSuccess
 									}
 									return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit(r.Delta), Tone: tone})
 								},
 							},
-							{ID: "why", Title: kit.Lit("Why"), Value: func(r CCompareRow) string { return r.Why }},
+							{ID: "why", Title: kit.Lit("Takeaway"), Value: func(r CCompareRow) string { return r.Why }},
 						},
 					})
 				},
@@ -372,7 +372,7 @@ func cVsAsmSection(ctx context.Context, cRows *rx.Signal[[]CCompareRow]) h.Node 
 					return widgets.Callout(ctx, widgets.CalloutOpts{
 						Tone:  widgets.ToneInfo,
 						Title: kit.Lit("The Verdict: Don't Hand-Write Hex for Apps — Separate a 101 KiB Silicon Core from Gameplay"),
-						Text:  kit.Lit("Use verified meta-emitters (zerolang + zero prove on leaf kernels) for the hot engine core, and embed a 1.1 KiB AArch64 Lua JIT (30.7x–39.0x vs VM) so gameplay stays readable high-level Lua (scripts/range_game.lua)."),
+						Text:  kit.Lit("Use reproducible meta-emitters (zerolang, rebuilding byte for byte from source) when ultra-small static binaries and exact ABI control matter, and embed a 1.1 KiB AArch64 Lua JIT (30.7x vs VM on 640 particles) so gameplay stays readable Lua (scripts/range_game.lua)."),
 					})
 				},
 			},
@@ -810,18 +810,18 @@ func warStoriesSection(ctx context.Context) h.Node {
 							},
 							{
 								ID:    "ws-fpcr",
-								Title: kit.Lit("4. Free Precision: Flipping FPCR.AH=1 Once per Thread"),
-								Badge: kit.Lit("4.33x ACES vs C"),
+								Title: kit.Lit("4. Free Precision on Oryon: Flipping FPCR.AH=1 Once per Thread"),
+								Badge: kit.Lit("16.9 -> 22.5 bits"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("Setting FPCR.AH=1 (RPRES) lifts 1-NR FRECPE/FRSQRTE accuracy from 16.9 to 22.5 bits at zero cycle cost — and unlocks 0-NR FP16 ACES tonemapping that beats Clang -O3 C by 4.33x (50.46 dB PSNR)."))
+									return h.P(h.T("On Qualcomm Oryon, setting FPCR.AH=1 (RPRES) lifts 1-NR FRECPE/FRSQRTE accuracy from 16.9 to 22.5 bits at zero cycle cost. On NVIDIA N1X, FPCR.AH=1 leaves FRECPE/FRSQRTE precision unchanged — the 4.40x ACES speedup on N1X comes purely from FP16 and skipping Newton-Raphson (reproducible in plain Clang -O3 C)."))
 								},
 							},
 							{
 								ID:    "ws-jit",
 								Title: kit.Lit("5. Separating Gameplay Into a 1.1 KiB Self-Hosted AArch64 Lua JIT"),
-								Badge: kit.Lit("30.7x–39.0x Lua"),
+								Badge: kit.Lit("30.7x Lua"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("Instead of writing game logic in raw hex, a 1.1 KiB JIT inside the binary maps 24 live Lua FP locals to s8..s31 with zero stack spills (2.50 us on 640 particles, 3.08 ns/particle on 6,400 particles) and drives real 3D brass shell casing bounces via lock-free audio.play_3d."))
+									return h.P(h.T("Instead of writing game logic in raw hex, a 1.1 KiB JIT inside the binary maps 24 live Lua FP locals to s8..s31 with zero stack spills (30.7x faster than the VM on 640 particles / 2.50 us pure Lua; 3.08 ns/particle on 6,400-particle stress) and drives real 3D brass shell casing bounces via lock-free audio.play_3d."))
 								},
 							},
 						},
@@ -834,7 +834,7 @@ func warStoriesSection(ctx context.Context) h.Node {
 
 func reproSection(ctx context.Context) h.Node {
 	cmds := strings.Join([]string{
-		"# 1. Rebuild Oryon .hex + byte-identical Linux ELF64 (103,816 B) and N1X .hex (103,688 B)",
+		"# 1. Rebuild Oryon .hex + byte-identical Linux ELF64 (103,864 B) and N1X .hex (103,736 B)",
 		"python3 scripts/emit_m1_hex.py --target oryon   # writes src/aarch64/neon3d_m1_obj.hex + build/neon3d_m1_obj",
 		"python3 scripts/emit_m1_hex.py --target n1x     # writes src/aarch64/neon3d_n1x.hex",
 		"",
@@ -864,11 +864,11 @@ func reproSection(ctx context.Context) h.Node {
 func footerSection(ctx context.Context) h.Node {
 	return widgets.Footer(ctx, widgets.FooterOpts{
 		Label: kit.Lit("NEON-3D Project Metadata"),
-		Note:  kit.Lit("Linux ELF64 (103,816 B) rebuilds byte for byte from source via vercel-labs/zerolang (leaf kernels proved with zero prove · MIT License). Note: this interactive Go/Wasm report site itself is ~4.2 MiB gzipped (Go js/wasm runtime + charts) — completely separate from the 101.4 KiB engine."),
+		Note:  kit.Lit("Linux ELF64 (103,864 B) rebuilds byte for byte from source via vercel-labs/zerolang (3 leaf-kernel SMT-LIB2 VCs emitted via zero prove with solver: none, checked by zero verify-leaf + oracle tests; MIT code license, see ASSETS_LICENSES.md for third-party models/audio). Note: this interactive Go/Wasm report site itself is ~4.2 MiB gzipped (Go js/wasm runtime + charts) — completely separate from the 101.4 KiB engine."),
 		Cells: []widgets.FooterCell{
 			{
 				Label: kit.Lit("ENGINE BINARIES"),
-				Value: kit.Lit("103,816 B Oryon ELF64 · 103,688 B N1X"),
+				Value: kit.Lit("103,864 B Oryon ELF64 · 103,736 B N1X"),
 				Wide:  true,
 			},
 			{

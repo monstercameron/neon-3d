@@ -45,7 +45,7 @@ var precedenceRows = []PrecedenceRow{
 		BeforeAfter:   "0 -> 614 B Linux ELF64 (rebuilds byte for byte)",
 		Speedup:       "Zero libc",
 		BinaryKB:      "0.6 KiB",
-		Summary:       "Direct AArch64 ELF64 emission via zerolang; standalone leaf micro-kernels formally proved with zero prove, full binary verified for zero undefined instructions.",
+		Summary:       "Direct AArch64 ELF64 emission via zerolang; 3 standalone leaf micro-kernels ship SMT-LIB2 VCs from zero prove (checked via zero verify-leaf + oracle tests, solver: none), full binary verified for zero undefined instructions.",
 		Col:           0, Row: 1,
 	},
 	{
@@ -214,12 +214,12 @@ var precedenceRows = []PrecedenceRow{
 		Order:         12,
 		Stage:         "24-Reg Zero-Spill AArch64 Lua JIT",
 		ShortLabel:    "24-Reg Lua JIT",
-		Metric:        "30.7x–39.0x Lua",
+		Metric:        "30.7x Lua (2.50 us)",
 		Subsystem:     "Lua JIT",
 		Prerequisites: "NLUA v2 Compiler · ISA Matrix + FPCR.AH",
 		Unlocks:       "4x4 PCF + Warehouse IBL · Hybrid Audio",
-		BeforeAfter:   "76.82 -> 2.50 us (640p) | 3.08 ns/p (6,400p)",
-		Speedup:       "30.7x–39.0x",
+		BeforeAfter:   "76.82 -> 2.50 us pure Lua (640p); 3.08 ns/p (6,400p)",
+		Speedup:       "30.7x Lua",
 		BinaryKB:      "93.5 KiB",
 		Summary:       "1.1 KiB self-hosted AArch64 JIT pinning 24 live Lua locals in s8..s31 with zero stack spills and x24 pinned to the array base.",
 		Col:           3, Row: 3,
@@ -317,57 +317,57 @@ var precedenceEdges = []dagEdge{
 	{From: "luajit", To: "audio"},
 }
 
-// Head-to-head evidence: Bare-Metal AArch64 ISA vs Clang -O3 C (measured on Cortex-X925 via win32/bench_c_vs_asm.c
-// and Oryon popcount via devlog.md §4).
+// Head-to-head evidence: ACTUAL .hex binary (SYM_AUDIO_MIX_BLOCK) vs same-algorithm Clang -O3 C
+// (measured on Cortex-X925 via win32/bench_c_vs_asm.c and Oryon popcount via devlog.md §4).
 var cVsAsmLabels = kit.Lits(
-	"720p ACES + Gamma (921K px, X925)",
-	"4-Voice Audio DSP (512f @ 48kHz, X925)",
-	"16 MiB Popcount vs Scalar C (Oryon)",
-	"16 MiB Popcount vs <arm_neon.h> C (Oryon)",
+	"4-Voice Audio: Same-Algo C vs Idiomatic C (X925)",
+	"4-Voice Audio: Real .hex vs Idiomatic C (X925)",
+	"720p ACES: FP16 0-NR C vs FP32 C (X925)",
+	"16 MiB Popcount: .hex vs <arm_neon.h> C (Oryon)",
 )
 
 var cVsAsmValues = []charts.Values{
 	{
 		Key:    "speedup",
-		Name:   kit.Lit("Bare-Metal AArch64 Speedup vs Compiler C (x)"),
+		Name:   kit.Lit("Speedup vs Idiomatic Portable C (or vs Same-Algo C on Popcount)"),
 		Slot:   1,
-		Values: []float64{4.33, 3.83, 3.50, 1.00},
+		Values: []float64{4.72, 4.58, 4.40, 1.00},
 	},
 }
 
 type CCompareRow struct {
-	ID         string
-	Kernel     string
-	CompilerC  string
-	BareMetal  string
-	Delta      string
-	Why        string
+	ID        string
+	Kernel    string
+	CompilerC string
+	BareMetal string
+	Delta     string
+	Why       string
 }
 
 var cCompareRows = []CCompareRow{
 	{
-		ID:        "aces",
-		Kernel:    "720p ACES Tonemap + Gamma (921,600 px, X925)",
-		CompilerC: "2,645 us (-O3 C) · 1,433 us (<arm_neon.h> FP32)",
-		BareMetal: "611 us (FPCR.AH=1 + 0-NR FRECPE.8H/FRSQRTE.8H)",
-		Delta:     "4.33x vs C (2.34x vs FP32 NEON)",
-		Why:       "Clang -O3 cannot flip FPCR.AH=1 or drop Newton-Raphson steps without violating IEEE-754 (PSNR 50.46 dB).",
-	},
-	{
-		ID:        "audio",
-		Kernel:    "4-Voice Polyphonic Audio DSP (512f @ 48 kHz, X925)",
-		CompilerC: "20.70 us (-O3 C: LCG + sinf + FP32 mix + fdiv)",
-		BareMetal: "5.40 us (AESE+AESMC + FCMLA.4S + FMLA.8H + FRECPE.8H)",
-		Delta:     "3.83x vs C",
-		Why:       "No compiler repurposes AES crypto instructions for acoustic noise or 5G complex FMA for damped steel partials.",
+		ID:        "audio-hex",
+		Kernel:    "4-Voice Audio + 4-Tap Reverb (512f @ 48 kHz, X925)",
+		CompilerC: "28.50 us idiomatic C · 6.04 us same-algo <arm_neon.h> C",
+		BareMetal: "6.22 us (ACTUAL SYM_AUDIO_MIX_BLOCK from engine blob)",
+		Delta:     "4.58x vs idiom. C · 0.97x tie vs same-algo C",
+		Why:       "Proves the 4.6x win comes from knowing the chip (AESE+FCMLA+FP16); same-algo Clang -O3 C ties our .hex within 3%.",
 	},
 	{
 		ID:        "popcount",
 		Kernel:    "16 MiB NEON Popcount (devlog.md §4, Oryon)",
 		CompilerC: "352 B · 112.6 GB/s (<arm_neon.h> GCC -O3)",
 		BareMetal: "312 B · 112.9 GB/s (popcount_neon.hex)",
-		Delta:     "1.00x (Dead heat; 3.5x vs scalar C)",
-		Why:       "Honest limit: on standard bandwidth-bound SIMD where intrinsics expose the exact op, C ties raw machine code.",
+		Delta:     "1.00x tie (3.5x vs scalar C)",
+		Why:       "Dead heat with C intrinsics on streaming SIMD; bare-metal emission saves 40 bytes of code footprint.",
+	},
+	{
+		ID:        "aces-algo",
+		Kernel:    "720p ACES Tonemap (921K px, X925, Clang -O3 C vs C)",
+		CompilerC: "2,578 us idiomatic FP32 C (fdiv + sqrtf)",
+		BareMetal: "586 us FP16 0-NR <arm_neon.h> C (no FPCR.AH!)",
+		Delta:     "4.40x (algorithm/precision win in plain C)",
+		Why:       "Gain comes from FP16 and skipping Newton-Raphson (FPCR.AH=1 does not change FRECPE/FRSQRTE on N1X).",
 	},
 }
 
@@ -432,7 +432,7 @@ var galleryImages = []widgets.GalleryImage{
 	{
 		Src:     "images/shoothouse_hero.png",
 		Alt:     kit.Lit("NEON-3D Shoothouse 1920x1080 CPU render"),
-		Caption: kit.Lit("Shoothouse Hero · 1920x1080 --fx-ultra (178 FPS measured on N1X)"),
+		Caption: kit.Lit("Shoothouse Hero · 1920x1080 --fx-ultra (187 FPS measured on N1X)"),
 		Width:   1920,
 		Height:  1080,
 	},
