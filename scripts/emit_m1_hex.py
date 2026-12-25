@@ -120,9 +120,11 @@ class A64HexBuilder:
     def cmp_imm(self, rn, imm, w=False): self.sub_imm(31, rn, imm, w=w, s=True)
 
     def add_reg(self, rd, rn, rm, lsl=0, w=False, s=False):
+        assert (rd != 31 or s) and rn != 31 and rm != 31, f"add_reg encodes reg 31 as XZR, not SP! ({rd}, {rn}, {rm})"
         self.emit(((0 if w else 1) << 31) | ((1 if s else 0) << 29) | (0b01011000 << 21) | (rm << 16) | ((lsl & 63) << 10) | (rn << 5) | rd,
                   f"add {'w' if w else 'x'}{rd}, {'w' if w else 'x'}{rn}, {'w' if w else 'x'}{rm}")
     def sub_reg(self, rd, rn, rm, lsl=0, w=False, s=False):
+        assert (rd != 31 or s) and rm != 31, f"sub_reg encodes rd/rm=31 as XZR, not SP! ({rd}, {rn}, {rm})"
         self.emit(((0 if w else 1) << 31) | (1 << 30) | ((1 if s else 0) << 29) | (0b01011000 << 21) | (rm << 16) | ((lsl & 63) << 10) | (rn << 5) | rd,
                   f"sub{'s' if s else ''} {'w' if w else 'x'}{rd}, {'w' if w else 'x'}{rn}, {'w' if w else 'x'}{rm}")
     def cmp_reg(self, rn, rm, w=False): self.sub_reg(31, rn, rm, w=w, s=True)
@@ -433,7 +435,8 @@ class A64HexBuilder:
     def cbnz(self, rt, lbl, w=False): self.emit(((0 if w else 1) << 31) | 0x35000000 | rt, f"cbnz {'w' if w else 'x'}{rt}, {lbl}", ("b19", lbl))
     def adr(self, rd, lbl): self.emit(0x10000000 | rd, f"adr x{rd}, {lbl}", ("adr", lbl))
 
-    def finalize_hex(self, out_path):
+    def finalize_hex(self, out_path, out_bin=None):
+        import hashlib
         total_size = self.pc
         lines = [
             "; neon3d_m1_obj — Pure-zerolang 18-Core TBDR V-Buffer + NEON SIMD + HDRI + PBR + Shadows + Wayland",
@@ -445,6 +448,8 @@ class A64HexBuilder:
         struct.pack_into("<HHIQQQIHHHHHH", hdr, 16, 3, 0xB7, 1, self.base, 64, 0, 0, 64, 56, 2, 0, 0, 0)
         struct.pack_into("<IIQQQQQQ", hdr, 64, 1, 5, 0, 0, 0, total_size, total_size, 0x10000)
         struct.pack_into("<IIQQQQQQ", hdr, 120, 0x6474e551, 6, 0, 0, 0, 0, 0, 16)
+        raw_bin = bytearray(total_size)
+        raw_bin[0:176] = hdr
         lines.append("; === ELF64 Header + Program Headers (176 bytes, 0x0000..0x00af) ===")
         for off in range(0, 176, 16):
             lines.append(f"{off:04x}: " + " ".join(f"{x:02x}" for x in hdr[off:off+16]))
@@ -457,6 +462,7 @@ class A64HexBuilder:
             if off in rev_labels:
                 for lname in rev_labels[off]: lines.append(f"; {lname}:")
             if isinstance(item, bytes):
+                raw_bin[off:off+len(item)] = item
                 for i in range(0, len(item), 16):
                     ch = item[i:i+16]
                     c = f"  ; {comment}" if (i == 0 and comment) else ""
@@ -479,10 +485,18 @@ class A64HexBuilder:
                         imm = delta & 0x1FFFFF
                         word |= ((imm & 3) << 29) | (((imm >> 2) & 0x7FFFF) << 5)
                 b_raw = struct.pack("<I", word)
+                raw_bin[off:off+4] = b_raw
                 lines.append(f"{off:04x}: " + " ".join(f"{x:02x}" for x in b_raw) + f"  ; {comment}")
 
         with open(out_path, "w") as f: f.write("\n".join(lines) + "\n")
-        print(f"Emitted {out_path}: {total_size} bytes (0x{total_size:04x})")
+        sha = hashlib.sha256(raw_bin).hexdigest()
+        print(f"Emitted {out_path}: {total_size} bytes (0x{total_size:04x}) sha256={sha}")
+        if out_bin:
+            os.makedirs(os.path.dirname(out_bin), exist_ok=True)
+            with open(out_bin, "wb") as bf: bf.write(raw_bin)
+            try: os.chmod(out_bin, 0o755)
+            except OSError: pass
+            print(f"Emitted {out_bin}: {total_size} bytes (ELF64, sha256={sha})")
 
 # =========================================================================
 # 1.38 GiB Virtual Arena Layout (MADV_HUGEPAGE — 32 MiB OBJ, 1024x1024 SMAP, 65k tris/tile!)
@@ -1412,22 +1426,40 @@ b.movz(24, 0); b.movz(26, 0)
 b.label("ppm_no_psim")
 
 # In --ppm mode: if TAA or Motion Blur is ON, step 8 frames at 120 FPS smoothly ending at t = 0.50!
+# Measure REAL frame time via read_time_ns (never hardcoded FPS!) before stamping the final HUD.
+st_str(31, ST_HUD_LEN, w=True)
 st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True)
 b.cbz(0, "ppm_single")
-b.mov_imm64(0, 240); b.mov_imm64(1, 417); b.bl("format_hud_str")
 b.movz(24, 0) # k = 0..7 -> t = 0.50 - (7 - k) * 0.0083333 (120 FPS motion!)
 b.label("ppm_taa_lp")
 b.cmp_imm(24, 8); b.bcc("hs", "ppm_write")
+b.cmp_imm(24, 6); b.bcc("ne", "ppm_taa_not6")
+b.bl("read_time_ns"); st_str(0, ST_T0_NS)
+b.label("ppm_taa_not6")
 b.movz(0, 7); b.sub_reg(0, 0, 24); b.scvtf_s_x(0, 0)
 b.load_f32(1, -0.008333333); b.load_f32(2, 0.50); b.fmadd(0, 0, 1, 2)
 st_str_s(0, ST_ELAPSED_F32)
 b.bl("render_frame")
+b.cmp_imm(24, 6); b.bcc("ne", "ppm_taa_next")
+# Compute REAL measured FPS & ms*100 from steady-state frame k=6 for the final k=7 HUD!
+b.bl("read_time_ns"); st_ldr(2, ST_T0_NS); b.sub_reg(6, 0, 2)
+b.movz(7, 1000); b.cmp_reg(6, 7); b.csel(6, 7, 6, 3) # max(dt_ns, 1000)
+b.mov_imm64(8, 1000000000); b.udiv(0, 8, 6)
+b.mov_imm64(8, 10000);      b.udiv(1, 6, 8)
+b.bl("format_hud_str")
+b.label("ppm_taa_next")
 b.add_imm(24, 24, 1); b.b("ppm_taa_lp")
 
 b.label("ppm_single")
 b.load_f32(0, 0.50); st_str_s(0, ST_ELAPSED_F32)
-b.mov_imm64(0, 240); b.mov_imm64(1, 417); b.bl("format_hud_str")
+b.bl("read_time_ns"); st_str(0, ST_T0_NS)
 b.bl("render_frame")
+b.bl("read_time_ns"); st_ldr(2, ST_T0_NS); b.sub_reg(6, 0, 2)
+b.movz(7, 1000); b.cmp_reg(6, 7); b.csel(6, 7, 6, 3)
+b.mov_imm64(8, 1000000000); b.udiv(0, 8, 6)
+b.mov_imm64(8, 10000);      b.udiv(1, 6, 8)
+b.bl("format_hud_str")
+st_ldr(18, ST_FB_PTR); b.bl("draw_hud_top_right")
 b.label("ppm_write")
 b.adr(0, "str_ppm_path"); b.bl("write_ppm_and_crc")
 b.movz(0, 0); b.movz(8, 94); b.svc(0)
@@ -2697,11 +2729,18 @@ b.ldp_post(29, 30, 31, 16); b.ret()
 b.label("load_obj")
 b.stp_pre(29, 30, 31, -16)
 b.movn(0, 99); b.mov(1, 28); b.movz(2, 0); b.movz(3, 0); b.movz(8, 56); b.svc(0)
+b.cmp_imm(0, 0); b.bcc("lt", "load_obj_err")
 b.mov(10, 0)
 b.mov(0, 10); b.mov(1, 19); b.mov_imm64(2, 32*1024*1024 - 1); b.movz(8, 63); b.svc(0)
+b.cmp_imm(0, 0); b.bcc("lt", "load_obj_err")
 b.mov(11, 0)
 b.movz(1, 0, w=True); b.strb_reg(1, 19, 11)
 b.mov(0, 10); b.movz(8, 57); b.svc(0)
+b.b("load_obj_parse")
+b.label("load_obj_err")
+b.movz(0, 2); b.adr(1, "str_obj_err"); b.movz(2, 34); b.movz(8, 64); b.svc(0)
+b.movz(0, 1); b.movz(8, 94); b.svc(0)
+b.label("load_obj_parse")
 
 b.mov_imm64(15, OFF_SRC_UVS); b.add_reg(15, 19, 15); b.str_u(31, 15, 0)
 b.mov(10, 19); b.add_reg(11, 19, 11)
@@ -7480,7 +7519,10 @@ for k in (-4, -3, -2, -1, 1, 2, 3, 4):
         b.add_reg(0, 25, 25, lsl=1, w=True); b.add_reg(1, 29, 29, lsl=1, w=True)
     else:
         sh = {1: 0, 2: 1, 4: 2}[abs(k)]
-        b.add_reg(0, 31, 25, lsl=sh, w=True); b.add_reg(1, 31, 29, lsl=sh, w=True)
+        if sh == 0:
+            b.mov(0, 25, w=True); b.mov(1, 29, w=True)
+        else:
+            b.lsl_imm(0, 25, sh, w=True); b.lsl_imm(1, 29, sh, w=True)
     if k < 0: b.sub_reg(0, 31, 0, w=True); b.sub_reg(1, 31, 1, w=True)
     b.add_imm(0, 0, 64, w=True); b.asr_imm(0, 0, 7); b.add_imm(1, 1, 64, w=True); b.asr_imm(1, 1, 7)
     b.add_reg(0, 6, 0, w=True); b.add_reg(1, 8, 1, w=True)
@@ -9950,10 +9992,12 @@ _emit_audio_engine(b, {
     "ST_PLR_GND":     ST_PLR_GND,
 })
 
+b.align(4)
+b.label("str_obj_err")
+b.data(b"neon3d: failed to open model file\n", "missing model error message")
+
 b.align(8)
-_out_hex = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "src", "aarch64",
-    "neon3d_n1x.hex" if IS_N1X else "neon3d_m1_obj.hex"
-)
-b.finalize_hex(_out_hex)
+_root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_out_hex = os.path.join(_root_dir, "src", "aarch64", "neon3d_n1x.hex" if IS_N1X else "neon3d_m1_obj.hex")
+_out_bin = None if IS_N1X else os.path.join(_root_dir, "build", "neon3d_m1_obj")
+b.finalize_hex(_out_hex, out_bin=_out_bin)

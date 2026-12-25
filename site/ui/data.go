@@ -160,14 +160,14 @@ var precedenceRows = []PrecedenceRow{
 		ID:            "N10",
 		Tier:          "T3 · Fusion & Carmack",
 		Order:         11,
-		Stage:         "46x NEON Jolt Physics & Shared Gfx<->Phys Frustum Cull",
+		Stage:         "46x–71x NEON Jolt Physics & Shared Gfx<->Phys Frustum Cull",
 		Subsystem:     "Physics / ECS",
 		Prerequisites: "N6, N2",
 		Unlocks:       "N14",
-		BeforeAfter:   "Chaos 410 -> 8.9 us | Settled 350 -> 4.9 us",
-		Speedup:       "46.0x / 71.3x",
-		BinaryKB:      "92.1 KiB",
-		Summary:       "4-wide NEON contact constraints, velocity-threshold body sleeping, and zero-copy shared AABB frustum culling cutting P1/P2 vertex work by 1.32x.",
+		BeforeAfter:   "Chaos 810.4 -> 17.63 us | Settled 259–365 -> 5.12 us",
+		Speedup:       "46.0x / 71.0x",
+		BinaryKB:      "89.2 KiB",
+		Summary:       "4-wide NEON contact constraints, velocity-threshold body sleeping (103 entities / 76 dynamic), and zero-copy shared AABB frustum culling cutting P1/P2 vertex work by 1.32x.",
 	},
 	{
 		ID:            "N11",
@@ -177,10 +177,10 @@ var precedenceRows = []PrecedenceRow{
 		Subsystem:     "Lua JIT",
 		Prerequisites: "N7, N3",
 		Unlocks:       "N14",
-		BeforeAfter:   "95.3 -> 2.50 us (640 particles + 32 calls)",
-		Speedup:       "39.0x Lua",
-		BinaryKB:      "94.3 KiB",
-		Summary:       "1.1 KiB pure-zerolang AArch64 native JIT keeping 24 live FP vars in s8..s31 with pinned x24 array base and DC CVAU/IC IVAU cache maintenance (3.08 ns/particle).",
+		BeforeAfter:   "76.82 -> 2.50 us (640p, 30.7x) | 3.08 ns/p (6,400p, 39.0x)",
+		Speedup:       "30.7x–39.0x",
+		BinaryKB:      "93.5 KiB",
+		Summary:       "1.1 KiB pure-zerolang AArch64 native JIT keeping 24 live FP vars in s8..s31 with pinned x24 array base and DC CVAU/IC IVAU cache maintenance (3.08 ns/particle on 6,400-particle stress).",
 	},
 	{
 		ID:            "N12",
@@ -327,8 +327,8 @@ func buildPrecedenceNodes() []widgets.EditorNode {
 
 		// Tier 3 (Column X = 4)
 		node("N9", "T3 · 8px Shade + Z-Bands", "501 FPS · 3-barrier post", 4, 1, true, true, byID["N9"]),
-		node("N10", "T3 · 46x NEON Jolt + Cull", "71.3x sleep · 1.32x P1", 4, 3, true, true, byID["N10"]),
-		node("N11", "T3 · 24-Reg Lua JIT", "39.0x · 3.08 ns/part", 4, 4, true, true, byID["N11"]),
+		node("N10", "T3 · 46x NEON Jolt + Cull", "71x sleep · 1.32x P1", 4, 3, true, true, byID["N10"]),
+		node("N11", "T3 · 24-Reg Lua JIT", "30.7x–39.0x · 3.08 ns/p", 4, 4, true, true, byID["N11"]),
 		node("N12", "T3 · 4-Wide NEON Skinning", "1.64x P1 · 527 FPS", 4, 5, true, true, byID["N12"]),
 
 		// Tier 4 (Column X = 5)
@@ -410,25 +410,25 @@ var resLabels = kit.Lits("360p", "720p", "900p", "1080p", "1440p", "4K UHD")
 var resBarValues = []charts.Values{
 	{
 		Key:    "oryon",
-		Name:   kit.Lit("Qualcomm Oryon 18-Core (Linux -j 17, 98,768 B)"),
+		Name:   kit.Lit("Qualcomm Oryon 18-Core (Linux -j 17, 8dd4859)"),
 		Slot:   1,
 		Values: []float64{1038, 506, 339, 249, 148, 68},
 	},
 	{
 		Key:    "n1x",
-		Name:   kit.Lit("NVIDIA RTX Spark N1X 20-Core (Win11 -j 20, 98,640 B)"),
+		Name:   kit.Lit("NVIDIA RTX Spark N1X 20-Core (Win11 -j 20, 8dd4859)"),
 		Slot:   2,
 		Values: []float64{862, 362, 244, 193, 126, 62},
 	},
 }
 
-// Chart 3: Subsystem Breakthrough Speedup Multipliers (horizontal bar).
+// Chart 3: Subsystem Breakthrough Speedup Multipliers (horizontal bar, matched to devlog.md §§51–52).
 var speedupLabels = kit.Lits(
-	"Jolt Physics (Settled Sleep)",
-	"Jolt Physics (Chaos 120 Bodies)",
+	"Jolt Physics (Settled Sleep, 103 ent)",
+	"Jolt Physics (Chaos, 32-52 flying)",
+	"AArch64 Lua JIT (6,400 Particles)",
 	"AArch64 Lua JIT (640 Particles)",
 	"Ferrari 458 (4-Wide SoA PBR)",
-	"Camera-Moving --fx-ultra",
 	"Skeletal Skinning Phase 1",
 )
 
@@ -437,7 +437,7 @@ var speedupBarValues = []charts.Values{
 		Key:    "mult",
 		Name:   kit.Lit("Measured Speedup (x)"),
 		Slot:   3,
-		Values: []float64{71.3, 46.0, 39.0, 2.52, 1.97, 1.64},
+		Values: []float64{71.0, 46.0, 39.0, 30.7, 2.52, 1.64},
 	},
 }
 
@@ -488,7 +488,7 @@ var galleryImages = []widgets.GalleryImage{
 }
 
 var pipelineFlowSteps = []widgets.FlowStep{
-	{Kind: widgets.FlowStart, Label: kit.Lit("P0 · Lua JIT + Jolt Physics + Skeletal Skin"), Detail: kit.Lit("2.50 us native AArch64 Lua JIT + 4.9-8.9 us NEON Jolt solver + 64B col-major bone skinning")},
+	{Kind: widgets.FlowStart, Label: kit.Lit("P0 · Lua JIT + Jolt Physics + Skeletal Skin"), Detail: kit.Lit("0.08–2.50 us native AArch64 Lua JIT + 5.1–17.6 us NEON Jolt solver + 64B col-major bone skinning")},
 	{Kind: widgets.FlowAction, Label: kit.Lit("P1–P2 · Vertex Xform, 3D Near-Clip & Tile Bin"), Detail: kit.Lit("Shared physics AABB frustum cull, Sutherland-Hodgman z_near=0.08 clipping, lock-free 64x64 tile bins")},
 	{Kind: widgets.FlowAction, Label: kit.Lit("P3 · 64-Band Branchless Shadow Map"), Detail: kit.Lit("8-insn NEON shadow transform, 64 horizontal bands, 64x64 dilated shadow occupancy bitmask")},
 	{Kind: widgets.FlowCondition, Label: kit.Lit("P4 · 4-Wide SoA PBR + 16-Slot Tri-Cache"), Detail: kit.Lit("Baked 256 KiB floor LUT on 88% unshadowed quads; else full Cook-Torrance PBR, 4x4 sub-texel PCF & 2.5D Z-band tiled lights")},

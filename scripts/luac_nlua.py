@@ -90,6 +90,8 @@ SYS_APIS = {
     "fps.is_grounded":    (31, 0, 1),
     "fps.move_collide":   (32, 4, 0),
     "fps.get_action":     (33, 0, 1),
+    "audio.play":         (34, 4, 0),
+    "audio.play_3d":      (35, 6, 0),
 }
 
 def enc_abc(op, a, b=0, c=0):

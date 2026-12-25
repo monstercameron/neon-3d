@@ -35,8 +35,8 @@ CLIPS = [
     ),
     (
         "shell_ping.wav",
-        "Single empty 9mm brass bullet shell casing dropping and pinging twice on a hard concrete floor",
-        0.8, 0.60, 1, False,
+        "Single tiny hollow brass 9mm bullet casing single dry light impact tick on dusty concrete floor, very short crisp realistic brass tap",
+        0.5, 0.65, 1, False,
     ),
     (
         "steel_ding.wav",

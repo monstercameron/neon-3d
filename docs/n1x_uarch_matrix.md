@@ -279,7 +279,7 @@ Instead of maintaining a divergent fork, `scripts/emit_m1_hex.py` supports `--ta
 
 ---
 
-## 7. Unconventional AArch64 Audio-DSP ISA Study & 3.1 KiB 16-Voice Polyphonic Sound Engine
+## 7. Unconventional AArch64 Audio-DSP ISA Study & 4.5 KiB 16-Voice Hybrid Sound Engine
 
 Following the exact same empirical philosophy ("use the most optimal ISA instruction regardless of what it was originally designed for"), `win32/n1x_audio_isa_probe.c` benchmarked six unconventional audio-DSP primitives on bare N1X silicon (`512`-sample `48 kHz` blocks = `10.67 ms` real-time budget):
 
@@ -292,10 +292,10 @@ Following the exact same empirical philosophy ("use the most optimal ISA instruc
 | **E. Soft-Clip Limiter + Stereo Pack** | `FDIV.4S` (`271.0 ns`) | **`FABS.8H + FRECPE.8H + FCVTZS.8H + ZIP1/2.8H` (`72.6 ns`)** | **`3.73×`** (`0.56 c/frm`) | **`1.06×`** | Branchless `x/(1+|x|)` limiter + `int16` L/R interleave |
 | **F. Fractional Pitch Resampling** | Scalar linear (`393.2 ns`) | **`SVE2 LD1SH` Gather + FMLA (`163.6 ns`)** | **`2.40×`** (`1.26 c/s`) | **`1.51×`** | Pitch-shifted PCM sample resampling |
 
-- **Implemented in `scripts/emit_audio_engine.py` (`+4,416 B` = `4.3 KiB` in both `neon3d_m1_obj.hex` and `neon3d_n1x.hex`):**
-  - **Hybrid Studio WAV + Looping Stereo BGM + Spatialized Ambience + Zero-Asset Procedural 16-Voice Polyphonic Engine:** Plays `14` ElevenLabs studio shoothouse clips in `assets/audio/` — looping stereo tactical BG music (`bgm_tactical.wav`, overridable via `--bgm <file.wav>`), looping stereo concrete warehouse room tone (`ambience.wav`), periodic AES-entropy-scheduled spatialized ambient room accents (`ambient_metal.wav`, `ambient_distant.wav`), and `10` interactive action SFX (gunshot, slide clack, brass shell, AR500 steel target + `+2/+4` semitone Combo x2/x3+, crate impact, 3-stage reload mag-out/mag-in/rack, alternating footsteps & jump landing) — accelerated with AArch64 **`LD2.8H`** stereo de-interleaving loads, **`SCVTF.8H` + `FMLA.8H`** 1:1 bulk mixing, and a `48.16` fixed-point linear resampler, while seamlessly falling back to zero-asset **`AESE+AESMC` + `FCMLA.4S`** procedural synthesis (`--proc-only`).
+- **Implemented in `scripts/emit_audio_engine.py` (`~4.5 KiB` in both `neon3d_m1_obj.hex` (`103,816 B`) and `neon3d_n1x.hex` (`103,688 B`)):**
+  - **Hybrid Studio WAV + Looping Stereo BGM + Spatialized Ambience + Lua 3D Shell Casing Physics + Zero-Asset Procedural 16-Voice Engine:** Plays `14` ElevenLabs studio shoothouse clips in `assets/audio/` — looping stereo tactical BG music (`bgm_tactical.wav`, overridable via `--bgm <file.wav>`), looping stereo concrete warehouse room tone (`ambience.wav`), periodic AES-entropy-scheduled spatialized ambient room accents (`ambient_metal.wav`, `ambient_distant.wav`), and `10` interactive action SFX (gunshot, slide clack, Lua-simulated 3D bouncing brass shells via lock-free SPSC `audio.play_3d`, AR500 steel target + `+2/+4` semitone Combo x2/x3+, crate impact, 3-stage reload mag-out/mag-in/rack, alternating footsteps & jump landing) — accelerated with AArch64 **`LD2.8H`** stereo de-interleaving loads, **`SCVTF.8H` + `FMLA.8H`** 1:1 bulk mixing, and a `48.16` fixed-point linear resampler, while seamlessly falling back to zero-asset **`AESE+AESMC` + `FCMLA.4S`** procedural synthesis (`--proc-only`).
   - Both looping stereo tracks (`SFX_AMBIENCE` & `SFX_BGM`) are protected from round-robin voice stealing, mixed with `64 KiB` stereo concrete-warehouse early-reflection reverb and `FRECPE.8H` hyperbolic soft-clipper.
   - **Measured Full 16-Voice Polyphonic Showcase (`--audio-demo`, `3.80s` @ `48 kHz` stereo):**
-    - **ElevenLabs 14-Clip (BGM + Ambience + Ambient FX + Action SFX):** **`0.52 ms` total (`1.45 µs` per `10.67 ms` block = `7,356×` faster than real time / `0.014%` of 1 core)**, peak `20,144 / 32,767` (`61.5%`, zero clipping), RMS `4,532.7`.
-    - **Zero-Asset Procedural Fallback (`--proc-only`, `AESE+FCMLA`):** **`0.75 ms` total (`2.11 µs` / block = `0.020%` of 1 core)**, peak `22,688 / 32,767` (`69.2%`), RMS `2,965.4`.
-  - Wired live to Windows speakers via `winmm` `waveOut` (`4 × 512` frames, `TIME_CRITICAL` thread, `--bgm <wav>`, `--no-bgm`, `--no-ambience`, zero overhead in `--bench`).
+    - **ElevenLabs 14-Clip (BGM + Ambience + Ambient FX + Action SFX):** **`0.52 ms` total (`1.46 µs` per `10.67 ms` block = `7,306×` faster than real time / `0.014%` of 1 core)**, peak `20,160 / 32,767` (`61.5%`, zero clipping), RMS `4,525.0`.
+    - **Zero-Asset Procedural Fallback (`--proc-only`, `AESE+FCMLA`):** **`0.79 ms` total (`2.21 µs` / block = `4,826×` realtime / `0.021%` of 1 core)**, peak `22,688 / 32,767` (`69.2%`), RMS `2,965.4`.
+  - Live speaker playback is currently wired on **Windows 11 ARM64 only** (`win32/neon3d_win32.c` `winmm waveOut`, `4 × 512` frames, `TIME_CRITICAL` thread, `--bgm <wav>`, `--no-bgm`, `--no-ambience`, zero overhead in `--bench`); Linux ALSA/PipeWire output is not yet wired.

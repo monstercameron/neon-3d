@@ -33,6 +33,7 @@ from emit_ecs_jolt import (
     ECS_MASK, ECS_POS, ECS_ROT, ECS_PREV_POS, ECS_PREV_ROT, ECS_VEL, ECS_ANGVEL,
     ECS_HALFEXT, ECS_AABB_MIN, ECS_AABB_MAX, ECS_ROT_MAT, ECS_PREV_MAT
 )
+from emit_audio_engine import OFF_AUDIO_STATE, AS_CMD_HEAD, AS_CMD_RING
 
 OFF_LUA_RAW    = 0x55380000
 OFF_LUA_VM     = 0x553C0000
@@ -60,10 +61,10 @@ LM_JIT_BUF     = LUA_META + 0x30  # u64 (256 KiB mmap RWX executable buffer!)
 LM_JIT_OK      = LUA_META + 0x38  # u32 (1 = native AArch64 JIT active!)
 LM_JIT_BYTES   = LUA_META + 0x3C  # u32
 
-HLP_SINCOS     = 34
-HLP_RAND       = 35
-HLP_SYS_TRAMP  = 36
-HLP_CALL_TRAMP = 37
+HLP_SINCOS     = 40
+HLP_RAND       = 41
+HLP_SYS_TRAMP  = 42
+HLP_CALL_TRAMP = 43
 
 
 def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
@@ -163,9 +164,9 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_u(0, 11, 36, w=True); b.str_u(0, 20, LM_PC_MBTN, w=True)
     b.mov_imm32(0, 0x1337BEEF); b.str_u(0, 20, LM_PRNG, w=True)
 
-    # Populate LUA_HELPER_TBL[0..37] with exact runtime 64-bit addresses for zero-dispatch JIT BLR!
+    # Populate LUA_HELPER_TBL[0..43] with exact runtime 64-bit addresses for zero-dispatch JIT BLR!
     b.movz(1, LUA_HELPER_TBL); b.add_reg(1, 20, 1)
-    for sid in range(34):
+    for sid in range(36):
         b.adr(0, f"sys_{sid}"); b.str_u(0, 1, sid * 8)
     b.adr(0, "fast_sincos");        b.str_u(0, 1, HLP_SINCOS * 8)
     b.adr(0, "lua_jit_rand");       b.str_u(0, 1, HLP_RAND * 8)
@@ -741,7 +742,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
 
     # 0x18 SYS A, sys_id(B), nrets(C): ZERO-DISPATCH DIRECT CALL TO sys_<id> via lua_jit_sys_tramp!
     b.label("jc_sys")
-    b.cmp_imm(13, 33, w=True); b.bcc("hi", "ljc_pass1")
+    b.cmp_imm(13, 35, w=True); b.bcc("hi", "ljc_pass1")
     j_emit_imm(0xA9BF7BFD, 2) # stp x29, x30, [sp, #-16]!
     b.lsl_imm(3, 12, 2, w=True); b.mov_imm32(2, 0x5280000C); b.orr_reg(2, 2, 3, lsl=5, w=True); j_emit(2) # movz w12, #(A*4)
     # ldr x16, [x20, #(LUA_HELPER_TBL + sys_id*8)]
@@ -983,9 +984,9 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.load_f32(1, 1.0 / 16777216.0, tmp_w=1); b.fmul(0, 0, 1)
     str_vreg(0, 12); b.b("lvm_loop")
 
-    # Interpreter OP_SYS calls the exact same shared sys_0..sys_33 handlers via LUA_HELPER_TBL!
+    # Interpreter OP_SYS calls the exact same shared sys_0..sys_35 handlers via LUA_HELPER_TBL!
     b.label("op_sys")
-    b.cmp_imm(13, 33, w=True); b.bcc("hi", "lvm_loop")
+    b.cmp_imm(13, 35, w=True); b.bcc("hi", "lvm_loop")
     b.add_reg(12, 23, 12, lsl=2)
     b.movz(0, LUA_HELPER_TBL); b.add_reg(0, 24, 0); b.add_reg(0, 0, 13, lsl=3)
     b.ldr_u(16, 0, 0)
@@ -1245,3 +1246,57 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.stp_pre(12, 28, 31, -16); b.bl("ecs_player_collide"); b.ldp_post(12, 28, 31, 16); b.b("sys_ret")
     b.label("sys_33")
     st_ldr(0, ST_ACTION_CLIP, w=True); b.scvtf_s_w(0, 0); b.str_s(0, 12, 0); b.b("sys_ret")
+
+    # 34: audio.play(clip_id, gain_l, gain_r, pitch) -> lock-free enqueue into OFF_AUDIO_STATE ring!
+    b.label("sys_34")
+    b.ldr_s(0, 12, 0); b.fcvtzs_w_s(0, 0)                  # w0 = clip_id
+    b.ldr_s(0, 12, 4)                                      # s0 = gain_l
+    b.ldr_s(1, 12, 8)                                      # s1 = gain_r
+    b.ldr_s(2, 12, 12)                                     # s2 = pitch_mul
+    b.b("sys_audio_enq")
+
+    # 35: audio.play_3d(clip_id, wx, wy, wz, vol, pitch) -> 3D spatialized pan + distance attenuation -> enqueue!
+    b.label("sys_35")
+    b.stp_pre(12, 28, 31, -16)
+    st_ldr_s(0, ST_CAM_YAW)
+    b.bl("fast_sincos")                                    # s0 = sinY, s1 = cosY
+    b.ldp_post(12, 28, 31, 16)
+    b.ldr_s(2, 12, 4);  st_ldr_s(3, ST_PLR_X); b.fsub(2, 2, 3) # s2 = dx
+    b.ldr_s(9, 12, 8);  st_ldr_s(3, ST_PLR_Y); b.fsub(9, 9, 3) # s9 = dy
+    b.ldr_s(4, 12, 12); st_ldr_s(5, ST_PLR_Z); b.fsub(4, 4, 5) # s4 = dz
+    # right_dot = dx * cosY - dz * sinY
+    b.fmul(6, 2, 1); b.fmsub(6, 4, 0, 6)                   # s6 = right_dot
+    # dist = sqrt(dx^2 + dy^2 + dz^2 + 0.64)
+    b.fmul(7, 2, 2); b.fmadd(7, 9, 9, 7); b.fmadd(7, 4, 4, 7)
+    b.load_f32(8, 0.64, tmp_w=1); b.fadd(7, 7, 8); b.fsqrt(7, 7)
+    b.fdiv(6, 6, 7)                                        # s6 = pan in [-1..+1]
+    b.load_f32(8, -1.0, tmp_w=1); b.fmax(6, 6, 8)
+    b.load_f32(8,  1.0, tmp_w=1); b.fmin(6, 6, 8)
+    # Distance attenuation: att = clamp(2.8 / (dist + 1.8), 0.12, 1.0)
+    b.load_f32(8, 1.8, tmp_w=1); b.fadd(7, 7, 8)
+    b.load_f32(8, 2.8, tmp_w=1); b.fdiv(7, 8, 7)
+    b.load_f32(8, 0.12, tmp_w=1); b.fmax(7, 7, 8)
+    b.load_f32(8, 1.00, tmp_w=1); b.fmin(7, 7, 8)
+    b.ldr_s(8, 12, 16); b.fmul(7, 7, 8)                    # s7 = vol * att
+    b.load_f32(8, 0.42, tmp_w=1); b.fmul(6, 6, 8)          # s6 = 0.42 * pan
+    b.load_f32(8, 0.65, tmp_w=1)
+    b.fsub(0, 8, 6); b.fmul(0, 0, 7)                       # s0 = gain_l
+    b.fadd(1, 8, 6); b.fmul(1, 1, 7)                       # s1 = gain_r
+    b.ldr_s(2, 12, 20)                                     # s2 = pitch_mul
+    b.ldr_s(3, 12, 0); b.fcvtzs_w_s(0, 3)                  # w0 = clip_id
+
+    # Shared lock-free SPSC audio queue push: w0=clip_id, s0=gain_l, s1=gain_r, s2=pitch_mul
+    b.label("sys_audio_enq")
+    b.mov_imm64(1, OFF_AUDIO_STATE); b.add_reg(1, 19, 1)   # x1 = audio_state
+    b.ldr_u(2, 1, AS_CMD_HEAD, w=True)                     # w2 = head
+    b.movz(3, 31, w=True); b.and_reg(3, 2, 3, w=True)
+    b.lsl_imm(3, 3, 5)                                     # slot_off = (head & 31) * 32
+    b.add_imm(4, 1, AS_CMD_RING); b.add_reg(4, 4, 3)       # x4 = &ring[slot]
+    b.str_u(0, 4, 0, w=True)                               # clip_id
+    b.str_u(31, 4, 4, w=True)                              # delay_samples = 0
+    b.str_s(0, 4, 8)                                       # gain_l
+    b.str_s(1, 4, 12)                                      # gain_r
+    b.str_s(2, 4, 16)                                      # pitch_mul
+    b.dmb_ish()
+    b.add_imm(2, 2, 1, w=True); b.str_u(2, 1, AS_CMD_HEAD, w=True)
+    b.b("sys_ret")

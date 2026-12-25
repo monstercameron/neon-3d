@@ -15,6 +15,20 @@ local target_base_x = {}  -- initial X coordinate for lateral sway
 local target_phase  = {}  -- per-target sway phase
 n_targets = 0
 
+-- Real 16-slot 3D ejected 9mm brass shell casing physics pool (no fake fixed audio timers!)
+local case_act = {}
+local case_x   = {}
+local case_y   = {}
+local case_z   = {}
+local case_vx  = {}
+local case_vy  = {}
+local case_vz  = {}
+local case_bnc = {}
+local case_pit = {}
+case_cur = 0
+max_cases = 16
+floor_y   = -1.25
+
 walk_speed    = 3.4
 sprint_speed  = 6.4
 crouch_speed  = 1.7
@@ -50,6 +64,10 @@ function on_init()
     hud.set_score(0, 0)
 
     n_targets = 0
+    case_cur = 0
+    for c = 0, max_cases - 1 do
+        case_act[c] = 0
+    end
     local n = ecs.count()
     for e = 0, n - 1 do
         local mask = ecs.get_mask(e)
@@ -74,6 +92,96 @@ function start_reload()
     fps.play_action(4, 3.16)
 end
 
+function spawn_shell_casing()
+    local c = case_cur
+    case_cur = case_cur + 1
+    if case_cur >= max_cases then
+        case_cur = 0
+    end
+    local px, py, pz = fps.get_pos()
+    local yaw, pitch = fps.get_look()
+    local sy = math.sin(yaw)
+    local cy = math.cos(yaw)
+    -- Right vector = (cy, 0, -sy); Forward vector = (sy, 0, cy)
+    case_x[c] = px + cy * 0.20 + sy * 0.34
+    case_y[c] = py - 0.16
+    case_z[c] = pz - sy * 0.20 + cy * 0.34
+
+    -- Randomized physical P320 ejection impulse: rightward + upward arc + slight back/forward scatter
+    local spd_r = 1.45 + math.random() * 1.40
+    local spd_f = -0.55 + math.random() * 0.85
+    case_vx[c] = cy * spd_r + sy * spd_f
+    case_vy[c] = 1.05 + math.random() * 1.15
+    case_vz[c] = -sy * spd_r + cy * spd_f
+    case_bnc[c] = 0
+    case_pit[c] = 0.90 + math.random() * 0.26
+    case_act[c] = 1
+end
+
+function update_shell_casings(dt)
+    local g = -9.81
+    if moon_grav == 1 then
+        g = -2.8
+    end
+    for c = 0, max_cases - 1 do
+        if case_act[c] == 1 then
+            local vx = case_vx[c]
+            local vy = case_vy[c] + g * dt
+            local vz = case_vz[c]
+            local nx = case_x[c] + vx * dt
+            local ny = case_y[c] + vy * dt
+            local nz = case_z[c] + vz * dt
+
+            -- Concrete room side walls (x = +/-13.5, z = -9.5..23.0)
+            if nx > 13.45 then
+                nx = 13.45
+                vx = -vx * 0.45
+                audio.play_3d(2, nx, ny, nz, 0.14, case_pit[c] * 1.06)
+            elseif nx < -13.45 then
+                nx = -13.45
+                vx = -vx * 0.45
+                audio.play_3d(2, nx, ny, nz, 0.14, case_pit[c] * 1.06)
+            end
+            if nz > 22.95 then
+                nz = 22.95
+                vz = -vz * 0.45
+                audio.play_3d(2, nx, ny, nz, 0.14, case_pit[c] * 1.06)
+            elseif nz < -9.45 then
+                nz = -9.45
+                vz = -vz * 0.45
+                audio.play_3d(2, nx, ny, nz, 0.14, case_pit[c] * 1.06)
+            end
+
+            -- Concrete floor bounce at y = floor_y (-1.25)
+            if ny <= floor_y then
+                ny = floor_y
+                local imp = math.abs(vy)
+                local bnc = case_bnc[c]
+                if imp > 0.42 and bnc < 4 then
+                    local vol = math.min(0.24, imp * 0.044)
+                    local pit = case_pit[c] + bnc * 0.045
+                    audio.play_3d(2, nx, ny, nz, vol, pit)
+                    local rest = 0.40 + math.random() * 0.16
+                    vy = imp * rest
+                    -- Random asymmetric tumble deflection on concrete
+                    vx = vx * 0.68 + (math.random() - 0.5) * 0.55
+                    vz = vz * 0.68 + (math.random() - 0.5) * 0.55
+                    case_bnc[c] = bnc + 1
+                else
+                    case_act[c] = 0
+                end
+            end
+
+            case_x[c] = nx
+            case_y[c] = ny
+            case_z[c] = nz
+            case_vx[c] = vx
+            case_vy[c] = vy
+            case_vz[c] = vz
+        end
+    end
+end
+
 function fire_p320()
     if reloading == 1 or fire_cd > 0 then
         return
@@ -88,6 +196,7 @@ function fire_p320()
     fps.play_action(3, 0.46)
     fps.trigger_muzzle(0.058)
     fps.set_recoil(0.024)
+    spawn_shell_casing()
 
     local eid, hx, hy, hz, is_tgt = phys.raycast(22.0)
     if eid >= 0 then
@@ -200,6 +309,7 @@ function on_update(dt, elapsed)
     end
 
     update_player(dt)
+    update_shell_casings(dt)
 
     if combo_t > 0 then
         combo_t = combo_t - dt

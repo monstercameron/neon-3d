@@ -155,10 +155,10 @@ var windowHookRows = []WindowHookRow{
 		ID:        "wh15",
 		Domain:    "Audio Output",
 		Hook:      "48 kHz 16-Voice Hybrid BGM + Ambience + SFX",
-		Hyprland:  "Exports bare-metal SYM_AUDIO_MIX_BLOCK (LD2.8H+AESE+FCMLA+FP16, 1.45 us/512f) for ALSA/PipeWire PCM",
+		Hyprland:  "Mixer (audio_mix_block) compiled into ELF64, but Linux ALSA/PipeWire output is not wired yet",
 		Windows:   "Auto-loads 14 ElevenLabs WAVs (tactical BGM, ambience, room FX, action SFX) -> winmm waveOut (4x 512f)",
-		Mechanism: "WAVEOUT PCM",
-		Note:      "Zero audio DSP in C: 3.1 KiB bare-metal AArch64 sound engine runs at 3,980x real time (0.025% CPU) with 0 overhead in --bench.",
+		Mechanism: "WIN32 WAVEOUT",
+		Note:      "4.5 KiB bare-metal AArch64 audio mixer runs at 1.46 us/512f (7,306x real time, 0.014% CPU) with Lua 3D shell casing physics; live audio currently outputs on Windows only.",
 	},
 }
 
@@ -261,7 +261,7 @@ func tebTrampolineSVG() h.Node {
 			h.Attr("role", "img"),
 			h.Attr("aria-label", "Windows ARM64 x18 TEB Restoration and 800-Byte Win32RegFrame Layout"),
 
-			svgMono(16, 22, "WHY WINDOWS ARM64 NEEDS AN 800-BYTE SYSCALL TRAMPOLINE (win32/syscall_tramp.S)", "var(--fw-muted)", 11, "start"),
+			svgMono(16, 22, "WHY WINDOWS ARM64 NEEDS AN 800-BYTE SAVED-REGISTER FRAME IN win32/syscall_tramp.S", "var(--fw-muted)", 11, "start"),
 
 			// Step 1
 			svgBox(18, 42, 230, 128, "var(--fw-surface-elev)", "var(--fw-blue)", 8),
@@ -348,7 +348,7 @@ func windowingHeaderSection(ctx context.Context) h.Node {
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Eyebrow:      kit.Lit("OS DISPLAY & INPUT ARCHITECTURE · HYPRLAND WAYLAND VS WINDOWS 11 WIN32"),
 			Title:        kit.Lit("Hooking Bare AArch64 Machine Code into a Window: Hyprland vs Windows 11"),
-			Lead:         kit.Lit("NEON-3D ships zero windowing libraries — no SDL, no GLFW, no winit, no libwayland-client, and no libc. On Linux/Hyprland, the 98 KiB engine talks binary Wayland wire packets straight over an AF_UNIX socket. On Windows 11 ARM64, instead of rewriting the engine's display loop, a tiny 800-byte syscall trampoline intercepts those exact Wayland packets and translates them live into native Win32, Raw Input, Per-Monitor V2 DPI, and DWM calls."),
+			Lead:         kit.Lit("NEON-3D ships zero third-party windowing libraries — no SDL, no GLFW, no winit, and no libwayland-client. On Linux/Hyprland, the 101.4 KiB pure-zerolang ELF64 binary talks binary Wayland wire packets straight over an AF_UNIX socket with zero C/libc. On Windows 11 ARM64, a Clang-compiled ~1,500-line Win32 C host bridge (win32/neon3d_win32.c) plus an AArch64 assembly syscall trampoline (win32/syscall_tramp.S, saving an 800-byte Win32RegFrame and restoring x18 TEB) intercepts those exact Wayland packets and translates them live into native Win32, Raw Input, Per-Monitor V2 DPI, DWM, and winmm waveOut audio calls."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "win-to-arch", Label: kit.Lit("Engine uArch Infographic"), Href: "/architecture", Variant: kit.Primary},

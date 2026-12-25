@@ -54,6 +54,9 @@ AS_AMB_CD      = 0x28  # u32: countdown samples until next periodic ambient room
 AS_AMB_TOG     = 0x2C  # u32: alternating ambient environment accent index
 AS_AES_CTR     = 0x30  # 16B: AES-CTR noise state (q-aligned!)
 AS_AES_KEY     = 0x40  # 16B: AES-CTR key (q-aligned!)
+AS_CMD_HEAD    = 0x50  # u32: lock-free SPSC Lua audio command ring write head
+AS_CMD_TAIL    = 0x54  # u32: lock-free SPSC Lua audio command ring read tail
+AS_CMD_RING    = 0x100 # 32 x 32 B = 1 KiB ring: {clip_id, delay, gain_l, gain_r, pitch_mul}
 
 # Voice slot fields (128 bytes per voice)
 V_ACTIVE    = 0x00  # u32: 0=free, 1=procedural AESE+FCMLA, 2=PCM WAV clip/BGM
@@ -185,6 +188,8 @@ def emit_audio_engine(b, st_syms):
     # =========================================================================
     b.align(16)
     b.label("audio_trigger_voice")
+    b.load_f32(2, 1.0, tmp_w=3)                            # default pitch_mul = 1.0
+    b.label("audio_trigger_voice_pitched")
     b.mov_imm64(3, OFF_AUDIO_VOICES); b.add_reg(3, 0, 3)   # x3 = voices base
     b.mov_imm64(4, OFF_AUDIO_STATE);  b.add_reg(4, 0, 4)   # x4 = audio state base
 
@@ -221,16 +226,21 @@ def emit_audio_engine(b, st_syms):
     b.ldr_u(9, 8, CD_PCM_OFF)                              # x9 = pcm_offset (64-bit)
     b.cbz(9, "atv_try_proc")
 
-    # --- Spawn Mode-2 PCM Audio Clip / Looping BGM Voice ---
+    # --- Spawn Mode-2 PCM Audio Clip / Looping BGM Voice (with optional real-time pitch_mul in s2!) ---
     b.movz(10, 2, w=True);      b.str_u(10, 7, V_ACTIVE, w=True)
     b.ldr_u(10, 8, CD_FRAMES, w=True); b.str_u(10, 7, V_LEFT, w=True)
     b.str_u(2, 7, V_DELAY, w=True)
     b.ldr_u(10, 8, CD_FLAGS, w=True);  b.str_u(10, 7, V_PCM_FLAGS, w=True)
-    b.ldr_s(2, 8, CD_GAIN)
-    b.fmul(3, 0, 2);            b.str_s(3, 7, V_GAIN_L)
-    b.fmul(4, 1, 2);            b.str_s(4, 7, V_GAIN_R)
+    b.ldr_s(5, 8, CD_GAIN)
+    b.fmul(3, 0, 5);            b.str_s(3, 7, V_GAIN_L)
+    b.fmul(4, 1, 5);            b.str_s(4, 7, V_GAIN_R)
     b.str_u(31, 7, V_PCM_POS)                              # 64-bit playhead = 0
-    b.ldr_u(10, 8, CD_STEP_Q16, w=True); b.str_u(10, 7, V_PCM_STEP, w=True)
+    b.ldr_u(10, 8, CD_STEP_Q16, w=True)
+    b.load_f32(5, 0.05, tmp_w=11); b.fcmp(2, 5); b.bcc("lt", "atv_step_ok")
+    b.load_f32(5, 1.0, tmp_w=11);  b.fcmp(2, 5); b.bcc("eq", "atv_step_ok")
+    b.scvtf_s_w(5, 10); b.fmul(5, 5, 2); b.fcvtzs_w_s(10, 5)
+    b.label("atv_step_ok")
+    b.str_u(10, 7, V_PCM_STEP, w=True)
     b.add_reg(9, 0, 9);         b.str_u(9, 7, V_PCM_PTR)   # direct ptr = arena + pcm_off
     b.ret()
 
@@ -318,7 +328,8 @@ def emit_audio_engine(b, st_syms):
     # --- Stage 0B: Lock-free gameplay trigger edge detection (skip if state_base == NULL) ---
     b.cbz(27, "am_triggers_done")
 
-    # 1) Gunshot trigger: ST_MUZZLE_SEED changed -> spawn layered Blast + Slide + Brass Shell Pings!
+    # 1) Gunshot trigger: ST_MUZZLE_SEED changed -> immediate physical Muzzle Blast + Slide Clack!
+    #    (Ejected brass shell casings are now physically simulated in Lua & triggered on real 3D floor/wall bounces!)
     b.ldr_u(10, 27, ST_MUZZLE_SEED, w=True)
     b.ldr_u(11, 22, AS_PREV_MUZ, w=True)
     b.cmp_reg(10, 11, w=True); b.bcc("eq", "am_chk_score")
@@ -330,17 +341,6 @@ def emit_audio_engine(b, st_syms):
     # Voice B: Blowback Steel Slide Clack (t=+22 ms = 1056 samples)
     b.mov(0, 19); b.movz(1, SFX_SLIDE_CLACK, w=True); b.movz(2, 1056, w=True)
     b.load_f32(0, 0.30, tmp_w=12); b.load_f32(1, 0.38, tmp_w=12)
-    b.bl("audio_trigger_voice")
-    # Voice C: Brass Shell Casing Hit #1 (t=+260 ms = 12480 samples, panned right!)
-    b.mov(0, 19); b.movz(1, SFX_SHELL_PING, w=True); b.movz(2, 12480, w=True)
-    b.load_f32(0, 0.16, tmp_w=12); b.load_f32(1, 0.34, tmp_w=12)
-    b.bl("audio_trigger_voice")
-    # Voice D: Secondary bounce only if procedural fallback (ElevenLabs shell_ping already double-bounces!)
-    b.mov_imm64(10, OFF_AUDIO_CLIPS + SFX_SHELL_PING * 32); b.add_reg(10, 19, 10)
-    b.ldr_u(10, 10, CD_PCM_OFF)
-    b.cbnz(10, "am_chk_score")
-    b.mov(0, 19); b.movz(1, SFX_SHELL_PING2, w=True); b.movz(2, 18480, w=True)
-    b.load_f32(0, 0.10, tmp_w=12); b.load_f32(1, 0.24, tmp_w=12)
     b.bl("audio_trigger_voice")
 
     # 2) Target Hit trigger: ST_HUD_SCORE increased -> 3D spatialized Steel Target Clang (pitch scaled by combo!)
@@ -458,6 +458,26 @@ def emit_audio_engine(b, st_syms):
     b.bl("audio_trigger_voice")
 
     b.label("am_triggers_done")
+
+    # --- Stage 0C: Drain Lock-Free SPSC Lua Audio Command Queue (audio.play / audio.play_3d!) ---
+    b.label("am_cmd_lp")
+    b.ldr_u(10, 22, AS_CMD_TAIL, w=True)
+    b.ldr_u(11, 22, AS_CMD_HEAD, w=True)
+    b.cmp_reg(10, 11, w=True); b.bcc("eq", "am_cmd_done")
+    b.dmb_ish()
+    b.movz(12, 31, w=True); b.and_reg(12, 10, 12, w=True)
+    b.lsl_imm(12, 12, 5)                                   # slot_off = (tail & 31) * 32
+    b.add_imm(13, 22, AS_CMD_RING); b.add_reg(13, 13, 12)
+    b.mov(0, 19)                                           # x0 = arena
+    b.ldr_u(1, 13, 0, w=True)                              # w1 = clip_id
+    b.ldr_u(2, 13, 4, w=True)                              # w2 = delay_samples
+    b.ldr_s(0, 13, 8)                                      # s0 = gain_l
+    b.ldr_s(1, 13, 12)                                     # s1 = gain_r
+    b.ldr_s(2, 13, 16)                                     # s2 = pitch_mul
+    b.add_imm(10, 10, 1, w=True); b.str_u(10, 22, AS_CMD_TAIL, w=True)
+    b.bl("audio_trigger_voice_pitched")
+    b.b("am_cmd_lp")
+    b.label("am_cmd_done")
 
     # =========================================================================
     # STAGE 1: 4-Way Unrolled Hardware Crypto AES-CTR Noise (AESE+AESMC -> FP16)

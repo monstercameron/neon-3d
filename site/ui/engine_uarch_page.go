@@ -47,11 +47,11 @@ var phaseBudgetValues = []charts.Values{
 		Key:    "us",
 		Name:   kit.Lit("Measured Time per Frame (microseconds @ 720p -j 12)"),
 		Slot:   1,
-		Values: []float64{1680, 393, 288, 281, 149, 119, 89, 86, 58, 8.9, 2.5},
+		Values: []float64{1680, 393, 288, 281, 149, 119, 89, 86, 58, 17.6, 2.5},
 	},
 }
 
-// 98,768-Byte ELF64 Binary Anatomy (KiB per subsystem)
+// 103,816-Byte ELF64 Binary Anatomy (KiB per subsystem)
 var binaryAnatomyLabels = kit.Lits(
 	"P4 PBR + PCF + Tri-Cache",
 	"P5-P10 TAA/GTAO/Bloom/CAS",
@@ -60,6 +60,7 @@ var binaryAnatomyLabels = kit.Lits(
 	"NLUA VM + 24-Reg Lua JIT",
 	"Wayland wl_shm + Input",
 	"Skeletal Skinning + Bones",
+	"16-Voice Hybrid Audio DSP",
 	"18-Core Barrier + Threading",
 	"ELF64 Header + OBJ/PPM/HUD",
 )
@@ -67,9 +68,9 @@ var binaryAnatomyLabels = kit.Lits(
 var binaryAnatomyValues = []charts.Values{
 	{
 		Key:    "kib",
-		Name:   kit.Lit("Code Footprint Inside 96.5 KiB Binary (KiB)"),
+		Name:   kit.Lit("Code Footprint Inside 101.4 KiB Binary (KiB)"),
 		Slot:   3,
-		Values: []float64{25.2, 17.9, 15.2, 11.4, 8.6, 6.2, 5.1, 3.2, 3.7},
+		Values: []float64{25.2, 17.9, 15.2, 11.4, 8.8, 6.2, 5.1, 4.5, 3.2, 3.9},
 	},
 }
 
@@ -157,14 +158,14 @@ func pipelineInfographicSVG() h.Node {
 			h.Attr("aria-label", "NEON-3D 10-Phase 18-Core TBDR Engine Pipeline Infographic"),
 
 			// Title bar
-			svgMono(20, 26, "NEON-3D · 10-PHASE 18-CORE TILE-BASED DEFERRED PIPELINE (98,768 B ELF64 · ZERO GPU)", "var(--fw-muted)", 12, "start"),
+			svgMono(20, 26, "NEON-3D · 10-PHASE 18-CORE TILE-BASED DEFERRED PIPELINE (103,816 B ELF64 · ZERO GPU)", "var(--fw-muted)", 12, "start"),
 
 			// Stage 1: P0 Simulation
 			svgBox(20, 48, 200, 140, "var(--fw-surface-elev)", "var(--fw-signal)", 10),
 			svgMono(34, 70, "PHASE 0 · SIMULATION", "var(--fw-signal)", 11, "start"),
 			svgTxt(34, 92, "Lua JIT + Jolt + Skin", "var(--fw-fg)", 15, "700", "start"),
 			svgTxt(34, 114, "• 24-Reg Lua JIT (2.5 us)", "var(--fw-fg-soft)", 11, "400", "start"),
-			svgTxt(34, 132, "• 4W NEON Jolt (4.9-8.9 us)", "var(--fw-fg-soft)", 11, "400", "start"),
+			svgTxt(34, 132, "• 4W NEON Jolt (5.1-17.6 us)", "var(--fw-fg-soft)", 11, "400", "start"),
 			svgTxt(34, 150, "• 64B Col-Major Bones", "var(--fw-fg-soft)", 11, "400", "start"),
 			svgTxt(34, 168, "• 1-Bone Rigid Skip (67%)", "var(--fw-fg-soft)", 11, "400", "start"),
 
@@ -327,7 +328,7 @@ func registerPinningInfographicSVG() h.Node {
 			svgMono(20, 26, "AARCH64 32-REGISTER SIMD/FP FILE PINNING — ZERO COMPILER SPILLS IN HOT LOOPS", "var(--fw-muted)", 12, "start"),
 
 			// Lane 1: Lua JIT
-			svgTxt(20, 58, "1.1 KiB Self-Hosted Native AArch64 Lua JIT (39.0x vs VM · 3.08 ns/particle · DC CVAU / IC IVAU)", "var(--fw-fg)", 14, "700", "start"),
+			svgTxt(20, 58, "1.1 KiB Self-Hosted Native AArch64 Lua JIT (30.7x–39.0x vs VM · 3.08 ns/particle · DC CVAU / IC IVAU)", "var(--fw-fg)", 14, "700", "start"),
 
 			svgBox(20, 72, 220, 58, "var(--fw-surface-elev)", "var(--fw-amber)", 8),
 			svgMono(130, 95, "s0 .. s7  (8 regs)", "var(--fw-amber)", 11, "middle"),
@@ -382,7 +383,7 @@ func engineArchPage(ctx context.Context, rc *router.Context) h.Node {
 			})
 		},
 	})
-	return pageShell(ctx, rc, "architecture", "NEON-3D Core Engine Microarchitecture Infographic · 98 KiB ELF64", body)
+	return pageShell(ctx, rc, "architecture", "NEON-3D Core Engine Microarchitecture Infographic · 101.4 KiB ELF64", body)
 }
 
 func archHeaderSection(ctx context.Context) h.Node {
@@ -390,8 +391,8 @@ func archHeaderSection(ctx context.Context) h.Node {
 		sectionPadStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Eyebrow:      kit.Lit("CORE ENGINE MICROARCHITECTURE · VISUAL INFOGRAPHIC"),
-			Title:        kit.Lit("Inside the 98,768-Byte Machine-Code Engine"),
-			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux/Win32 syscalls, 18 Qualcomm Oryon (or 20 NVIDIA N1X) cores, cache-line-aligned data slabs, and a self-hosted 1.1 KiB AArch64 Lua JIT — emitted & checked via vercel-labs/zerolang + zero prove — into 506–515 FPS 720p and 68–72 FPS Native 4K CPU rendering with zero C, zero libc, and zero GPU."),
+			Title:        kit.Lit("Inside the 103,816-Byte Machine-Code Engine"),
+			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (or the Clang-compiled Win32 C host bridge on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — emitted via vercel-labs/zerolang + zero prove — into 506–515 FPS 720p and 68–72 FPS Native 4K CPU rendering with zero GPU (and zero C/libc on Linux)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "to-uarch", Label: kit.Lit("Explore Oryon CPU uArch"), Href: "/uarch", Variant: kit.Primary},
@@ -409,7 +410,7 @@ func archStatStrip(ctx context.Context) h.Node {
 		Columns: 4,
 		Strip:   true,
 		Items: []widgets.StatItem{
-			{Kind: kit.Lit("FOOTPRINT"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("98,768"), Unit: kit.Lit("bytes"), Note: kit.Lit("23,979 verified AArch64 insns · 98,640 B N1X target")},
+			{Kind: kit.Lit("FOOTPRINT"), Label: kit.Lit("Complete Static ELF64"), Value: kit.Lit("103,816"), Unit: kit.Lit("bytes"), Note: kit.Lit("101.4 KiB Oryon ELF64 · 103,688 B N1X target (incl. audio)")},
 			{Kind: kit.Lit("PIPELINE"), Label: kit.Lit("Tile-Based Deferred (TBDR)"), Value: kit.Lit("64x64"), Unit: kit.Lit("px tiles"), Note: kit.Lit("32 KiB tile V-Buffer + Z · 100% L1d-resident per core")},
 			{Kind: kit.Lit("CACHE HIT"), Label: kit.Lit("16-Slot L1d Triangle Cache"), Value: kit.Lit("75.1%"), Unit: kit.Lit("hit rate"), Note: kit.Lit("Caches plane eqns (Ax+By+C) · skips 40+ reloads/quad")},
 			{Kind: kit.Lit("JIT CORE"), Label: kit.Lit("Embedded AArch64 Lua JIT"), Value: kit.Lit("1.1"), Unit: kit.Lit("KiB"), Note: kit.Lit("24 live FP regs (s8..s31) · 3.08 ns/particle · 100% exact")},
@@ -452,7 +453,7 @@ func archPhaseBudgetAndBinarySection(ctx context.Context) h.Node {
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 						Eyebrow:      kit.Lit("INFOGRAPHIC 02 · WHERE EVERY MICROSECOND AND BYTE GOES"),
-						Title:        kit.Lit("Per-Phase Frame Budget & 96.5 KiB Binary Anatomy"),
+						Title:        kit.Lit("Per-Phase Frame Budget & 101.4 KiB Binary Anatomy"),
 						Lead:         kit.Lit("Profiling every phase in microseconds explains why our optimization precedence attacked Phase 4 shading first — while keeping the entire engine binary smaller than a single JPEG."),
 						HeadingLevel: 2,
 					})
@@ -478,7 +479,7 @@ func archPhaseBudgetAndBinarySection(ctx context.Context) h.Node {
 							},
 							func(ctx context.Context) h.Node {
 								return charts.Bar(ctx, charts.BarOpts{
-									Title:       kit.Lit("98,768-Byte ELF64 Code Footprint by Subsystem (KiB)"),
+									Title:       kit.Lit("103,816-Byte ELF64 Code Footprint by Subsystem (KiB)"),
 									Labels:      func(*rx.Track) []kit.Text { return binaryAnatomyLabels },
 									Series:      func(*rx.Track) []charts.Values { return binaryAnatomyValues },
 									Horizontal:  true,
@@ -574,18 +575,18 @@ func archDeepWalkthroughSection(ctx context.Context) h.Node {
 							},
 							{
 								ID:    "arch-phys-skin",
-								Title: kit.Lit("3. Shared Gfx<->Physics AABBs, 46x NEON Jolt & 64B Column-Major Skeletal Bones"),
-								Badge: kit.Lit("4.9 us Physics · 1.64x Skin"),
+								Title: kit.Lit("3. Shared Gfx<->Physics AABBs, 46x–71x NEON Jolt & 64B Column-Major Skeletal Bones"),
+								Badge: kit.Lit("5.1–17.6 us Physics · 1.64x Skin"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("Physics rigid bodies live in a 64B cache-line-aligned SoA slab with compact 16B broadphase AABBs read directly (zero-copy) by Phase 1 vertex frustum culling, cutting P1/P2 work by 1.32x. A 4-wide NEON sequential-impulse solver + velocity sleeping accelerates 120-body simulation 46.0x (chaos: 8.9 us) to 71.3x (settled: 4.9 us). Skeletal animation transposes 3x4 affine bones into 64B column-major cache lines at 0x0DA00000, swaps cur/prev buffers via 1-insn EOR (zero copy), and hits a 1-bone pure-rigid fast path on 67% of the pistol mesh."))
+									return h.P(h.T("Physics rigid bodies live in a 64B cache-line-aligned SoA slab with compact 16B broadphase AABBs read directly (zero-copy) by Phase 1 vertex frustum culling, cutting P1/P2 work by 1.32x. A 4-wide NEON sequential-impulse solver + velocity sleeping accelerates 103-entity (76 dynamic) simulation 46.0x (chaos: 810.4 -> 17.63 us) to 50x–71x (settled: 259–365 -> 5.12 us marginal). Skeletal animation transposes 3x4 affine bones into 64B column-major cache lines at 0x0DA00000, swaps cur/prev buffers via 1-insn EOR (zero copy), and hits a 1-bone pure-rigid fast path on 67% of the pistol mesh."))
 								},
 							},
 							{
 								ID:    "arch-jit-wayland",
 								Title: kit.Lit("4. 1.1 KiB Self-Hosted AArch64 Lua JIT & Raw Wayland wl_shm Syscalls"),
-								Badge: kit.Lit("Zero libc · 3.08 ns/particle"),
+								Badge: kit.Lit("Zero libc (Linux) · 3.08 ns/particle"),
 								Body: func(_ context.Context) h.Node {
-									return h.P(h.T("At startup, the engine allocates an RWX page via raw mmap, compiles NLUA v2 bytecode directly into native AArch64 instructions mapping 24 live FP variables to s8..s31 and pinning the particle array pointer in x24, executes DC CVAU / IC IVAU / DSB ISH / ISB cache synchronization, and runs gameplay at 2.50 us/frame (39.0x faster than the VM, 100% bit-exact). Display output speaks the Wayland wire protocol directly over AF_UNIX sockets (sendmsg SCM_RIGHTS + memfd_create wl_shm) — zero libwayland, zero SDL, zero X11, zero libc."))
+									return h.P(h.T("At startup, the engine allocates an RWX page via raw mmap, compiles NLUA v2 bytecode directly into native AArch64 instructions mapping 24 live FP variables to s8..s31 and pinning the particle array pointer in x24, executes DC CVAU / IC IVAU / DSB ISH / ISB cache synchronization, and runs 640 particles + 32 calls in 2.50 us pure Lua (30.7x) or 6,400 particles at 3.08 ns/particle (39.0x, 100% bit-exact). On Linux, display output speaks the Wayland wire protocol directly over AF_UNIX sockets (sendmsg SCM_RIGHTS + memfd_create wl_shm) — zero libwayland, zero SDL, zero X11, zero libc."))
 								},
 							},
 						},

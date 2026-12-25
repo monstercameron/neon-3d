@@ -56,7 +56,7 @@ def _win32_isb(self):
     self.movz(8, 900)
     self.svc(0)
 
-def _win32_finalize_blob(self, _unused_path):
+def _win32_finalize_blob(self, _unused_path, out_bin=None):
     # Append win32_svc_tramp and 64-bit host dispatch pointer slot
     self.align(16)
     self.label("win32_svc_tramp")
