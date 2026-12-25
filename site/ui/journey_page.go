@@ -55,7 +55,7 @@ var journeySmallTestRows = []SmallTestRow{
 	{
 		ID:         "aes",
 		Trick:      "Encryption-based grain (1r AESE+AESMC)",
-		FirstSmall: "13.9x faster (vs Wang hash)",
+		FirstSmall: "13.9x faster (vs SplitMix64)",
 		FairSmall:  "15% slower (0.85x vs engine 2r AES)",
 		RealFrame:  "1.1% slower (2.640 ms)",
 	},
@@ -163,8 +163,8 @@ var journeyScorecardRows = []ScorecardRow{
 
 // Chart 1: Non-interleaved thermal drift illusion vs 5-round interleaved ABBA at 720p.
 var journeyDriftLabels = kit.Lits(
-	"Before (Non-Interl.)",
-	"All 4 (Non-Interl. '+8%')",
+	"Before (1-shot)",
+	"All 4 (1-shot, +8% claim)",
 	"ABBA: Plain Engine",
 	"ABBA: +UDOT Blend",
 	"ABBA: +AES Grain",
@@ -182,26 +182,90 @@ var journeyDriftValues = []charts.Values{
 	},
 }
 
-// Chart 2: Controlled 5-round ABBA real-frame delta (%) across all 10 built optimizations.
-var journeyABBALabels = kit.Lits(
-	"FP16 + Spec. Shaders (4K)",
-	"Superopt 6-ch ACES (4K)",
-	"UDOT Blend (720p)",
-	"AES Grain (720p)",
-	"Glow Check (720p)",
-	"P4->P5 Tile DAG (4K)",
-	"A725 Scalar Split (4K)",
-	"Int Sqrt (720p)",
-	"WFET Idle Sleep (720p)",
-	"Static-TID Bloom (FER-720p)",
-)
+// Chart 2: All measured scenes per optimization (Cleveland dot plot — zero cherry-picking).
+type sceneDelta struct {
+	Scene string
+	Pct   float64
+}
 
-var journeyABBAValues = []charts.Values{
+type abbaDotRow struct {
+	ID      string
+	Name    string
+	Kept    bool
+	Summary string
+	Points  []sceneDelta
+}
+
+var journeySceneColors = map[string]string{
+	"SH-720p":  "var(--n3d-core-big)",
+	"SH-1080p": "var(--n3d-phase-geom)",
+	"SH-4K":    "var(--n3d-phase-shading)",
+	"FER-720p": "var(--n3d-core-big-alt)",
+	"FER-4K":   "var(--n3d-phase-postfx)",
+}
+
+var journeySceneOrder = []string{"SH-720p", "SH-1080p", "SH-4K", "FER-720p", "FER-4K"}
+
+var journeyABBADotRows = []abbaDotRow{
 	{
-		Key:    "delta",
-		Name:   kit.Lit("Real-Frame ABBA Speed Delta (% vs Baseline · >0% Faster, <0% Slower)"),
-		Slot:   2,
-		Values: []float64{11.44, 0.94, 0.00, -1.15, -1.15, -2.05, -2.09, -3.45, -4.01, -18.04},
+		ID: "fp16", Name: "FP16 + Spec. Shaders", Kept: true, Summary: "+2.97% to +11.44%",
+		Points: []sceneDelta{
+			{"SH-720p", 5.11}, {"SH-1080p", 8.38}, {"SH-4K", 11.44}, {"FER-720p", 2.97}, {"FER-4K", 3.65},
+		},
+	},
+	{
+		ID: "superopt", Name: "Superopt 6-ch ACES", Kept: true, Summary: "+0.41% to +0.94%",
+		Points: []sceneDelta{
+			{"SH-1080p", 0.41}, {"SH-4K", 0.94},
+		},
+	},
+	{
+		ID: "udot", Name: "UDOT Texture Blend", Kept: false, Summary: "-0.40% to 0.00%",
+		Points: []sceneDelta{
+			{"SH-720p", 0.00}, {"SH-1080p", -0.40}, {"SH-4K", -0.12},
+		},
+	},
+	{
+		ID: "glow", Name: "Shorter Glow Check", Kept: false, Summary: "-1.15% to -0.99%",
+		Points: []sceneDelta{
+			{"SH-720p", -1.15}, {"SH-1080p", -0.99},
+		},
+	},
+	{
+		ID: "aes", Name: "Chained AES Grain", Kept: false, Summary: "-1.39% to -1.15%",
+		Points: []sceneDelta{
+			{"SH-720p", -1.15}, {"SH-1080p", -1.39},
+		},
+	},
+	{
+		ID: "a725", Name: "A725 Scalar Split", Kept: false, Summary: "-2.09% to +0.40%",
+		Points: []sceneDelta{
+			{"SH-720p", 0.00}, {"SH-1080p", 0.40}, {"SH-4K", -2.09},
+		},
+	},
+	{
+		ID: "sqrt", Name: "Integer Square Root", Kept: false, Summary: "-3.45% to -0.79%",
+		Points: []sceneDelta{
+			{"SH-720p", -3.45}, {"SH-1080p", -0.79},
+		},
+	},
+	{
+		ID: "wfet", Name: "WFE / WFET Sleep", Kept: false, Summary: "-4.01% to -0.73%",
+		Points: []sceneDelta{
+			{"SH-720p", -4.01}, {"SH-4K", -2.47}, {"FER-720p", -2.67},
+		},
+	},
+	{
+		ID: "dag", Name: "P4->P5 3x3 Tile DAG", Kept: false, Summary: "-5.70% to +2.62%",
+		Points: []sceneDelta{
+			{"SH-720p", -5.70}, {"SH-1080p", 2.62}, {"SH-4K", -1.12}, {"FER-720p", -1.60}, {"FER-4K", -2.87},
+		},
+	},
+	{
+		ID: "bloom", Name: "Static-TID Bloom", Kept: false, Summary: "-18.04% to -2.28%",
+		Points: []sceneDelta{
+			{"SH-720p", -2.28}, {"FER-720p", -18.04},
+		},
 	},
 }
 
@@ -336,15 +400,15 @@ func journeyTakingTurnsSection(ctx context.Context) h.Node {
 				},
 				func(ctx context.Context) h.Node {
 					return charts.Bar(ctx, charts.BarOpts{
-						Title:         kit.Lit("Non-Interleaved Drift Illusion (327 -> 354 FPS) vs 5-Round Interleaved ABBA (720p Ultra)"),
-						Labels:        func(*rx.Track) []kit.Text { return journeyDriftLabels },
-						Series:        func(*rx.Track) []charts.Values { return journeyDriftValues },
-						ShowValues:    true,
-						DataToggle:    true,
-						Legend:        charts.LegendBottom,
-						CategoryTitle: kit.Lit("Build Variant (6 Isolated Pure-PE Binaries)"),
-						ValueTitle:    kit.Lit("FPS"),
-						FormatValue:   func(v float64) string { return fmt.Sprintf("%.0f", v) },
+						Title:       kit.Lit("Non-Interleaved Drift Illusion (327 -> 354 FPS) vs 5-Round Interleaved ABBA (720p Ultra)"),
+						Labels:      func(*rx.Track) []kit.Text { return journeyDriftLabels },
+						Series:      func(*rx.Track) []charts.Values { return journeyDriftValues },
+						Horizontal:  true,
+						ShowValues:  true,
+						DataToggle:  true,
+						Legend:      charts.LegendNone,
+						ValueTitle:  kit.Lit("FPS (higher is faster)"),
+						FormatValue: func(v float64) string { return fmt.Sprintf("%.0f FPS", v) },
 					})
 				},
 				func(_ context.Context) h.Node {
@@ -353,7 +417,7 @@ func journeyTakingTurnsSection(ctx context.Context) h.Node {
 						h.P(proseStyle.Sheet(), h.T("So we built six isolated pure-.hex binaries: the plain engine, one with each trick, and one with all four. Then we ran them in turns, round after round (5 interleaved rounds × 120 frames = 600 frames each), so any thermal or clock drift hit all six equally.")),
 						h.P(
 							proseStyle.Sheet(),
-							h.T("The plain engine — the exact one that had scored 327 FPS half an hour earlier — now scored 382 FPS (2.610 ms). "),
+							h.T("The plain engine — which had scored 327 FPS half an hour earlier (with only the x18 register cleanup in between) — now scored 382 FPS (2.610 ms). "),
 							h.Strong(h.T("It had gained 17% with none of the tricks in it.")),
 							h.T(" That swing was twice the size of the 8% win we had just announced."),
 						),
@@ -438,17 +502,7 @@ func journeyBackfiredSection(ctx context.Context) h.Node {
 					)
 				},
 				func(ctx context.Context) h.Node {
-					return charts.Bar(ctx, charts.BarOpts{
-						Title:       kit.Lit("All 10 Built Optimizations: Controlled 5-Round ABBA Real-Frame Delta (%)"),
-						Labels:      func(*rx.Track) []kit.Text { return journeyABBALabels },
-						Series:      func(*rx.Track) []charts.Values { return journeyABBAValues },
-						Horizontal:  true,
-						ShowValues:  true,
-						DataToggle:  true,
-						Legend:      charts.LegendNone,
-						ValueTitle:  kit.Lit("Speed Delta vs Baseline (%)"),
-						FormatValue: func(v float64) string { return fmt.Sprintf("%+.2f%%", v) },
-					})
+					return journeyAllScenesDotChart(ctx)
 				},
 			},
 		}),
@@ -584,4 +638,259 @@ func journeyRulesAndPostscriptSection(ctx context.Context) h.Node {
 			},
 		}),
 	)
+}
+
+var (
+	dotReadoutStyle = sheet("display: flex; flex-wrap: wrap; align-items: center; gap: var(--fw-space-xs) var(--fw-space-md); padding: var(--fw-space-sm) var(--fw-space-md); background: var(--fw-surface-elev); border: var(--fw-line-subtle); border-radius: var(--fw-radius-md); font-size: var(--fw-text-sm)")
+	dotChipStyle    = sheet("display: inline-flex; align-items: center; gap: var(--fw-space-2xs); font-family: var(--fw-font-code); font-variant-numeric: tabular-nums; color: var(--fw-fg)")
+)
+
+func journeyAllScenesDotChart(ctx context.Context) h.Node {
+	selectedRow := rx.New("fp16")
+
+	// Plot geometry inside a 1160 x 510 SVG coordinate system.
+	const (
+		svgW     = 1160
+		svgH     = 510
+		plotL    = 255.0
+		plotR    = 965.0
+		minPct   = -20.0
+		maxPct   = 15.0
+		topY     = 84
+		rowStep  = 38
+		axisBotY = topY + 10*rowStep - 12
+	)
+	xOf := func(pct float64) float64 {
+		return plotL + ((pct-minPct)/(maxPct-minPct))*(plotR-plotL)
+	}
+
+	selList := func(t *rx.Track) []string { return []string{selectedRow.Get(t)} }
+
+	return widgets.Stack(ctx, widgets.StackOpts{
+		Gap: widgets.GapSM,
+		Items: []func(context.Context) h.Node{
+			func(_ context.Context) h.Node {
+				return frame("All measured scenes per optimization in controlled 5-round ABBA benchmarks",
+					h.ForValues(selList, func(_ context.Context, selID string) h.Node {
+						els := []h.Item{
+							svgFullStyle.Sheet(),
+							h.ViewBox(fmt.Sprintf("0 0 %d %d", svgW, svgH)),
+							h.Role("img"),
+							h.Aria("label", "All measured scenes per optimization in controlled 5-round ABBA benchmarks"),
+						}
+
+					// Title and subtitle inside SVG header.
+					els = append(els,
+						svgTxt(16, 26, "Every Measured Scene Across All 10 Built Optimizations (5-Round Interleaved ABBA)", "var(--fw-fg)", 15, svgBold, "start"),
+						svgMono(16, 46, "NO CHERRY-PICKING: EVERY DOT IS ONE FULL-SCENE 5-ROUND MEDIAN (% VS BASELINE) · CLICK ANY ROW TO INSPECT", "var(--fw-muted)", 11, "start"),
+					)
+
+					// Scene legend across top-right (circles = Shoothouse, diamonds = moving Ferrari).
+					legX := 540
+					for _, sc := range journeySceneOrder {
+						col := journeySceneColors[sc]
+						if sc == "FER-720p" || sc == "FER-4K" {
+							els = append(els, h.Elem("polygon",
+								h.Attr("points", fmt.Sprintf("%d,60 %d,65 %d,70 %d,65", legX, legX+5, legX, legX-5)),
+								h.Attr("fill", col),
+								h.Attr("stroke", "var(--fw-surface)"),
+								h.Attr("stroke-width", "1.5"),
+							))
+						} else {
+							els = append(els, h.Elem("circle",
+								h.Attr("cx", fmt.Sprintf("%d", legX)),
+								h.Attr("cy", "65"),
+								h.Attr("r", "5"),
+								h.Attr("fill", col),
+								h.Attr("stroke", "var(--fw-surface)"),
+								h.Attr("stroke-width", "1.5"),
+							))
+						}
+						els = append(els, svgMono(legX+10, 69, sc, "var(--fw-fg)", 11, "start"))
+						legX += 112
+					}
+
+					// Vertical percentage grid lines (-20% .. +15%) with bold 0% reference axis.
+					for _, tick := range []float64{-20, -15, -10, -5, 0, 5, 10, 15} {
+						tx := int(xOf(tick) + 0.5)
+						stroke := "var(--fw-border)"
+						sw := "1"
+						dash := "3 4"
+						lblCol := "var(--fw-muted)"
+						if tick == 0 {
+							stroke = "var(--fw-fg-soft)"
+							sw = "2"
+							dash = ""
+							lblCol = "var(--fw-fg)"
+						}
+						lineAttrs := []h.Item{
+							h.Attr("x1", fmt.Sprintf("%d", tx)),
+							h.Attr("y1", fmt.Sprintf("%d", topY-12)),
+							h.Attr("x2", fmt.Sprintf("%d", tx)),
+							h.Attr("y2", fmt.Sprintf("%d", axisBotY+6)),
+							h.Attr("stroke", stroke),
+							h.Attr("stroke-width", sw),
+						}
+						if dash != "" {
+							lineAttrs = append(lineAttrs, h.Attr("stroke-dasharray", dash))
+						}
+						els = append(els,
+							h.Elem("line", lineAttrs...),
+							svgMono(tx, axisBotY+24, fmt.Sprintf("%+.0f%%", tick), lblCol, 11, "middle"),
+						)
+					}
+					els = append(els,
+						svgMono(int(xOf(-10)+0.5), axisBotY+42, "<- SLOWER THAN BASELINE", "var(--fw-rose)", 10, "middle"),
+						svgMono(int(xOf(7.5)+0.5), axisBotY+42, "FASTER THAN BASELINE ->", "var(--fw-emerald)", 10, "middle"),
+					)
+
+					// Rows + min..max range spans + per-scene dots.
+					for i, row := range journeyABBADotRows {
+						row := row
+						cy := topY + i*rowStep + 14
+						isSel := row.ID == selID
+
+						rowFill := "transparent"
+						if isSel {
+							rowFill = "var(--n3d-fill-blue)"
+						} else if i%2 == 1 {
+							rowFill = "var(--fw-surface-elev)"
+						}
+
+						rowItems := []h.Item{
+							clickableStyle.Sheet(),
+							h.OnClick(func(h.Event) { selectedRow.Set(row.ID) }),
+							h.SVGRect(
+								h.Attr("x", "8"),
+								h.Attr("y", fmt.Sprintf("%d", cy-17)),
+								h.Attr("width", fmt.Sprintf("%d", svgW-16)),
+								h.Attr("height", fmt.Sprintf("%d", rowStep-4)),
+								h.Attr("rx", "6"),
+								h.Attr("fill", rowFill),
+							),
+						}
+
+						// Kept vs Thrown out accent marker + row label.
+						markCol := "var(--fw-rose)"
+						if row.Kept {
+							markCol = "var(--fw-emerald)"
+						}
+						rowItems = append(rowItems,
+							h.SVGRect(
+								h.Attr("x", "16"),
+								h.Attr("y", fmt.Sprintf("%d", cy-9)),
+								h.Attr("width", "4"),
+								h.Attr("height", "18"),
+								h.Attr("rx", "2"),
+								h.Attr("fill", markCol),
+							),
+							svgTxt(28, cy+4, row.Name, "var(--fw-fg)", 13, svgSemibold, "start"),
+						)
+
+						// Span line from min to max scene dot.
+						lo, hi := row.Points[0].Pct, row.Points[0].Pct
+						for _, pt := range row.Points {
+							if pt.Pct < lo {
+								lo = pt.Pct
+							}
+							if pt.Pct > hi {
+								hi = pt.Pct
+							}
+						}
+						spanStroke := "var(--fw-border-strong)"
+						if row.Kept {
+							spanStroke = "var(--fw-emerald)"
+						}
+						rowItems = append(rowItems, h.Elem("line",
+							h.Attr("x1", fmt.Sprintf("%.1f", xOf(lo))),
+							h.Attr("y1", fmt.Sprintf("%d", cy)),
+							h.Attr("x2", fmt.Sprintf("%.1f", xOf(hi))),
+							h.Attr("y2", fmt.Sprintf("%d", cy)),
+							h.Attr("stroke", spanStroke),
+							h.Attr("stroke-width", "3"),
+							h.Attr("stroke-linecap", "round"),
+						))
+
+						// Plot every measured scene dot (with slight vertical jitter only if two dots are within 0.2%).
+						for pi, pt := range row.Points {
+							px := xOf(pt.Pct)
+							py := float64(cy)
+							for prev := 0; prev < pi; prev++ {
+								d := pt.Pct - row.Points[prev].Pct
+								if d < 0 {
+									d = -d
+								}
+								if d < 0.35 {
+									if pi%2 == 0 {
+										py -= 5
+									} else {
+										py += 5
+									}
+									break
+								}
+							}
+							col := journeySceneColors[pt.Scene]
+							tip := h.Elem("title", h.T(fmt.Sprintf("%s · %s: %+.2f%%", row.Name, pt.Scene, pt.Pct)))
+							if pt.Scene == "FER-720p" || pt.Scene == "FER-4K" {
+								rowItems = append(rowItems, h.Elem("polygon",
+									h.Attr("points", fmt.Sprintf("%.1f,%.1f %.1f,%.1f %.1f,%.1f %.1f,%.1f", px, py-7, px+7, py, px, py+7, px-7, py)),
+									h.Attr("fill", col),
+									h.Attr("stroke", "var(--fw-surface)"),
+									h.Attr("stroke-width", "1.8"),
+									tip,
+								))
+							} else {
+								rad := "6"
+								if pt.Scene == "SH-4K" {
+									rad = "7"
+								}
+								rowItems = append(rowItems, h.Elem("circle",
+									h.Attr("cx", fmt.Sprintf("%.1f", px)),
+									h.Attr("cy", fmt.Sprintf("%.1f", py)),
+									h.Attr("r", rad),
+									h.Attr("fill", col),
+									h.Attr("stroke", "var(--fw-surface)"),
+									h.Attr("stroke-width", "1.8"),
+									tip,
+								))
+							}
+						}
+
+						// Right-hand full range summary.
+						rowItems = append(rowItems, svgMono(svgW-18, cy+4, row.Summary, "var(--fw-muted)", 11, "end"))
+						els = append(els, h.Elem("g", rowItems...))
+					}
+
+						return h.Svg(els...)
+					}),
+				)
+			},
+			func(_ context.Context) h.Node {
+				return h.ForValues(selList, func(_ context.Context, selID string) h.Node {
+					cur := journeyABBADotRows[0]
+					for _, r := range journeyABBADotRows {
+						if r.ID == selID {
+							cur = r
+							break
+						}
+					}
+					status := "Thrown out"
+					if cur.Kept {
+						status = "Kept"
+					}
+					items := []h.Item{
+						dotReadoutStyle.Sheet(),
+						h.Strong(h.T(cur.Name + " (" + status + "):")),
+					}
+					for _, pt := range cur.Points {
+						items = append(items, h.Span(
+							dotChipStyle.Sheet(),
+							h.T(fmt.Sprintf("%s %+.2f%%", pt.Scene, pt.Pct)),
+						))
+					}
+					return h.Div(items...)
+				})
+			},
+		},
+	})
 }

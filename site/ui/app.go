@@ -226,7 +226,7 @@ func heroSection(ctx context.Context) h.Node {
 						h.Attr("width", "1920"),
 						h.Attr("height", "1080"),
 					),
-					h.Figcaption(mutedNoteStyle.Sheet(), h.T("1920x1080 --fx-ultra CPU render · real measured 187 FPS | 5.33 ms HUD on N1X.")),
+					h.Figcaption(mutedNoteStyle.Sheet(), h.T("1920x1080 --fx-ultra CPU render · real measured 191 FPS | 5.21 ms HUD on N1X.")),
 					tileField(5),
 				)
 			},
@@ -237,7 +237,7 @@ func heroSection(ctx context.Context) h.Node {
 func statsStripSection(ctx context.Context) h.Node {
 	return statStrip(ctx, "Headline empirical measurements", []widgets.StatItem{
 		{Kind: kit.Lit("Binary"), Label: kit.Lit("Linux AArch64 ELF64"), Value: kit.Lit("101.4"), Unit: kit.Lit("KiB"), Note: kit.Lit("Rebuilds byte for byte from source")},
-		{Kind: kit.Lit("4K CPU"), Label: kit.Lit("Native 4K UHD --fx-ultra"), Value: kit.Lit("68 / 62"), Unit: kit.Lit("FPS"), Note: kit.Lit("Oryon 18-core / N1X 20-core")},
+		{Kind: kit.Lit("4K CPU"), Label: kit.Lit("Native 4K UHD --fx-ultra"), Value: kit.Lit("68 / 67"), Unit: kit.Lit("FPS"), Note: kit.Lit("Oryon 18-core / N1X 20-core")},
 		{Kind: kit.Lit("Real .hex vs C"), Label: kit.Lit("Same-Algo Audio Kernel"), Value: kit.Lit("6.22 / 6.04"), Unit: kit.Lit("us"), Note: kit.Lit("Tie (0.97x) vs Clang -O3 <arm_neon.h> · 4.6x vs idiomatic C")},
 		{Kind: kit.Lit("Audio DSP"), Label: kit.Lit("16-Voice Hybrid Mixer"), Value: kit.Lit("1.46"), Unit: kit.Lit("us/blk"), Note: kit.Lit("0.014% of 1 core (Windows waveOut)")},
 	})
