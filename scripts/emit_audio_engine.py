@@ -23,7 +23,7 @@ import struct
 
 SAMPLE_RATE = 48000.0
 MAX_VOICES = 16
-MAX_CLIPS = 32
+MAX_CLIPS = 48
 VOICE_STRIDE = 128
 
 # Arena offsets (well inside 1536 MiB ARENA_BYTES, after OFF_DEPTH_HALF 0x59200000 + 4 MiB)
@@ -34,7 +34,7 @@ OFF_AUDIO_SCRATCH  = 0x5C812000  # 16 KiB: noise_h[512] (+0), voice_h[512] (+102
 OFF_AUDIO_PCM_OUT  = 0x5C816000  # Linux output thread: packet header at +12, one 512-frame int16 stereo block at +32
 OFF_AUDIO_NET      = 0x5C817000  # Linux output thread: 4 KiB receive buffer (also sockaddr)
 OFF_AUDIO_STACK    = 0x5C818000  # Linux output thread: 32 KiB stack
-OFF_AUDIO_CLIPS    = 0x5C820000  # 32 x 32 B = 1 KiB PCM clip descriptor table (SFX + ambience + BG music)
+OFF_AUDIO_CLIPS    = 0x5C820000  # 48 x 32 B = 1.5 KiB PCM clip descriptor table (SFX + ambience + BG music)
 OFF_AUDIO_PCM_HEAP = 0x5C830000  # Up to 32 MiB resident 16-bit PCM audio data loaded by host
 AUDIO_PCM_HEAP_MAX = 32 * 1024 * 1024
 
@@ -117,7 +117,7 @@ SFX_GONG, SFX_DRY, SFX_CHAIN, SFX_EXPLOSION, SFX_WHOOSH, SFX_GAS = range(25, 31)
 
 # Clips loaded at start-up: (slot, loop, gain, path). Shared by the Linux loader below and scripts/emit_win32_pe.py.
 AUDIO_BANK = [
-    (0,  0, 1.00, b"assets/audio/gunshot.wav"),
+    (0,  0, 1.90, b"assets/audio/gunshot.wav"),
     (1,  0, 0.95, b"assets/audio/slide_clack.wav"),
     (2,  0, 0.90, b"assets/audio/shell_ping.wav"),
     (3,  0, 1.00, b"assets/audio/steel_ding.wav"),
@@ -133,7 +133,10 @@ AUDIO_BANK = [
     (14, 1, 0.65, b"assets/audio/bgm_tactical.wav"),
 ] + [(17 + i, 0, 1.0, b"assets/audio/" + n + b".wav") for i, n in enumerate((
     b"glass_break", b"glass_break2", b"glass_tinkle", b"pot_break", b"wood_hit", b"wood_break", b"metal_hit", b"metal_clank",
-    b"gong", b"dry_fire", b"chain", b"explosion", b"whoosh", b"gas_jet"))]
+    b"gong", b"dry_fire", b"chain", b"explosion", b"whoosh", b"gas_jet",
+    # what a bullet sounds like, by the material it meets (scripts/gen_elevenlabs_sfx.py --impacts)
+    b"hit_concrete", b"hit_concrete2", b"hit_wood", b"hit_sheet", b"hit_can", b"hit_card", b"hit_plastic", b"hit_cloth",
+    b"ricochet", b"ricochet2", b"hit_steel"))]
 # Pitch-shifted aliases of a loaded clip: (slot, source slot, pitch, gain or None)
 AUDIO_ALIASES = [(8, 3, 1.122462, None), (9, 3, 1.259921, None), (10, 2, 1.083, 0.65)]
 

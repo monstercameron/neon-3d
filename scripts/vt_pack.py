@@ -3,6 +3,8 @@
 File: "N3VT", u32 version, u32 size, u32 tiles | 1344 x (u32 offset, u32 bytes; 0 = not stored) | the same for the light probe (env_probe.py) | packed tiles | probe.
 Tiles are 256x256 texels: 32x32 of the 8192 level, 16x16 of the 4096 level, 8x8 of the 2048 level. Each holds 64x64 blocks of 4x4 texels in
 Morton order, back to back:  RGB0 RGB1 [16 x 2 bit] | AO,rough,metal 0 and 1 [16 x 2 bit] | nx0 nx1 [16 x 3 bit] | ny0 ny1 [16 x 3 bit] | h0 h1 [16 x 2 bit].
+Version 2 is split so that neither file nears a git host's limit (GitHub refuses 100 MiB): tiles whose offset has bit 31 set are in <path>.2, about half
+of them. Table and probe are in the first part. The engine opens both by itself; there is nothing to join or unpack.
 Equal end points: no indices follow. About 2 bytes per texel for albedo + ORM + normal + height, unpacked at ~1 GB/s per core."""
 import os, struct
 from concurrent.futures import ProcessPoolExecutor
@@ -70,11 +72,15 @@ def write(path, levels):
         for ty in range(n):
             for tx in range(n): jobs.append((s, tx, ty) if s == 1 or levels[s]["have"][ty*k:(ty+1)*k, tx*k:(tx+1)*k].any() else None)
     with ProcessPoolExecutor(min(12, os.cpu_count()), mp_context=mp.get_context("fork")) as ex: data = iter(list(ex.map(_job, [j for j in jobs if j], chunksize=4)))
-    off = 16 + (len(jobs) + 1) * 8; table, body, per = [], [], [0, 0, 0]
-    for i, j in enumerate(jobs):
-        d = next(data) if j else b""; table.append((off if d else 0, len(d))); body.append(d); off += len(d); per[0 if i < 1024 else 1 if i < 1280 else 2] += len(d)
-    with open(path, "wb") as f: f.write(struct.pack("<4sIII", b"N3VT", 1, 8192, len(jobs))); [f.write(struct.pack("<II", *t)) for t in table + [(0, 0)]]; f.write(b"".join(body))
-    print(f"Virtual texture {path}: {sum(1 for j in jobs if j)} tiles, {off / 1e6:.1f} MB (8192: {per[0] / 1e6:.1f}, 4096: {per[1] / 1e6:.1f}, 2048: {per[2] / 1e6:.1f})")
+    tiles = [next(data) if j else b"" for j in jobs]; per = [sum(map(len, tiles[a:b])) for a, b in ((0, 1024), (1024, 1280), (1280, None))]; save(path, tiles)
+    print(f"Virtual texture {path}: {sum(1 for j in jobs if j)} tiles, {sum(per) / 1e6:.1f} MB in two parts (8192: {per[0] / 1e6:.1f}, 4096: {per[1] / 1e6:.1f}, 2048: {per[2] / 1e6:.1f})")
+def save(path, tiles):
+    """Header, table and the first half of the bytes -> path, the rest -> path.2."""
+    half = sum(map(len, tiles)) // 2; off = [16 + (len(tiles) + 1) * 8, 0]; body = ([], []); table = []; done = 0
+    for d in tiles:
+        k = int(done >= half); done += len(d); table.append((off[k] | k << 31 if d else 0, len(d))); off[k] += len(d); body[k].append(d)
+    with open(path, "wb") as f: f.write(struct.pack("<4sIII", b"N3VT", 2, 8192, len(tiles))); [f.write(struct.pack("<II", *t)) for t in table + [(0, 0)]]; f.write(b"".join(body[0]))
+    with open(path + ".2", "wb") as f: f.write(b"".join(body[1]))
 def add_probe(path, env):
     """Append (or replace) the light probe."""
     with open(path, "r+b") as f:

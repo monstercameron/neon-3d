@@ -13,7 +13,7 @@ Use `--preview-only` to generate atlas preview PNGs in $TMPDIR/shoothouse_v2 wit
 """
 import json, math, os, struct, subprocess, sys, tempfile
 import numpy as np
-import vt_pack, env_probe
+import vt_pack, env_probe, cloth_assets, decal_assets
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 GLB_PATH = os.path.join(ROOT, "assets/raw/pistol.glb")
@@ -215,6 +215,7 @@ VM_LAYOUT = [  # x, y, w, h in layout units, AO, roughness, metalness, gamma, te
     ( 512, 512, 512,  512, 230, 218,   0, 1.22, 2), # 5: combat sleeve fabric
     (   0, 512, 512,  512, 230, 152,  28, 1.22, 2), # 6: Oakley hard-knuckle leather/carbon gloves
 ]
+VM_PACK = {0: (0, 0, 2), 4: (256, 0, 4)}; VM_UV = []                                                              # stored this many times denser than drawn: same texels, less layout space (the banners live in what that frees)
 VM_GAIN = {6: (.95, .84, .70), 5: (.95, .84, .70), 2: (.66, .63, .61), 1: (.92, .82, .68)}                          # colour match: warm tan glove, near-black slide, dark-earth frame
 for ii, (ox, oy, cw, ch, ao_b, rgh_b, met_b, gam, SS) in enumerate(VM_LAYOUT):
     im = g["images"][ii]; bv = g["bufferViews"][im["bufferView"]]; off = bv.get("byteOffset", 0); png_p = os.path.join(TMP, f"pistol_tex_{ii}.png")
@@ -225,14 +226,14 @@ for ii, (ox, oy, cw, ch, ao_b, rgh_b, met_b, gam, SS) in enumerate(VM_LAYOUT):
     ao = np.clip(ao_b - (1 - l_) * 52, 118, 255); rgh = np.full((H, W), float(rgh_b), np.float32); met = np.full((H, W), float(met_b), np.float32); hg = l_; det = 0
     if ii == 3: dot = l_ > .35; px[dot] = (165, 255, 192); ao[dot] = 255; rgh[dot] = 10; met[dot] = 160
     elif ii == 2: rgh = np.clip(rgh_b + (.42 - l_) * 78, 22, 108) + 78; met[:] = 60; det = 3                         # parkerised slide, edges worn shiny
-    elif ii == 6: rgh = np.maximum(np.where(l_ < .16, 62, np.clip(rgh_b - (l_ - .25) * 48, 56, 212)), 150); met[:] = 0; det = 4   # matte woven glove
-    elif ii == 5: det = 4
+    elif ii == 6: rgh = np.maximum(np.where(l_ < .16, 62, np.clip(rgh_b - (l_ - .25) * 48, 56, 212)), 150); met[:] = 0; det = 1; hg = l_ * .55 + blur(l_, 1.2, 1.2) * .45   # suede, rib knit and seams of the source; grain on top, no weave
+    elif ii == 5: det = 1
     elif ii in (0, 1): det = 3
     met = met // 8 * 8 + det; px = np.clip(px * np.array(VM_GAIN.get(ii, (1, 1, 1)), np.float32), 0, 255)
     q = np.pad(hg, 1, mode="edge") * 2.85 * SS ** .5; gx, gy = q[1:-1, 2:] - q[1:-1, :-2], q[2:, 1:-1] - q[:-2, 1:-1]; x, y = grid(ch, cw)
     if ii == 1: st = np.sin(x * math.pi) * np.sin(y * math.pi); gx += .25 * np.cos(x * math.pi) * np.sin(y * math.pi); gy += .25 * np.sin(x * math.pi) * np.cos(y * math.pi)  # stippled grip
-    if ii in (5, 6): gx += .16 * np.cos(x * math.pi / 2); gy += .16 * np.cos(y * math.pi / 2)                       # twill
-    store(ox, oy, alb=u8(px), orm=u8(np.stack([ao, rgh, met], -1)), nxy=slopes_to_nxy(gx, gy))
+    nx, ny, f_ = VM_PACK.get(ii, (ox, oy, 1)); SS *= f_
+    store(nx, ny, alb=u8(px), orm=u8(np.stack([ao, rgh, met], -1)), nxy=slopes_to_nxy(gx, gy)); VM_UV.append((nx, ny, cw / f_, ch / f_, 3.0 / f_))
 SS = 4
 # ==============================================================================
 # 2) SURFACES. Walls, slabs, boards and benches start from photoscans; fasteners, joints, wear and markings are modelled on top as real relief.
@@ -700,27 +701,49 @@ a, rg, mt, dep = enamel(32, 128, (38, 39, 43), 531, .45, .2, (52, 46, 40), .9 * 
 #     flaws, light comes through it in the renderer (p4q_no_em). Mould seams, seed bubbles, knurled heel, printed labels, crimped caps ---
 def bottle(k, body, thin, fill, label=None, neck=None):
     x, y = grid(128, 128); n = spec(128, 128, 2.2, 610 + k, 1, 3); st = spec(128, 128, 1.8, 620 + k, 14, 1); a = np.broadcast_to(np.array(body, np.float32), (128 * SS, 128 * SS, 3)).copy()
-    a = mix(a, thin, np.clip((1 - ss(fill - .7, fill + .7, y)) * .85 + .35 * ss(116, 126, y) + .05 * n + .04 * st, 0, 1)); a *= (1 + .5 * np.exp(-((y - fill) / .7) ** 2) - .45 * np.exp(-((y - fill - 1.5) / .9) ** 2))[..., None]      # empty neck, meniscus
-    bb = specks(128, 128, 60, .12, .42, 630 + k); a = mix(a, thin, bb * .8); sc = walk(128, 128, 16, 26, 640 + k, .05, wd=.12); a = mix(a, np.array(thin) * .6 + 90, sc * .25); dep = Fu((128, 128), .0012); rg = Fu((128, 128), 22.) + 40 * sc
-    dep = dep - .0007 * np.exp(-(np.minimum(np.abs(x - 32), np.abs(x - 96)) / .35) ** 2) * (y > 9); kn = ss(118, 119, y) * (1 - ss(123, 124, y)) * ss(.0, .5, np.sin(x * math.pi) * np.sin(y * math.pi)); dep = dep - kn * .0007; mt = Z((128, 128))         # mould seams, knurled heel
-    for r_, d_ in ((13.2, .0008), (31, .0004)): dep = dep - d_ * np.exp(-((y - r_) / .5) ** 2)
-    if label: a, rg, dep = label(a, rg, dep, x, y)
-    if neck: m = boxm(x, y, -9, 18, 200, 27); a = a * (1 - m[..., None]) + np.array(neck, np.float32) * (1 + .05 * n)[..., None] * m[..., None]; e = np.minimum(np.abs(y - 19.2), np.abs(y - 25.8)); a = mix(a, (206, 176, 104), m * (1 - ss(.15, .45, e))); rg = rg * (1 - m) + 120 * m
+    a = mix(a, thin, np.clip((1 - ss(fill - .7, fill + .7, y)) * .80 + .45 * ss(118, 126, y) + .05 * n + .04 * st, 0, 1)); a *= (1 + .5 * np.exp(-((y - fill) / .5) ** 2) - .5 * np.exp(-((y - fill - 1.2) / .7) ** 2))[..., None]      # empty neck, meniscus
+    bb = specks(128, 128, 40, .12, .36, 630 + k); a = mix(a, thin, bb * .7); sc = walk(128, 128, 14, 26, 640 + k, .05, wd=.10); a = mix(a, np.array(thin) * .6 + 90, sc * .18); dep = Fu((128, 128), .0012); rg = Fu((128, 128), 20.) + 40 * sc
+    dep = dep - .0004 * np.exp(-(np.minimum(np.abs(x), np.minimum(np.abs(x - 64), np.abs(x - 128))) / .3) ** 2) * (y > 9); mt = Z((128, 128))                                                                                    # mould seams, away from the labels
+    for r_, d_ in ((13.2, .0008), (31, .0003), (117, .0005)): dep = dep - d_ * np.exp(-((y - r_) / .5) ** 2)
+    if label: hf = 64 * SS; a, rg, dep = (np.roll(q_, hf, 1) for q_ in label(*(np.roll(q_, hf, 1) for q_ in (a, rg, dep)), x, y))                       # front label towards the firing line
+    if neck:                                                                                                                                                                                                                      # foil capsule: crinkled, a gilt band at its lower edge
+        e = 24.5 + .5 * np.sin(x * 2 * math.pi / 128 * 5) + .25 * spec(128, 128, 1.6, 660 + k); m = ss(7.2, 7.6, y) * (1 - ss(e - .15, e + .15, y)); fo = spec(128, 128, 1.7, 670 + k, 1, 5)
+        c = np.array(neck, np.float32) * (1 + .10 * fo)[..., None]; c = mix(c, (206, 170, 92), ss(20.6, 20.9, y) * (1 - ss(22.6, 22.9, y))); a = a * (1 - m[..., None]) + c * m[..., None]; rg = rg * (1 - m) + (96 + 10 * fo) * m; dep = dep * (1 - m) + (.0009 - .0002 * fo) * m; mt = mt + 90 * m
     cp = 1 - ss(7.4, 7.9, y); fl = np.cos(x * 2 * math.pi / 128 * 21); c = np.array(neck or (188, 184, 176), np.float32) * (1 + .20 * fl * ss(3.5, 7, y) - .3 * np.exp(-((y - 7.6) / .5) ** 2) + .05 * n)[..., None]; a = a * (1 - cp[..., None]) + c * cp[..., None]; rg = rg * (1 - cp) + 74 * cp; dep = dep * (1 - cp) + (.0012 - .0010 * fl * ss(3, 7, y)) * cp
     put(768 + k % 2 * 128, 1792 + k // 2 * 128, a, 250, rg, mt, dep, .0019, np.where((rg < 70) & (y > 8), 6, 0), 1, vary=.1)
-def sticker(y0, y1, c0, c1, ink, words, seed, frac=.40):
-    """Paper label on both sides of the bottle: coloured field, gilt rules, lettering, scuffed corners."""
+def star(x, y, cx, cy, r, n=5, q=.42):
+    t = (np.arctan2(x - cx, cy - y) * n / (2 * math.pi)) % 1; t = np.abs(t * 2 - 1); return np.hypot(x - cx, y - cy) - r * (q + (1 - q) * np.clip(t * 1.0, 0, 1) ** 1.3)
+def sticker(y0, y1, paper, field, ink, name, cap, sq, small, emblem, seed, half=21.0, arch=0.0):
+    """Paper labels: a front label with emblem, name on a coloured band and small print, and a back label with text and bar code. Both cover part of the
+    glass only, so the bottle stays visible left and right of them. arch: rounded top. Units of the unwrapped bottle, 128 around."""
     def f(a, rg, dep, x, y):
-        X = (x + 32) % 64 - 32 + 0; X = np.abs((x % 64) - 32); n = spec(128, 128, 1.8, seed); d = sdbox((x % 64), y, 32 - 64 * frac, y0, 32 + 64 * frac, y1, 1.4); e = d + .25 * ss(1, 2, n); m = ss(-.5, .5, e); c = mix(np.broadcast_to(np.array(c0, np.float32), a.shape) * (1 + .03 * n)[..., None], c1, ss(-.5, .5, sdbox((x % 64), y, 34 - 64 * frac, y0 + 7.5, 30 + 64 * frac, y1 - 7.0, .6)))
-        c = mix(c, (198, 164, 92), ss(-.5, .5, .22 - np.abs(d - 1.1))); w_ = Z((128, 128))
-        for tx, cy, cap, sq in words:
-            for cx in (32, 96): w_ = np.maximum(w_, text(128, 128, tx, cx, cy, cap, sq))
-        c = mix(c, ink, w_); a = a * (1 - .35 * ss(-1.4, 0, d) * (1 - m))[..., None]; a = a * (1 - m[..., None]) + c * m[..., None]; return a, rg * (1 - m) + (150 + 8 * n) * m, dep - .0004 * m
+        n = spec(128, 128, 1.8, seed); fi = spec(128, 128, .8, seed + 1, 1, 3); out = a; gl = (176, 134, 62); tot = Z((128, 128))
+        def paste(d, c):
+            nonlocal out, tot
+            m = ss(-.12, .12, -d + .10 * ss(1.2, 2.2, n) * -1); sh = ss(-1.2, 0, -d) * (1 - m); out = out * (1 - .30 * sh[..., None]); out = out * (1 - m[..., None]) + c * m[..., None]; tot = np.maximum(tot, m)
+        P = lambda c: np.broadcast_to(np.array(c, np.float32), a.shape) * (1 + .025 * n + .02 * fi)[..., None]
+        # front, centred on x = 32
+        X = x - 32; top = y0 + arch * (1 - np.sqrt(np.clip(1 - (X / half) ** 2, 0, 1))); d = np.maximum(np.maximum(np.abs(X) - half, top - y), y - y1); d = np.maximum(d, -sdbox(x, y, 32 - half, y0 - 40, 32 + half, y1, 1.6)) if False else d; c = P(paper)
+        h_ = y1 - y0; b0, b1 = y0 + h_ * .46, y0 + h_ * .74; bd = np.maximum(b0 - y, y - b1); c = mix(c, field, ss(-.10, .10, -bd)); c = mix(c, gl, ss(.10, .30, .42 - np.abs(bd - .55)))
+        c = mix(c, gl, ss(-.08, .08, .20 - np.abs(-d - 1.0)) * (np.abs(bd) > .9)); w_ = text(128, 128, name, 32, (b0 + b1) / 2, cap, sq); c = mix(c, ink, w_)
+        w_ = Z((128, 128))
+        for tx, fy, cp_ in small: w_ = np.maximum(w_, text(128, 128, tx, 32, y0 + h_ * fy, cp_, 1.0))
+        c = mix(c, (44, 36, 30), w_); ey = y0 + h_ * .25 + arch * .08; er = h_ * .135
+        c = mix(c, field, ss(-.10, .10, er - np.hypot(X, y - ey))); c = mix(c, gl, ss(-.08, .08, .22 - np.abs(np.hypot(X, y - ey) - er * 1.12))); c = mix(c, paper, ss(-.10, .10, -emblem(x, y, 32, ey, er * .78)))
+        for q_ in (-1, 1): c = mix(c, gl, ss(-.08, .08, .20 - np.maximum(np.abs(y - ey), np.abs(X - q_ * (er * 1.6 + 3.6)) - 3.2)))
+        paste(d, c)
+        # back, centred on x = 96
+        X = x - 96; y2, y3 = y0 + h_ * .22, y1; d = sdbox(x, y, 96 - half * .78, y2, 96 + half * .78, y3, 1.2); d = -d if d[0, 0] < 0 else d; c = P(paper); w_ = text(128, 128, name, 96, y2 + 3.2, 2.6, sq)
+        for r_ in range(5): w_ = np.maximum(w_, .8 * ss(-.08, .08, .26 - np.abs(y - (y2 + 7.0 + r_ * 1.35))) * (np.abs(X) < (13, 14, 12.5, 14, 8)[r_]) * (np.sin(x * 5.1 + r_ * 2.3) + np.sin(x * 2.3 + r_) > -.9))
+        bc = (y > y3 - 6.2) * (y < y3 - 1.6) * (np.abs(X) < 6.5) * (np.sin(np.floor(x * 2.6) * 12.9898) % 1 > .5); c = mix(c, (40, 34, 30), np.maximum(w_, bc)); paste(d, c)
+        return out, rg * (1 - tot) + (158 + 8 * n) * tot, dep - .0001 * tot
     return f
-bottle(0, (18, 132, 44), (110, 214, 120), 47, sticker(70, 99, (222, 214, 190), (20, 74, 40), (236, 226, 196), (("KIEFER", 84.5, 5.6, 1.0), ("PILSNER", 73.8, 2.6, 1.0), ("0.33 L  -  5.0 %", 95.6, 1.9, .95)), 651), (28, 86, 44))
-bottle(1, (214, 112, 14), (250, 190, 90), 49, sticker(68, 98, (214, 188, 140), (120, 30, 22), (240, 226, 190), (("AMBER", 83, 6.2, 1.05), ("RANGE  ALE", 72.2, 2.6, 1.0), ("BREWED 1978", 94.4, 2.0, 1.0)), 652), (134, 34, 26))
-bottle(2, (24, 58, 214), (120, 164, 250), 45, sticker(74, 96, (224, 226, 232), (28, 44, 110), (240, 242, 248), (("COBALT", 85, 4.6, 1.05), ("TONIC WATER", 77.6, 2.0, 1.0)), 654), (150, 154, 164))
-bottle(3, (184, 208, 202), (222, 236, 232), 52, sticker(74, 95, (232, 236, 238), (44, 104, 158), (240, 244, 246), (("AQUA", 84.6, 5.2, 1.1),), 653), (70, 128, 180))
+hop = lambda x, y, cx, cy, r: np.minimum(np.hypot((x - cx) * 1.35, y - cy - r * .1) - r * .72, np.hypot(x - cx, y - cy + r * .75) - r * .22)
+wave = lambda x, y, cx, cy, r: np.maximum(np.hypot(x - cx, y - cy) - r, np.abs((y - cy + .16 * r * np.sin((x - cx) / r * 5)) % (r * .62) - r * .31) - r * .15)
+bottle(0, (16, 92, 34), (84, 184, 96), 46, sticker(62, 104, (232, 224, 200), (18, 70, 38), (240, 232, 206), "KIEFER", 6.4, .92, (("PILSNER", .81, 2.7), ("5.0 % VOL   0.33 L", .91, 1.7)), hop, 651, arch=7.0), (26, 84, 44))
+bottle(1, (158, 76, 14), (226, 158, 72), 48, sticker(63, 103, (226, 206, 164), (126, 28, 22), (246, 232, 198), "AMBER", 6.8, .98, (("RANGE  ALE", .81, 2.6), ("BREWED 1978", .91, 1.7)), lambda *q: star(*q), 652), (138, 32, 26))
+bottle(2, (18, 46, 148), (92, 136, 226), 44, sticker(66, 102, (232, 234, 238), (26, 42, 106), (242, 244, 250), "COBALT", 5.4, .92, (("TONIC WATER", .81, 2.3), ("0.33 L", .91, 1.6)), wave, 654, arch=4.0), (156, 160, 170))
+bottle(3, (178, 206, 200), (222, 236, 232), 50, sticker(68, 100, (236, 240, 242), (40, 100, 156), (244, 248, 250), "AQUA", 6.0, 1.05, (("STILL WATER", .82, 2.2),), wave, 653), (66, 124, 176))
 
 # --- dark cabinet 128x128 | drain grate 128x64 ----------------------------------------------------------------------------------
 a, rg, mt, dep = enamel(128, 128, (52, 58, 70), 661, .36, .3, (70, 58, 50), .9 * np.exp(-edge(128, 128) / 5)); x, y = grid(128, 128); d = sdbox(x, y, 8, 8, 120, 120, 4); a = a * (1 - .45 * np.exp(-((d - .6) / 1.0) ** 2) + .12 * np.exp(-((d + 1.4) / 1.0) ** 2))[..., None]; put(1920, 1920, a, 244, rg + 20, mt, dep + ss(0, 2, d) * .003, .0040, 3)
@@ -735,6 +758,60 @@ for k, (nm, col, ao, rg, mt) in enumerate((("GLOW", (255, 190, 112), 150, 8, 0),
     n = value_noise_2d(32, 32, [(8, .5), (3, .5)], 130 + k); sx, sy = (1408 + (k % 4) * 32, 1792 + (k // 4) * 32) if k < 16 else (1408 + (k - 16) * 32, 1984) if k < 20 else (1216 + (k - 20) * 32, 960); f = 1.0 if nm in ("GLOW", "LEDG", "SLATE") else (.86 + .28 * n)[..., None]
     put_tile(sx, sy, np.array(col, np.float32) * f * np.ones((32, 32, 1), np.float32), orm3(32, 32, ao, rg, mt), rim=0); SW[nm] = (sx, sy, 32, 32)
 SS = 4
+
+# --- banners, 160x256 each: dyed cloth, metal thread, printed or woven emblems. Threads come from the weave detail tile (material number 7 = cloth) ---
+GOLD, SILVER = (212, 160, 72), (196, 200, 208); BW, BH = 160, 256; bx, by = grid(BH, BW)
+def star(cx, cy, R, r_, n=5, ph=0.0):       # signed distance (units, + inside) of an n-pointed star
+    a_ = np.arctan2(bx - cx, cy - by) + ph; d = np.hypot(bx - cx, by - cy); w = math.pi / n; a_ = np.abs((a_ + w) % (2 * w) - w); px_, py_ = d * np.sin(a_), R - d * np.cos(a_)     # tip at the origin, edge runs to the inner corner
+    ex, ey = r_ * math.sin(w), R - r_ * math.cos(w); return (ex * py_ - ey * px_) / math.hypot(ex, ey)
+def banner_tile(ox, oy, base, rgh, seed, draw, trim=GOLD, trim_m=1, slub=.05, crush=.10):
+    ln = spec(BH, BW, 1.2, seed, 26, 1) * .5 + spec(BH, BW, 1.2, seed + 1, 1, 26) * .5; big = spec(BH, BW, 2.4, seed + 2); a = np.array(base, np.float32) * (1 + slub * ln + crush * big)[..., None]
+    rg = Fu((BH, BW), float(rgh)) + 10 * big; mt = Z((BH, BW)); dep = Fu((BH, BW), .0012) + .0002 * ln; L = [a, rg, mt, dep]
+    def lay(m, col, metal=0, rough=None, up=.0004, stitch=.10):   # cover the mask with other yarn
+        m = np.clip(m, 0, 1); c = np.array(col, np.float32) * (1 + .05 * ln + stitch * np.sin((bx + by) * math.pi * .9))[..., None]; L[0] = L[0] * (1 - m[..., None]) + c * m[..., None]
+        L[1] = L[1] * (1 - m) + (rough or (104 if metal else 190)) * m; L[2] = np.where(m > .5, 255.0 * metal, L[2]); L[3] = L[3] - up * m
+        e = ss(.02, .5, m) * (1 - ss(.5, .98, m)); L[0] = L[0] * (1 - .35 * e)[..., None]
+    S_ = lambda d: ss(-.35, .35, d)
+    draw(lay, S_)
+    d = np.minimum(np.minimum(bx, BW - bx), BH - by)                                                              # border, hem, rod sleeve
+    lay(S_(1.6 - np.abs(d - 7.0)), trim, trim_m); lay(S_(.55 - np.abs(d - 10.6)), trim, trim_m)
+    a, rg, mt, dep = L; st = ss(.1, .5, np.cos((bx + by) * math.pi / 1.1)); seam = np.exp(-((d - 3.2) / .30) ** 2) + np.exp(-((by - 9) / .35) ** 2); a = a * (1 - .30 * seam * st - .10 * ss(3.4, 3.0, d))[..., None]; dep = dep + .0005 * seam
+    dirt = ss(200, 256, by + 14 * big) * .16 + .22 * ss(1.4, .0, d); a = a * (1 - dirt)[..., None]; rg = rg + 30 * dirt
+    put(ox, oy, a, 250 - 40 * seam, np.clip(rg, 40, 250), mt, np.maximum(dep, 0), .0078, 7, 3, vary=.3)
+def heraldic(col, words, met=1):
+    def f(lay, S_):
+        cx, cy = 80, 108; d = np.hypot(bx - cx, by - cy)
+        lay(S_(1.7 - np.abs(d - 46)), col, met); lay(S_(.6 - np.abs(d - 41.5)), col, met)
+        for k in range(24): t = k * math.pi / 12; lay(S_(1.0 - np.hypot(bx - cx - 51.5 * math.cos(t), by - cy - 51.5 * math.sin(t))), col, met)
+        cr = np.minimum(np.abs(bx - cx), np.abs(by - cy)); lay(S_(np.minimum(np.minimum(1.0 - cr, 40.5 - d), d - 25)), col, met)
+        lay(S_(star(cx, cy, 25, 10.5)), col, met); lay(S_(3.6 - d), (150, 28, 30))
+        for q in (-1, 0, 1): lay(S_(4.6 - q * q * 1.2 - (np.abs(bx - cx - q * 17) + np.abs(by - 34) * .8)), col, met)
+        lay(text(BH, BW, words[0], cx, 184, 13, .92), col, met); lay(text(BH, BW, words[1], cx, 206, 6.4, 1.1), col, met); lay(S_(np.minimum(.5 - np.abs(by - 195.5), 34 - np.abs(bx - cx))), col, met)
+    return f
+def chevrons(lay, S_):
+    lay(S_(26 - np.abs(bx - 80)), (16, 26, 78), 0, 92, .0001, .02)
+    for k in range(4): lay(S_(np.minimum(6.0 - np.abs(by - 104 - k * 27 + (np.abs(bx - 80)) * .55), 52 - np.abs(bx - 80))), SILVER, 0, 88, .0002, .04)
+    lay(S_(star(80, 48, 24, 11)), SILVER, 0, 88, .0002, .04); lay(S_(1.0 - np.abs(np.hypot(bx - 80, by - 48) - 30)), SILVER, 0, 88, .0002, .04); lay(text(BH, BW, "02", 80, 222, 17, .95), SILVER, 0, 88, .0002, .04)
+def damask(lay, S_):
+    u, v = (bx - 80) / 20 * math.pi, (by - 118) / 28 * math.pi; q = np.cos(u) + np.cos(v); dk = (178, 134, 62)       # ogee lattice, a rosette in every other field, a small lozenge between
+    lay(S_((.62 - np.abs(q)) * 5), (26, 82, 58), 0, 112, .0003, .03); lay(S_((.13 - np.abs(q)) * 8), GOLD, 1, 104, .0004)
+    for ox_, oy_, big_ in ((0, 0, 1), (20, 28, 0)):
+        X, Y = (bx - 80 + ox_ + 20) % 40 - 20, (by - 118 + oy_ + 28) % 56 - 28; t = np.arctan2(X, Y); r_ = np.hypot(X, Y * .84)
+        if big_: lay(S_(7.0 + 2.2 * np.cos(8 * t) - r_), dk, 1, 118, .0003); lay(S_(3.1 - r_), (18, 62, 44), 0, 170, .0); lay(S_(1.6 - r_), GOLD, 1)
+        else: lay(S_(6.0 - np.abs(X) * 1.5 - np.abs(Y) * .9 + 1.2 * np.cos(4 * t)), dk, 1, 118, .0003)
+    d = np.hypot(bx - 80, (by - 118)); lay(S_(37 - d), (14, 46, 34), 0, 170, .0); lay(S_(1.5 - np.abs(d - 37)), GOLD, 1); lay(S_(star(80, 118, 33, 15, 8)), GOLD, 1); lay(S_(13 - d), (14, 46, 34), 0, 170, .0); lay(S_(star(80, 118, 11, 4.6, 4)), GOLD, 1)
+def roundel(lay, S_):
+    d = np.hypot(bx - 80, by - 96); nv, rd = (34, 44, 72), (150, 38, 32)
+    for R, c in ((50, nv), (40, (196, 184, 156)), (30, nv), (20, (196, 184, 156)), (11, rd)): lay(S_(R - d), c, 0, 214, .00005, .03)
+    lay(S_(np.minimum(.6 - np.minimum(np.abs(bx - 80), np.abs(by - 96)), np.minimum(58 - d, d - 13))), rd, 0, 214, .00005, .03); lay(text(BH, BW, "STEADY", 80, 178, 17, .86), nv, 0, 214, .00005, .03); lay(text(BH, BW, "BREATHE - AIM - SQUEEZE", 80, 200, 5.6, .9), rd, 0, 214, .00005, .03)
+    [lay(S_(np.minimum(1.4 - np.abs(by - y_), 56 - np.abs(bx - 80))), nv, 0, 214, .00005, .03) for y_ in (26, 32, 216, 222)]
+def numeral(lay, S_):
+    og = (206, 104, 30); [lay(S_(np.minimum(h_ - np.abs(by - y_), BW)), og, 0, 226, .0003, .06) for y_, h_ in ((28, 5), (39, 2), (206, 2), (217, 5))]
+    lay(text(BH, BW, "20", 80, 110, 74, .98), (206, 198, 180), 0, 226, .0004, .06); lay(text(BH, BW, "RANGE", 80, 180, 17, 1.05), og, 0, 226, .0004, .06)
+CLOTH = {}
+for nm, cx_, cy_, base_, rg_, dr_, tr_, tm_ in (("CRIMSON", 320, 0, (124, 20, 30), 226, heraldic(GOLD, ("RANGE 20", "EST. 1978")), GOLD, 1), ("MIDNIGHT", 0, 256, (24, 28, 66), 226, heraldic(SILVER, ("RANGE 20", "NIGHT SHIFT")), SILVER, 1),
+        ("SILK", 160, 256, (28, 60, 158), 96, chevrons, SILVER, 0), ("BROCADE", 320, 256, (18, 62, 44), 168, damask, GOLD, 1), ("LINEN", 1280, 512, (196, 184, 156), 214, roundel, (34, 44, 72), 0), ("WOOL", 1280, 768, (50, 50, 55), 236, numeral, (206, 104, 30), 0)):
+    banner_tile(cx_, cy_, base_, rg_, 700 + cx_ + cy_, dr_, tr_, tm_, .09 if nm in ("LINEN", "WOOL") else .04); CLOTH[nm] = (cx_, cy_, BW, BH)
 
 OUT_VT = os.path.join(OUT_DIR, "pistol_range.n3vt")
 if PREVIEW_ONLY:
@@ -789,9 +866,9 @@ vm_pos, vm_uv, vm_skin, vm_faces = [], [], [], []
 for mi, m in enumerate(g["meshes"]):
     p = m["primitives"][0]
     mat_id = p.get("material", 0)
-    ox, oy, cw, ch, *_ = VM_LAYOUT[mat_id]
-    u0 = (ox + 3.0) / ATLAS_SZ; uw = (cw - 6.0) / ATLAS_SZ
-    v0 = (oy + 3.0) / ATLAS_SZ; vh = (ch - 6.0) / ATLAS_SZ
+    ox, oy, cw, ch, mg = VM_UV[mat_id]
+    u0 = (ox + mg) / ATLAS_SZ; uw = (cw - 2 * mg) / ATLAS_SZ
+    v0 = (oy + mg) / ATLAS_SZ; vh = (ch - 2 * mg) / ATLAS_SZ
     base_v = len(vm_pos)
     pos = read_acc(p["attributes"]["POSITION"])
     uv  = read_acc(p["attributes"]["TEXCOORD_0"])
@@ -1128,6 +1205,17 @@ def sconce(x, h, z, rot):
 for sd in (-1, 1):
     sconce(sd * 4.44, 2.60, ZF - .10, np.eye(3))
     for z in (13.5, 21.9): sconce(sd * (X2 - .05), 2.35, z, ry(sd * math.pi / 2))
+# banners: cloth simulated by the engine (NeDO, scripts/emit_cloth.py), hung from rods under the cross beams and on the walls
+BANNERS = []
+def hang(tile, fabric, x, z, w, h, face=0, top=3.38, slack=.10, folds=3.5, hem=.02):
+    """face: 0 = towards the firing line (-z), +1 / -1 = flat on the left / right wall, looking into the hall."""
+    yw = math.pi if face == 0 else face * math.pi / 2; rot = ry(yw); m = Mesh(); L = w + .16; m.box(L, .026, .026, S["DARK"], at=(0, 0, 0)); [m.box(.03, .046, .046, S["BRASS"], at=(q_ * (L / 2 + .012), 0, 0)) for q_ in (-1, 1)]
+    for q_ in (-1, 1): m.box(.012, 3.53 - top, .012, S["DARK"], at=(q_ * w * .42, (3.53 - top) / 2, 0), skip="top bottom") if face == 0 else m.box(.02, .02, .10, S["DARK"], at=(q_ * w * .42, 0, -.05), skip="front back")
+    g_ = Mesh(); g_.v = [tuple(rot @ np.array(p)) for p in m.v]; g_.t, g_.f = m.t, m.f; static(g_, x, top, z)
+    k = len(BANNERS); BANNERS.append(cloth_assets.banner((x, GY + top, z), yw, w, h, fabric, R(*CLOTH[tile], 1.0), slack, hem, -.085 if face else -9., (k * .37) % 1, folds))
+hang("CRIMSON", "velvet", -5.75, 10.65, 1.30, 1.95); hang("SILK", "silk", -4.60, 15.0, 1.30, 1.95, slack=.12, folds=4); hang("MIDNIGHT", "velvet", 4.70, 15.0, 1.30, 1.95)
+hang("LINEN", "linen", -2.05, 19.5, 1.20, 1.70); hang("BROCADE", "brocade", 2.05, 19.5, 1.20, 1.70)
+hang("WOOL", "wool", -(X2 - .10), 8.30, 1.50, 2.10, 1); hang("CRIMSON", "velvet", X2 - .10, 17.60, 1.50, 2.10, -1)
 # firing-line channel with drain grate and yellow line
 ch = Mesh(); ch.box(9.2, .004, .10, M_STEEL, at=(0, .002, 3.90), skip="bottom"); [ch.box(9.2, .014, .022, M_RAW, at=(0, .007, 3.90 + q_ * .05), skip="bottom") for q_ in (-1, 1)]; ch.box(.42, .016, .085, GRATE, at=(0, .009, 3.90), skip="bottom", front=S["DARK"], back=S["DARK"])
 ch.box(9.2, .006, .018, S["YLINE"], at=(0, .004, 3.99), skip="bottom front back left right"); [ch.box(.05, .006, 8.2, S["YLINE"], at=(sd * 5.9, .004, 10.65), skip="bottom front back left right") for sd in (-1, 1)]
@@ -1373,4 +1461,6 @@ with open(OUT_ECS, "wb") as f:
             hx, hy, hz, shape,
             *mat_,
         ))
+cloth_assets.append(OUT_ECS, cloth_assets.chunk(os.path.join(ROOT, "assets/raw/nedo-2026-12-08.bin"), BANNERS))
+decal_assets.append(OUT_ECS)
 print(f"Wrote {OUT_ECS}: {os.path.getsize(OUT_ECS)} B ({len(ecs_entities)} ECS entities: {n_dyn} dynamic, {len(ecs_entities)-n_dyn} static)")

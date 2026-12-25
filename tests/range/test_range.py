@@ -25,6 +25,7 @@ def snap(g, name):
     if OUT: os.makedirs(OUT, exist_ok=True); g.png(os.path.join(OUT, name + ".png"))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from luac_nlua import LuaCompiler
+from gen_elevenlabs_sfx import loudest
 _c = LuaCompiler(SRC); _c.compile(); GLOB = _c.globals
 def glob(g, n): return g.f32(OFF_LUA_VM + GLOB[n] * 4)
 def ammo(g): return g.stu(0x790), g.stu(0x794)
@@ -245,13 +246,24 @@ def toys(g):
 
 
 @test
+def picture(g):
+    """No dots: lamps mirrored in the floor do not sparkle, and a fast turn smears details instead of repeating them."""
+    g.run(.8); g.walk_to(-1.6, 8.2, timeout=9); g.look_at(-4.6, -.1, 10.1); g.run(.4); W, H = g.res; a = g.rgb().astype(float).mean(2)[int(H * .70):int(H * .89), int(W * .68):int(W * .90)]; h, w = a.shape
+    n = np.stack([a[1 + j:h - 1 + j, 1 + i:w - 1 + i] for j in (-1, 0, 1) for i in (-1, 0, 1) if i or j]); c = a[1:-1, 1:-1]; k = int(((c > n.max(0)) & (c - n.mean(0) > 18)).sum()); check(k < 85, f"{k} sparkling pixels on {w} x {h} pixels of floor")
+    snap(g, "picture_floor"); g.walk_to(0, 0); g.look_to(-.35, .05); g.run(.4)
+    for f in range(8): g.mouse(40, 0); g.step()
+    a = g.rgb().astype(float).mean(2)[int(H * .3):int(H * .7), int(W * .1):int(W * .46)]; d = a[:, 2:] - 2 * a[:, 1:-1] + a[:, :-2]; r = float(np.sqrt((d ** 2).mean())); snap(g, "picture_pan"); check(r < 2.5, f"detail left along the motion of a fast turn: {r:.2f} levels")
+
+
+@test
 def audio(g):
     """What the player hears, recorded from the game's own output stream: every action has its sound, on time and from the right side."""
     def heard(act, t=.45):
-        i = len(g.sink.pcm()); act(); g.run(t); q = g.sink.pcm()[i:].astype(float) / 32768; return q, 20 * np.log10(np.sqrt((q ** 2).mean()) + 1e-9)
+        """-> samples, loudness of the loudest 50 ms as the ear weighs it (dB)"""
+        i = len(g.sink.pcm()); act(); g.run(t); q = g.sink.pcm()[i:].astype(float) / 32768; return q, float(loudest(np, q.mean(1)))
     def voices(): v = [g.u32(0x5C801000 + i * 128, 13) for i in range(16)]; return [x[12] for x in v if x[0]]
     g.run(1.5); check([c for c, _ in g.sink.hello] == [8, 9, 3] and g.sink.err is None, f"connects to the sound server ({g.sink.err or 'protocol ok'})")
-    check(sorted(voices()) == [13, 14], f"hall ambience and music are playing (clips {voices()})"); g.tap("M"); g.run(4); _, quiet = heard(lambda: None, 1)
+    check({13, 14} <= set(voices()) <= {13, 14, 15, 16}, f"hall ambience and music are playing (clips {voices()})"); g.tap("M"); g.run(4); _, quiet = heard(lambda: None, 1)
     g.look_at(0, 1.2, 29.2); q, l = heard(g.click); on = np.argmax(np.abs(q).max(1) > .2) / 48; check(l > quiet + 12 and on < 110, f"a shot is {l-quiet:.0f} dB above the room, heard {on:.0f} ms after the click"); check(np.abs(q).max() < .97, f"no clipping (peak {np.abs(q).max():.2f})")
     seen = set(); g.run(.6); g.tap("R"); g.run(2.8, each=lambda g, i: seen.update(voices())); check({5, 12, 6} <= seen, f"reload: magazine out, in, slide (clips {sorted(seen)})")
     seen = set(); g.click(); g.run(1.6, each=lambda g, i: seen.update(voices())); check({0, 1, 2} <= seen, f"shot, slide and the case ringing on the floor (clips {sorted(seen)})")
@@ -260,7 +272,7 @@ def audio(g):
     for nm, sgn in (("left", -1), ("right", 1)):
         ids = [i for i in intact(g, of(g, 1, 2, 3, 4)) if 1 < g.ents()["pos"][i][0] * sgn and g.ents()["pos"][i][2] < 6]
         if not ids: check(False, f"no bottle on the {nm}"); continue
-        e = ids[0]; g.look_at(*g.ent(e)["pos"]); p = g.player(); seen = set(); g.click(); g.run(.3, each=lambda g, i: seen.update(voices())); check(bool({17, 18} & seen), f"the {nm} bottle breaks like glass")
+        e = ids[0]; g.look_at(*g.ent(e)["pos"]); p = g.player(); seen = set(); g.button(1, 273); g.run(.4); g.look_at(*g.ent(e)["pos"]); g.click(); g.run(.3, each=lambda g, i: seen.update(voices())); g.button(0, 273); g.run(.3); check(bool({17, 18} & seen), f"the {nm} bottle breaks like glass")
     # pan: the same grenade blast on either side of the listener
     for nm, yaw in (("left", -1.2), ("right", 1.2)):
         g.walk_to(0, 0); g.look_to(yaw, .1); g.tap("G"); g.run(1.2); g.look_to(0, 0); q, l = heard(lambda: None, .6); side[nm] = 20 * np.log10(np.sqrt((q[:, 1] ** 2).mean()) / np.sqrt((q[:, 0] ** 2).mean())); check(l > quiet + 12, f"grenade on the {nm}: {l-quiet:.0f} dB above the room")
@@ -268,6 +280,69 @@ def audio(g):
     g.tap("K"); g.run(.3); _, l = heard(lambda: None, .4); check(l < -80, f"K mutes everything ({l:.0f} dB)"); g.tap("K")
     if OUT: os.makedirs(OUT, exist_ok=True); g.sink.wav(os.path.join(OUT, "audio.wav"))
 
+
+import emit_cloth as CL
+def banner(g, k):
+    """Header of banner k and its grid in the world: (dict, [3][24][16] positions, [3][24][16] velocities)."""
+    raw = g.rd(CL.OFF_CLOTH + k * CL.CL_STRIDE, 0x400 + 34 * CL._AS); f = np.frombuffer(raw, "<f4"); u = np.frombuffer(raw, "<u4"); h = {n: float(f[o // 4]) for n, o in CL.HDR.items()}; h["holes"] = int(u[CL.HDR["hole_n"] // 4])
+    a = lambda n: f[CL.ARR[n] // 4:][:CL.NV].reshape(CL.NY, CL.NX); w = lambda q: (q[0] * h["cosy"] + q[2] * h["siny"], q[1], q[2] * h["cosy"] - q[0] * h["siny"])
+    L = [a("p" + c) for c in "xyz"]; h["local"] = np.stack(L); P = np.stack([c + o for c, o in zip(w(L), (h["ox"], h["oy"], h["oz"]))]); return h, P, np.stack(w([a("v" + c) for c in "xyz"]))
+def stretch(h): p = h["local"]; return max(float((np.linalg.norm(np.diff(p, axis=2), axis=0) * h["idx"]).max()), float((np.linalg.norm(np.diff(p, axis=1), axis=0) * h["idy"]).max()))
+
+@test
+def banners(g):
+    """NeDO cloth: hangs quietly, keeps its size, takes bullet holes and a punch, blows about in a blast, is whole again after a reset."""
+    g.run(1.0); n = g.u32(CL.OFF_CLOTH_CTL); check(n == 7, f"{n} banners hang in the hall"); st, sp, wall = 0, 0, 1
+    for f in range(12):
+        g.run(.1); B = [banner(g, k) for k in range(n)]; st = max(st, max(stretch(b[0]) for b in B)); sp = max(sp, max(float(np.linalg.norm(b[2], axis=0).mean()) for b in B)); wall = min([wall] + [float((b[0]["local"][2] - b[0]["wall"]).min()) for b in B if b[0]["wall"] > -5])
+    check(st < 1.12 and wall > -1e-3, f"at rest: threads within {100*(st-1):.1f} % of their length, never behind the wall ({1000*wall:.0f} mm)"); check(.005 < sp < .8, f"they stir in the draught ({sp:.2f} m/s on average)"); snap(g, "banners")
+    g.walk_to(-3.2, 9.0); h, P, _ = banner(g, 1); c = P[:, 11, 8]; g.look_at(*c); g.run(.4); h, P0, _ = banner(g, 1); g.click(); v = d = 0
+    for i in range(14): g.step(); h, P, V = banner(g, 1); v = max(v, float(np.linalg.norm(V, axis=0).max())); d = max(d, float(np.linalg.norm(P - P0, axis=0).max())); i == 5 and snap(g, "banner_hit")
+    check(h["holes"] == 1 and v > 1, f"a bullet leaves {h['holes']} hole and a punch ({v:.1f} m/s, {100*d:.0f} cm)"); others = [banner(g, k)[0]["holes"] for k in range(n) if k != 1]
+    for i in range(6): h, P, _ = banner(g, 1); q = P[:, 7 + 2 * i, 5 + i % 3 * 3]; g.look_at(*q); g.run(.25); g.click(); g.run(.05)
+    h = banner(g, 1)[0]; check(h["holes"] >= 6, f"{h['holes']} holes after seven shots"); g.run(.6); snap(g, "banner_holes")
+    g.run(1.5); e = min(of(g, 8), key=lambda i: np.linalg.norm(g.ents()["pos"][i] - c)); v = 0; dist = float(np.linalg.norm(g.ents()["pos"][e] - c)); shoot(g, e, settle=.05); st = 0
+    for f in range(150): g.step(); h, P, V = banner(g, 1); v = max(v, float(np.linalg.norm(V, axis=0).max())); st = max(st, stretch(h)); f == 100 and snap(g, "banner_blast")
+    check(v > 3 and np.isfinite(P).all(), f"a gas bottle going off {dist:.1f} m away throws the cloth about ({v:.1f} m/s, threads stretch {100*(st-1):.0f} % for a moment)")
+    g.run(3.0); h, _, V = banner(g, 1); v = float(np.linalg.norm(V, axis=0).mean()); check(v < 1 and stretch(h) < 1.12, f"and it hangs quietly again three seconds later ({v:.2f} m/s)")
+    g.tap("X"); g.run(.4); H = [banner(g, k)[0]["holes"] for k in range(n)]; check(not any(H), "a reset mends every hole")
+
+import emit_lua_vm as VM, decal_assets as DA
+def marks(g):
+    """Bullet marks drawn this frame: tile numbers, centres, normals, radii."""
+    n = g.u32(VM.OFF_FX); r = np.frombuffer(g.rd(VM.OFF_FX + 64, max(n, 1) * 64), "<f4").reshape(-1, 16)[:n]; m = r[r[:, 0].copy().view("<u4") == VM.FX_KIND_MARK]; return m[:, 12].astype(int), m[:, 1:4], m[:, 4:7], m[:, 7]
+
+@test
+def marks_on_everything(g):
+    """Every material keeps its own bullet mark, where the bullet went in, also when it swings; a reset clears them."""
+    name = lambda t: next(k for k, (a, n, _) in DA.KINDS.items() if a <= t < a + n)
+    def hit(what, x, z, p, want, wait=1.6):
+        g.walk_to(x, z, sprint=True, timeout=14); g.run(.5); g.look_at(*p); g.run(.3); n0 = len(marks(g)[0]); a = g.rgb().astype(int); g.click(); g.run(wait); t, c, nrm, r = marks(g); g.look_at(*p); g.run(.3); b_ = g.rgb().astype(int); h, w = a.shape[0] // 2, a.shape[1] // 2
+        D = np.linalg.norm(c[n0:] - np.array(p), axis=1); ok = len(D) > 0; i = n0 + int(D.argmin()) if ok else 0; d = float(D.min()) if ok else 9          # a bullet goes through paper and marks what is behind it too
+        ch = int((np.abs(a - b_)[h - 40:h + 40, w - 40:w + 40].max(-1) > 25).sum()); check(ok and name(t[i]) == want and d < .15 and ch > 15, f"{what}: {name(t[i]) if ok else 'nothing'}, {100*d:.0f} cm from the aim point, {ch} pixels changed"); snap(g, "mark_" + what.replace(" ", "_"))
+    g.run(.5); hit("plank wall", -1.7, 2.4, (-3.02, .7, 2.6), "wood"); hit("bench top", -2, 3.4, (-1.9, -.35, 4.70), "wood"); hit("floor", 0, 8.2, (.3, -1.25, 9.3), "concrete"); hit("back wall", 3.2, 28, (3.2, .4, 30.6), "concrete")
+    e = of(g, 22)[0]; p = g.ents()["pos"][e]; hit("silhouette", float(p[0]), float(p[2]) - 1.8, (float(p[0]), float(p[1]), float(p[2]) - .02), "paper", .1)      # it falls over and takes its hole along
+    e = of(g, 15)[0]; g.walk_to(-2.7, 3.6, sprint=True, timeout=14); p = g.ent(e)["pos"]; n0 = len(marks(g)[0]); shoot(g, e, aim=False, settle=.05); off = []; sw = []
+    for f in range(40): g.step(); t, c, nrm, r = marks(g); P = g.ent(e)["pos"]; off.append(float(np.linalg.norm(c[-1] - P))); sw.append(float(P[2]))
+    check(len(t) == n0 + 1 and name(t[-1]) == "steel" and max(off) - min(off) < .02 and max(sw) - min(sw) > .03, f"lead splash rides on the swinging gong ({100*(max(sw)-min(sw)):.0f} cm of swing, {1000*(max(off)-min(off)):.0f} mm of slip)")
+    g.tap("X"); g.run(.3); check(len(marks(g)[0]) == 0, "a reset clears them")
+
+@test
+def impacts(g):
+    """A bullet throws off what the material is made of and sounds like it; a glancing one whines away."""
+    voice = lambda: {v[12] for v in (g.u32(0x5C801000 + i * 128, 13) for i in range(16)) if v[0]}; NAME = {1: "sparks", 3: "drops", 4: "grit", 5: "splinters", 8: "flakes", 9: "dust"}
+    def hit(what, stand, p, parts, clips):
+        g.walk_to(*stand, sprint=True, timeout=14); g.run(1.6); g.look_at(*p); g.run(.3); n0 = arr(g, "lf") > 0; old = voice(); g.click(); snd = set(); got = {}
+        for f in range(10):
+            g.step(); snd |= voice(); k = arr(g, "pk")[(arr(g, "lf") > 0) & ~n0].astype(int)
+            for t in NAME: got[t] = max(got.get(t, 0), int((k == t).sum()))
+            if f == 5: snap(g, "impact_" + what.replace(" ", "_"))
+        new = snd - old - {0, 1}; check(all(got[t] >= n for t, n in parts.items()) and clips & new, f"{what}: {', '.join(f'{got[t]} {NAME[t]}' for t in NAME if got[t])}; clips {sorted(new)}")
+    obj = lambda k: min((i for i in intact(g, of(g, k))), key=lambda i: g.ents()["pos"][i][2]); at = lambda i, dy=0: tuple(float(v) + (dy if a == 1 else 0) for a, v in enumerate(g.ents()["pos"][i]))
+    g.run(.5); hit("plank wall", (-1.4, 2.2), (-3.02, .7, 2.6), {5: 8, 9: 3, 4: 4}, {33})
+    for what, k, parts, clips in (("can", 7, {1: 4, 8: 6, 3: 6}, {35}), ("crate", 10, {5: 8, 9: 3}, {33}), ("gong", 15, {1: 15, 9: 2}, {41}), ("drum", 9, {1: 6, 8: 6, 9: 2}, {34}), ("cone", 13, {4: 10, 9: 2}, {37}), ("silhouette", 22, {8: 10, 9: 3}, {36})):
+        p = at(obj(k)); hit(what, (p[0], p[2] - 1.9), p, parts, clips)
+    _, P, _ = banner(g, 1); c = tuple(map(float, P[:, 11, 8])); hit("banner", (c[0], c[2] - 2.0), c, {8: 10, 9: 5}, {38}); hit("floor", (0, 8.0), (.3, -1.25, 9.4), {9: 5, 4: 12, 1: 2}, {31, 32}); hit("glancing", (0, 20.0), (0, -1.25, 25.5), {9: 5, 1: 3}, {39, 40})
 
 @test
 def soak(g):
@@ -280,6 +355,7 @@ def soak(g):
         for _ in range(3): g.click(); g.run(.12, ks)
         e = g.ents(); x, y, z, _, _ = g.player(); bad += not (np.isfinite(e["pos"]).all() and np.isfinite(e["rot"]).all() and np.isfinite([x, y, z]).all()); act = (e["flag"] == 1) & (e["pos"][:, 1] > -5); out = act & (np.abs(e["pos"][:, 0]) > 9)
         if not (-7.7 < x < 7.7 and -3.1 < z < 30.8): bad += 1
+    C = [banner(g, k) for k in range(g.u32(CL.OFF_CLOTH_CTL))]; check(all(np.isfinite(c[1]).all() and stretch(c[0]) < 1.6 for c in C), f"{len(C)} banners whole ({sum(c[0]['holes'] for c in C)} holes)")
     check(bad == 0 and g.p.poll() is None, f"no NaN, no escape, alive after {g.frames} frames; score {g.score()}"); ms = np.array(g.cpu_ms[120:]); check(np.percentile(ms, 99) < 16.7, f"frame CPU ms p50 {np.median(ms):.2f} p99 {np.percentile(ms,99):.2f} max {ms.max():.2f} at {g.res[0]}x{g.res[1]}"); snap(g, "soak")
     for w, h in ((900, 500), (1920, 1080), (1280, 720)): g._configure(w, h); g.run(.4)
     check(g.p.poll() is None, "survives live window resizes")

@@ -31,6 +31,7 @@ Arena Layout (inside 1536 MiB virtual arena, 0x55380000..0x55400000):
     +0x0000: u32 count | +0x0040: 1023 x 64B records (see FX_* offsets)
 """
 
+from emit_cloth import OFF_CLOTH_CTL, CC_WX, CC_WZ
 from emit_ecs_jolt import (
     OFF_ECS_HDR, OFF_ECS_COMP, OFF_ECS_RAW, EH_N_ENT, EH_GRAV_Y,
     ECS_MASK, ECS_POS, ECS_ROT, ECS_PREV_POS, ECS_PREV_ROT, ECS_VEL, ECS_ANGVEL,
@@ -53,6 +54,7 @@ LUA_MAX_BEAMS  = 32
 LUA_JIT_FIXUPS = 0x28000 # 6144 x 16B = 96 KiB
 LUA_ARRAYS     = 0x10000 # 32 x 256 x f32 = 32 KiB
 LUA_JIT_MAP    = 0x18000 # 16384 x 4B = 64 KiB
+LUA_MAX_PARAMS = 16      # parameters of one Lua function (loaded by lua_jit_call_tramp)
 LUA_MAX_CODE   = 16378   # bytecode instructions (LUA_JIT_MAP capacity)
 LUA_MAX_LIGHTS = 20
 
@@ -61,6 +63,7 @@ OFF_FX         = 0x55400000
 FX_MAX         = 1023
 FX_KIND        = 0       # u32: 0 additive streak, 1 alpha streak/puff, 2 surface decal
 FX_KIND_DECAL  = 2
+FX_KIND_MARK   = 5       # bullet mark with relief (scripts/emit_decals.py): P1 = normal, rgb = tangent, soft = tile
 FX_KIND_SHOCK  = 4       # refracting shell: P0 = centre, radius = front radius, r = thickness (m), alpha = strength 0..1
 FX_P0          = 4       # f32[3] segment start (decal: centre)
 FX_P1          = 16      # f32[3] segment end   (decal: surface normal)
@@ -69,7 +72,7 @@ FX_RGB         = 32      # f32[3] display-space colour 0..1
 FX_ALPHA       = 44      # f32 peak opacity
 FX_SOFT        = 48      # f32 edge softness 0 (hard disc) .. 1 (gaussian-like)
 
-N_SYS          = 62
+N_SYS          = 67
 
 LM_CODE_PTR    = LUA_META + 0x00  # u64
 LM_CONST_PTR   = LUA_META + 0x08  # u64
@@ -363,7 +366,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
 
     # lua_jit_call_tramp(w12 = A*4, x16 = native_callee_addr):
     #   Saves caller s8..s31 on [sp] (100% safe across nested/recursive calls & SYS!), syncs caller
-    #   R[0..23] -> [x23] for arg passing, shifts x23 += A*4, loads callee R[0..7] -> s8..s15,
+    #   R[0..23] -> [x23] for arg passing, shifts x23 += A*4, loads callee R[0..15] -> s8..s23,
     #   BLR native_callee (returns in s0!), restores x23 & caller s8..s31 from [sp]!
     b.label("lua_jit_call_tramp")
     b.stp_pre(29, 30, 31, -16)
@@ -374,8 +377,8 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     for k in range(12):
         b.stp_s(8 + 2 * k, 9 + 2 * k, 23, k * 8)
     b.add_reg(23, 23, 12)
-    for k in range(4):
-        b.ldp_s(8 + 2 * k, 9 + 2 * k, 23, k * 8) # load up to 8 callee params!
+    for k in range(LUA_MAX_PARAMS // 2):
+        b.ldp_s(8 + 2 * k, 9 + 2 * k, 23, k * 8) # callee parameters (the compiler refuses functions with more)
     b.blr(16)
     for k in range(12):
         b.ldp_s(8 + 2 * k, 9 + 2 * k, 31, k * 8)
@@ -1153,7 +1156,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
 
     # 11: ecs.reset_all()
     b.label("sys_11")
-    b.movz(0, 0, w=True); b.bl("ecs_load_from_raw"); b.b("sys_ret")
+    b.movz(0, 0, w=True); b.bl("ecs_load_from_raw"); b.bl("cloth_mend"); b.b("sys_ret")
 
     # 12: phys.apply_impulse(eid, jx, jy, jz, rx, ry, rz)
     b.label("sys_12")
@@ -1414,6 +1417,15 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     for i in range(3): b.ldr_s(0, 12, 28 + i * 4); b.str_s(0, 1, FX_RGB + i * 4)
     b.ldr_s(0, 12, 40); b.str_s(0, 1, FX_ALPHA); b.b("sys_ret")
 
+    # 66: fx.mark(x,y,z, nx,ny,nz, radius, tx,ty,tz, tile, opacity)
+    b.label("sys_66")
+    fx_slot()
+    b.movz(0, FX_KIND_MARK, w=True); b.str_u(0, 1, FX_KIND, w=True)
+    for i in range(6): b.ldr_s(0, 12, i * 4); b.str_s(0, 1, FX_P0 + i * 4)
+    b.ldr_s(0, 12, 24); b.str_s(0, 1, FX_RADIUS)
+    for i in range(3): b.ldr_s(0, 12, 28 + i * 4); b.str_s(0, 1, FX_RGB + i * 4)
+    b.ldr_s(0, 12, 40); b.str_s(0, 1, FX_SOFT); b.ldr_s(0, 12, 44); b.str_s(0, 1, FX_ALPHA); b.b("sys_ret")
+
     # 43: hud.set_stats(seconds, magazine, reserve)
     b.label("sys_43")
     b.ldr_s(0, 12, 0); st_str_s(0, ST_HUD_TIME)
@@ -1522,6 +1534,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_s(0, 12, 4)                                      # s0 = gain_l
     b.ldr_s(1, 12, 8)                                      # s1 = gain_r
     b.ldr_s(2, 12, 12)                                     # s2 = pitch_mul
+    b.movz(5, 0, w=True)
     b.b("sys_audio_enq")
 
     # 60: audio.play_3d(clip_id, wx, wy, wz, vol, pitch) -> 3D spatialized pan + distance attenuation -> enqueue!
@@ -1539,6 +1552,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.fmul(7, 2, 2); b.fmadd(7, 9, 9, 7); b.fmadd(7, 4, 4, 7)
     b.load_f32(8, 0.64, tmp_w=1); b.fadd(7, 7, 8); b.fsqrt(7, 7)
     b.fdiv(6, 6, 7)                                        # s6 = pan in [-1..+1]
+    b.load_f32(8, 48000 / 343, tmp_w=1); b.fmul(8, 8, 7); b.fcvtzs_w_s(5, 8)   # w5 = samples the sound takes to get here at 343 m/s
     b.load_f32(8, -1.0, tmp_w=1); b.fmax(6, 6, 8)
     b.load_f32(8,  1.0, tmp_w=1); b.fmin(6, 6, 8)
     # Distance attenuation: att = clamp(2.8 / (dist + 1.8), 0.12, 1.0)
@@ -1554,7 +1568,20 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.ldr_s(2, 12, 20)                                     # s2 = pitch_mul
     b.ldr_s(3, 12, 0); b.fcvtzs_w_s(0, 3)                  # w0 = clip_id
 
-    # Shared lock-free SPSC audio queue push: w0=clip_id, s0=gain_l, s1=gain_r, s2=pitch_mul
+    b.b("sys_audio_enq")
+
+    # 62..65: cloth.shoot(x,y,z, dx,dy,dz, dv) -> banner or -1, share of the way | cloth.push(x,y,z, radius, vx,vy,vz, radial v) | cloth.wind(x, z) | cloth.mend()
+    b.label("sys_62")
+    for i in range(7): b.ldr_s(i, 12, 4 * i)
+    b.bl("cloth_shoot"); b.scvtf_s_w(1, 0); b.str_s(1, 12, 0); b.str_s(0, 12, 4); b.b("sys_ret")
+    b.label("sys_63")
+    for i in range(8): b.ldr_s(i, 12, 4 * i)
+    b.bl("cloth_kick"); b.b("sys_ret")
+    b.label("sys_64")
+    b.ldr_s(0, 12, 0); b.ldr_s(1, 12, 4); b.mov_imm64(0, OFF_CLOTH_CTL); b.add_reg(0, 19, 0); b.str_s(0, 0, CC_WX); b.str_s(1, 0, CC_WZ); b.b("sys_ret")
+    b.label("sys_65"); b.bl("cloth_mend"); b.b("sys_ret")
+
+    # Shared lock-free SPSC audio queue push: w0=clip_id, w5=delay in samples, s0=gain_l, s1=gain_r, s2=pitch_mul
     b.label("sys_audio_enq")
     b.mov_imm64(1, OFF_AUDIO_STATE); b.add_reg(1, 19, 1)   # x1 = audio_state
     b.ldr_u(2, 1, AS_CMD_HEAD, w=True)                     # w2 = head
@@ -1563,7 +1590,7 @@ def emit_lua_vm_subsystem(b, st_ldr, st_str, st_ldr_s, st_str_s, ST):
     b.lsl_imm(3, 3, 5)                                     # slot_off = (head & 31) * 32
     b.add_imm(4, 1, AS_CMD_RING); b.add_reg(4, 4, 3)       # x4 = &ring[slot]
     b.str_u(0, 4, 0, w=True)                               # clip_id
-    b.str_u(31, 4, 4, w=True)                              # delay_samples = 0
+    b.str_u(5, 4, 4, w=True)                               # delay_samples
     b.str_s(0, 4, 8)                                       # gain_l
     b.str_s(1, 4, 12)                                      # gain_r
     b.str_s(2, 4, 16)                                      # pitch_mul

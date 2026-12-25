@@ -37,13 +37,13 @@ local vz = {}
 local lf = {}      -- life left
 local lm = {}      -- life span
 local ps = {}      -- size
-local pk = {}      -- 1 spark 2 smoke 3 droplet 4 chip 6 fire 7 glint
+local pk = {}      -- 1 spark 2 smoke 3 droplet 4 chip 5 splinter 6 fire 7 glint 8 flake (paper, paint, lint) 9 dust thrown out by a hit
 local cr = {}
 local cg = {}
 local cb = {}
 -- Decals (64): da = entity, local x, y, z   db = local normal x, y, z, type
 local bl = {}      -- 0..63 projectile component of the BULLET entities: momentum left 0..1, vx, vy, vz, age (8 slots of 8)
-                   -- 200..231: earliest time each sound may play again
+                   -- 200..247: earliest time each sound may play again
                    -- 64..95 blast component of the BLAST entities: active, front radius, reach, strength, entity (4 slots of 8)
 local da = {}
 local db = {}
@@ -161,7 +161,8 @@ end
 
 ------------------------------------------------------------------------------------------------ sound
 -- clips: 0 shot 1 slide 2 brass 3 steel 4 concrete 5 mag out 6 rack 7 step 11 landing 12 mag in 17/18 glass 19 tinkle 20 pottery
---        21 wood hit 22 wood breaking 23 metal hit 24 metal clank 25 gong 26 dry trigger 27 chain 28 explosion 29 whoosh 30 gas jet
+--        21 wood knock 22 wood breaking 23 metal hit 24 metal clank 25 gong 26 dry trigger 27 chain 28 explosion 29 whoosh 30 gas jet
+--        bullets: 31/32 concrete 33 wood 34 sheet metal 35 can 36 card and paper 37 plastic 38 cloth 39/40 ricochet 41 thick steel
 -- one sound in the world; the same clip not again within gap seconds, so that a pile coming down is a clatter and not a wall of noise
 function cue(clip, x, y, z, vol, pitch, gap)
     if time_now < bl[200 + clip] then return end
@@ -284,6 +285,135 @@ function drops(n, x, y, z, r, g, b)
     end
 end
 
+-- throw particle i into a cone round (rx, ry, rz): v m/s along it, spread as a share of v
+function throw(i, v, spread)
+    local q = v * spread
+    pvel(i, rx * v + rnd() * q, ry * v + rnd() * q, rz * v + rnd() * q)
+end
+
+function dust(n, x, y, z, v, size, life, r, g, b)
+    for j = 1, n do
+        local i = part(9, x, y, z, life * (0.7 + math.random() * 0.6), size * (0.7 + math.random() * 0.6))
+        throw(i, v * j / n, 0.16)
+        local s = 0.85 + math.random() * 0.3
+        pcol(i, r * s, g * s, b * s)
+    end
+end
+
+-- n solid bits of one kind (4 grit, 5 splinter, 8 flake), v0..v1 m/s
+function bits(kind, n, x, y, z, v0, v1, spread, size, life, r, g, b)
+    for j = 1, n do
+        local i = part(kind, x, y, z, life * (0.6 + math.random() * 0.8), size * (0.4 + math.random() * 1.0))
+        throw(i, v0 + math.random() * (v1 - v0), spread)
+        local s = 0.7 + math.random() * 0.5
+        pcol(i, r * s, g * s, b * s)
+    end
+end
+
+function hot(n, x, y, z, v, spread, size, life)
+    for j = 1, n do
+        local i = part(1, x, y, z, life * (0.5 + math.random()), size * (0.6 + math.random() * 0.8))
+        throw(i, v * (0.4 + math.random() * 0.8), spread)
+        pcol(i, 1.0, 0.62, 0.22)
+    end
+end
+
+function glint(x, y, z, size)
+    local i = part(7, x, y, z, 0.07, size)
+    pvel(i, 0, 0, 0)
+    pcol(i, 1.0, 0.75, 0.4)
+end
+
+-- A bullet arrives. m says what it met, (r, g, b) the colour of what comes off; everything flies out along the normal,
+-- leaning to the side the bullet was travelling, as it does from a real strike:
+--   1 concrete   a jet of dust, grit, a few sparks              5 card, paper   flakes on both sides, hardly any dust
+--   2 wood       long splinters and sawdust                     6 plastic       shards on both sides
+--   3 steel      lead splashes out flat along the plate         7 cloth         lint, most of it carried through
+--   4 sheet      sparks, flakes of paint, a wisp of smoke       8 can           like sheet, but light
+function impact(m, x, y, z, nx, ny, nz, vol, pitch, r, g, b)
+    local c = 0 - (shot_x * nx + shot_y * ny + shot_z * nz)             -- 1 square on, 0 grazing
+    local gx = shot_x + c * nx                                          -- the part of the flight along the surface
+    local gy = shot_y + c * ny
+    local gz = shot_z + c * nz
+    vol = vol * 2.0                                                     -- the blast of the shot itself is still in the air
+    rx = nx + gx * 0.8
+    ry = ny + gy * 0.8
+    rz = nz + gz * 0.8
+    x = x + nx * 0.012
+    y = y + ny * 0.012
+    z = z + nz * 0.012
+    if m == 1 then
+        cue(31 + math.floor(math.random() * 1.99), x, y, z, vol, pitch, 0.02)
+        dust(7, x, y, z, 7.5, 0.050, 1.05, r * 1.65, g * 1.60, b * 1.50)
+        bits(4, 14, x, y, z, 1.4, 5.5, 0.45, 0.0065, 1.3, r * 1.2, g * 1.2, b * 1.2)
+        bits(4, 4, x, y, z, 0.8, 2.6, 0.45, 0.0125, 1.8, r, g, b)
+        hot(4, x, y, z, 6.0, 0.5, 0.0042, 0.20)
+    elseif m == 2 then
+        cue(33, x, y, z, vol, pitch, 0.02)
+        dust(5, x, y, z, 5.0, 0.038, 0.90, r * 1.45 + 0.08, g * 1.55 + 0.08, b * 1.7 + 0.06)
+        bits(5, 12, x, y, z, 1.2, 4.6, 0.45, 0.0034, 1.6, r * 1.5 + 0.06, g * 1.6 + 0.05, b * 1.6 + 0.03)
+        bits(4, 7, x, y, z, 0.8, 3.4, 0.5, 0.0055, 1.2, r * 1.2, g * 1.25, b * 1.2)
+    elseif m == 3 then
+        cue(41, x, y, z, vol, pitch, 0.02)
+        glint(x, y, z, 0.17)
+        for j = 1, 22 do
+            -- anywhere in the plane of the plate: a random vector with its share along the normal taken out
+            local a = rnd()
+            local d = rnd()
+            local e = rnd()
+            local f = a * nx + d * ny + e * nz - 0.14
+            local v = 3.5 + math.random() * 5.5
+            local i = part(1, x, y, z, 0.12 + math.random() * 0.28, 0.0036 + math.random() * 0.0040)
+            pvel(i, (a - f * nx + gx) * v, (d - f * ny + gy) * v, (e - f * nz + gz) * v)
+            pcol(i, 1.0, 0.62, 0.22)
+        end
+        dust(3, x, y, z, 2.6, 0.036, 0.7, 0.46, 0.46, 0.48)
+        bits(4, 5, x, y, z, 1.0, 3.0, 0.7, 0.0045, 1.0, 0.42, 0.42, 0.45)
+    elseif m == 4 or m == 8 then
+        cue(34 + math.floor(m / 8), x, y, z, vol, pitch, 0.02)
+        glint(x, y, z, 0.12)
+        hot(16 - m, x, y, z, 6.5, 0.55, 0.0044, 0.28)
+        bits(8, 8, x, y, z, 1.5, 6.0, 0.6, 0.0070, 1.8, r, g, b)
+        dust(3, x, y, z, 3.0, 0.030, 0.6, 0.50, 0.50, 0.52)
+    elseif m == 5 or m == 6 then
+        cue(31 + m, x, y, z, vol, pitch, 0.02)
+        for j = 1, 2 do
+            if m == 5 then
+                bits(8, 7, x, y, z, 2.0, 7.5, 0.5, 0.0095, 2.4, r, g, b)
+            else
+                bits(4, 7, x, y, z, 1.0, 4.2, 0.55, 0.0070, 1.3, r, g, b)
+            end
+            dust(8 - m, x, y, z, 3.6, 0.026, 0.55, r * 0.9, g * 0.9, b * 0.9)
+            -- and out of the back with the bullet
+            rx = shot_x * 1.3
+            ry = shot_y * 1.3
+            rz = shot_z * 1.3
+            x = x + shot_x * 0.05
+            y = y + shot_y * 0.05
+            z = z + shot_z * 0.05
+        end
+    elseif m == 7 then
+        cue(38, x, y, z, vol, pitch, 0.02)
+        bits(8, 5, x, y, z, 1.0, 4.0, 0.6, 0.0060, 2.4, r * 1.4, g * 1.4, b * 1.4)
+        rx = shot_x
+        ry = shot_y
+        rz = shot_z
+        bits(8, 9, x + shot_x * 0.03, y + shot_y * 0.03, z + shot_z * 0.03, 2.0, 9.0, 0.35, 0.0060, 2.6, r * 1.4, g * 1.4, b * 1.4)
+        dust(4, x + shot_x * 0.03, y + shot_y * 0.03, z + shot_z * 0.03, 4.5, 0.030, 0.8, r + 0.14, g + 0.14, b + 0.14)
+        rx = 0 - shot_x
+        ry = 0 - shot_y
+        rz = 0 - shot_z
+        dust(2, x, y, z, 2.5, 0.028, 0.6, r + 0.14, g + 0.14, b + 0.14)
+    end
+    -- a shallow hit on something hard skips off, whining
+    if c < 0.40 and (m == 1 or m == 3) then
+        cue(39 + math.floor(math.random() * 1.99), x, y, z, vol * 0.7, 1.0, 0.12)
+        local i = part(1, x, y, z, 0.22, 0.0060)
+        pvel(i, (gx + c * nx) * 45, (gy + c * ny) * 45, (gz + c * nz) * 45)
+        pcol(i, 1.0, 0.70, 0.30)
+    end
+end
+
 function step_particles(dt)
     for i = 0, 255 do
         local l = lf[i]
@@ -303,16 +433,32 @@ function step_particles(dt)
                 u = u * d
                 v = v * d + dt * 0.35
                 w = w * d
+            elseif k == 8 then
+                -- a flake is nearly all air drag: it stops at once, then sinks at about 0.8 m/s and sways
+                local d = 1 - math.min(1, dt * 9)
+                u = u * d + math.sin(l * 9 + i) * dt * 2.2
+                v = v * d - grav * 0.75 * dt
+                w = w * d + math.cos(l * 8 + i) * dt * 2.2
+            elseif k == 9 then
+                -- a jet of dust leaves fast, is stopped by the air within a hand's breadth and hangs there
+                local d = 1 - math.min(1, dt * 7.5)
+                u = u * d
+                v = v * d - 0.10 * dt
+                w = w * d
             elseif k ~= 7 then
                 v = v - grav * 0.92 * dt
             end
             x = x + u * dt
             y = y + v * dt
             z = z + w * dt
-            if y < -1.245 and k ~= 2 then
+            if y < -1.245 and k ~= 2 and k ~= 9 then
                 y = -1.243
                 if k == 3 then
                     lf[i] = 0
+                elseif k == 8 then
+                    u = 0
+                    v = 0
+                    w = 0
                 else
                     v = 0 - v * 0.32
                     u = u * 0.55
@@ -337,6 +483,18 @@ function step_particles(dt)
                 fx.add(3, x, y, z, x - u * 0.012, y - v * 0.012, z - w * 0.012, s, r, g, b, 0.85)
             elseif k == 4 then
                 fx.add(3, x, y, z, x + math.sin(l * 31) * s * 1.6, y + math.cos(l * 27) * s * 1.2, z, s, r, g, b, math.min(1, t * 4))
+            elseif k == 5 then
+                -- a splinter is long and thin and turns end over end
+                local a = l * 23 + i
+                local q = s * 7
+                fx.add(3, x - math.sin(a) * q, y - math.cos(a) * q, z - math.sin(a * 0.7) * q, x + math.sin(a) * q, y + math.cos(a) * q, z + math.sin(a * 0.7) * q, s, r, g, b, math.min(1, t * 4))
+            elseif k == 8 then
+                -- flakes show their face, then their edge
+                local a = l * 11 + i
+                local q = s * math.abs(math.sin(a))
+                fx.add(3, x - math.cos(a) * s, y - q * 0.6, z, x + math.cos(a) * s, y + q * 0.6, z, s * 0.35 + q * 0.5, r, g, b, math.min(1, t * 4))
+            elseif k == 9 then
+                fx.add(1, x, y, z, x, y, z, s * (3.4 - 2.6 * t), r, g, b, t * 0.70)
             elseif k == 6 then
                 fx.add(0, x, y, z, x, y + s * 0.4, z, s * (1.7 - t), 1.25 * t, 0.46 * t * t, 0.10 * t * t * t, 1)
             else
@@ -347,7 +505,8 @@ function step_particles(dt)
 end
 
 ------------------------------------------------------------------------------------------------ decals
--- types: 1 hole in concrete, 2 hole in wood / paper, 3 lead splash on steel, 4 scorch, 5 wet stain
+-- types: 1 crater in concrete, 2 splintered wood, 3 lead splash on steel, 4 scorch, 5 wet stain, 6 hole in paper / card / plastic, 7 hole in sheet metal
+-- (tile numbers and sizes of the marks: KINDS in scripts/decal_assets.py)
 function decal(e, x, y, z, nx, ny, nz, typ)
     local i = d_next * 4
     d_next = (d_next + 1) % 64
@@ -375,9 +534,12 @@ function decal(e, x, y, z, nx, ny, nz, typ)
 end
 
 function draw_decals()
-    for d = 0, 63 do
+    for n = 0, 63 do
+        -- oldest first, so that new marks lie on top; the ten oldest fade before they are reused
+        local d = (d_next + n) % 64
         local i = d * 4
         local typ = db[i + 3]
+        local fade = math.min(1, (n + 1) * 0.1)
         if typ > 0 then
             local e = da[i]
             local x = da[i + 1]
@@ -386,6 +548,29 @@ function draw_decals()
             local nx = db[i]
             local ny = db[i + 1]
             local nz = db[i + 2]
+            -- tangent in the frame of the thing that was hit: along the grain for wood, any angle otherwise
+            local tx = nz
+            local ty = 0
+            local tz = 0 - nx
+            if math.abs(ny) > 0.7 then
+                tx = ny
+                ty = 0 - nx
+                tz = 0
+            end
+            local tl = 1 / math.sqrt(tx * tx + ty * ty + tz * tz)
+            tx = tx * tl
+            ty = ty * tl
+            tz = tz * tl
+            if typ ~= 2 then
+                local ca = math.cos(d * 2.4)
+                local sa = math.sin(d * 2.4)
+                local bx = ny * tz - nz * ty
+                local by = nz * tx - nx * tz
+                local bz = nx * ty - ny * tx
+                tx = tx * ca + bx * sa
+                ty = ty * ca + by * sa
+                tz = tz * ca + bz * sa
+            end
             if e >= 0 then
                 if st[e] == 1 or st[e] == 3 then
                     db[i + 3] = 0
@@ -397,6 +582,10 @@ function draw_decals()
                     nx = rx
                     ny = ry
                     nz = rz
+                    qrot(tx, ty, tz, a, b, c, w)
+                    tx = rx
+                    ty = ry
+                    tz = rz
                     qrot(x, y, z, a, b, c, w)
                     x = cx + rx
                     y = cy + ry
@@ -404,13 +593,15 @@ function draw_decals()
                 end
             end
             if typ == 1 then
-                fx.decal(x, y, z, nx, ny, nz, 0.050, 0.30, 0.30, 0.31, 0.55)
-                fx.decal(x, y, z, nx, ny, nz, 0.017, 0.012, 0.012, 0.014, 0.95)
+                fx.mark(x, y, z, nx, ny, nz, 0.115, tx, ty, tz, d % 3, fade)
             elseif typ == 2 then
-                fx.decal(x, y, z, nx, ny, nz, 0.015, 0.014, 0.010, 0.008, 0.97)
+                fx.mark(x, y, z, nx, ny, nz, 0.062, tx, ty, tz, 3 + d % 2, fade)
             elseif typ == 3 then
-                fx.decal(x, y, z, nx, ny, nz, 0.030, 0.62, 0.62, 0.64, 0.8)
-                fx.decal(x, y, z, nx, ny, nz, 0.010, 0.03, 0.03, 0.035, 0.9)
+                fx.mark(x, y, z, nx, ny, nz, 0.060, tx, ty, tz, 5 + d % 2, fade)
+            elseif typ == 6 then
+                fx.mark(x, y, z, nx, ny, nz, 0.028, tx, ty, tz, 7 + d % 2, fade)
+            elseif typ == 7 then
+                fx.mark(x, y, z, nx, ny, nz, 0.028, tx, ty, tz, 9, fade)
             elseif typ == 4 then
                 fx.decal(x, y, z, nx, ny, nz, 0.75, 0.010, 0.009, 0.008, 0.72)
             elseif typ == 5 then
@@ -664,6 +855,7 @@ function blast(x, y, z, reach, strength)
     bl[b + 2] = reach
     bl[b + 3] = strength
     ecs.warp(bl[b + 4], x, y, z)
+    cloth.push(x, y, z, reach * 1.7, 0, 0.6, 0, strength * 0.06)
 end
 
 -- the front runs outwards at 48 m/s (slowed from the speed of sound so that the eye can follow it); whatever it sweeps over this frame gets its impulse, breaks or catches fire exactly then
@@ -784,13 +976,12 @@ function strike(e, x, y, z, nx, ny, nz, power)
         -- cans jump, spin and spray from the hole
         -- the burst drink adds its own kick on top of the bullet's share
         phys.apply_impulse(e, dx * j + dx * 0.25 + rnd() * 0.08, 0.72, dz * j + dz * 0.25, x - cx, y - cy, z - cz)
-        decal(e, x, y, z, nx, ny, nz, 3)
+        decal(e, x, y, z, nx, ny, nz, 7)
+        impact(8, x, y, z, nx, ny, nz, 1.5, 1.0, 0.75, 0.75, 0.78)
         rx = nx
         ry = 0.4
         rz = nz
         drops(8, x, y, z, 0.42, 0.20, 0.08)
-        sparks(x, y, z, nx, ny, nz, 4)
-        cue(23, x, y, z, 0.8, 1.5, 0.02)
         if hp[e] == 0 then
             hp[e] = 1.3
             cue(30, x, y, z, 0.30, 1.5, 0.1)
@@ -799,10 +990,9 @@ function strike(e, x, y, z, nx, ny, nz, power)
         return left
     end
     if k == 8 then
-        decal(e, x, y, z, nx, ny, nz, 3)
-        sparks(x, y, z, nx, ny, nz, 10)
+        decal(e, x, y, z, nx, ny, nz, 7)
+        impact(4, x, y, z, nx, ny, nz, 1.6, 1.08, 0.70, 0.68, 0.64)
         push(e, j, x - cx, y - cy, z - cz)
-        cue(23, x, y, z, 1.2, 0.8, 0.02)
         if st[e] == 0 then
             cue(30, x, y, z, 1.1, 1.0, 0.05)
             st[e] = 2
@@ -817,15 +1007,12 @@ function strike(e, x, y, z, nx, ny, nz, power)
         return left
     end
     if k == 10 or k == 12 then
-        decal(e, x, y, z, nx, ny, nz, 2)
-        rx = nx
-        ry = ny + 0.2
-        rz = nz
-        cue(21, x, y, z, 1.2, 0.85 + (k - 10) * 0.2, 0.02)
         if k == 10 then
-            chips(8, x, y, z, 0.42, 0.25, 0.11)
+            decal(e, x, y, z, nx, ny, nz, 2)
+            impact(2, x, y, z, nx, ny, nz, 1.6, 0.92, 0.42, 0.25, 0.11)
         else
-            chips(6, x, y, z, 0.36, 0.23, 0.12)
+            decal(e, x, y, z, nx, ny, nz, 6)
+            impact(5, x, y, z, nx, ny, nz, 1.5, 0.90, 0.46, 0.31, 0.17)
         end
         push(e, j, x - cx, y - cy, z - cz)
         hp[e] = hp[e] - 1
@@ -845,18 +1032,14 @@ function strike(e, x, y, z, nx, ny, nz, power)
     end
     if k == 9 or k == 11 or k == 27 or k == 13 then
         if k == 13 then
-            decal(e, x, y, z, nx, ny, nz, 2)
-            rx = nx
-            ry = 0.3
-            rz = nz
-            chips(5, x, y, z, 0.80, 0.18, 0.03)
-            cue(4, x, y, z, 0.6, 1.4, 0.02)
+            decal(e, x, y, z, nx, ny, nz, 6)
+            impact(6, x, y, z, nx, ny, nz, 1.5, 0.95, 0.80, 0.18, 0.03)
             push(e, j, x - cx, y - cy, z - cz)
         else
             decal(e, x, y, z, nx, ny, nz, 3)
-            sparks(x, y, z, nx, ny, nz, 12)
+            -- a drum booms, an ammunition crate and a case are smaller and stiffer
+            impact(4, x, y, z, nx, ny, nz, 1.7, 0.78 + (k % 4) * 0.10, 0.34, 0.33, 0.28)
             push(e, j, x - cx, y - cy, z - cz)
-            cue(23, x, y, z, 1.3, 0.62 + (k % 4) * 0.12, 0.02)
         end
         award(10, 1)
         if k == 13 then return left end
@@ -865,7 +1048,7 @@ function strike(e, x, y, z, nx, ny, nz, power)
     if k == 14 then
         -- hinged plate: torque from the hit height below the hinge
         decal(e, x, y, z, nx, ny, nz, 3)
-        sparks(x, y, z, nx, ny, nz, 16)
+        impact(3, x, y, z, nx, ny, nz, 0.5, 1.15, 0, 0, 0)
         av[e] = av[e] + dz * j * 1.25 * clamp(0.40 + (cy - y), 0.05, 0.78) / (mass * 0.193)     -- J r / I, I = m h^2 / 3; splash adds a quarter
         flash(x, y, z - 0.15, 1.6, 0.05)
         award(75, 1)
@@ -874,7 +1057,7 @@ function strike(e, x, y, z, nx, ny, nz, power)
     end
     if k == 15 then
         decal(e, x, y, z, nx, ny, nz, 3)
-        sparks(x, y, z, nx, ny, nz, 18)
+        impact(3, x, y, z, nx, ny, nz, 0.5, 0.85, 0, 0, 0)
         local w = j * 1.25 / (mass * hp[e])                         -- steel disc on a chain of length hp: J / (m L)
         av[e] = av[e] + dz * w
         aw[e] = aw[e] + dx * w + (x - cx) * 2
@@ -886,12 +1069,7 @@ function strike(e, x, y, z, nx, ny, nz, power)
     end
     if k == 16 then
         decal(e, x, y, z, nx, ny, nz, 2)
-        rx = nx
-        ry = 0.2
-        rz = nz
-        chips(9, x, y, z, 0.55, 0.42, 0.26)
-        cue(21, x, y, z, 2.0, 1.0, 0.02)
-        sparks(x, y, z, nx, ny, nz, 5)
+        impact(2, x, y, z, nx, ny, nz, 1.9, 1.05, 0.55, 0.42, 0.26)
         local w = j / (mass * hp[e])
         av[e] = av[e] + dz * w
         aw[e] = aw[e] + dx * w + (x - cx) * 0.8
@@ -904,12 +1082,8 @@ function strike(e, x, y, z, nx, ny, nz, power)
         return left
     end
     if k == 18 then
-        decal(e, x, y, z, nx, ny, nz, 2)
-        rx = nx
-        ry = 0.2
-        rz = nz
-        chips(8, x, y, z, 0.80, 0.74, 0.62)
-        cue(21, x, y, z, 2.0, 1.15, 0.02)
+        decal(e, x, y, z, nx, ny, nz, 6)
+        impact(5, x, y, z, nx, ny, nz, 1.9, 1.10, 0.80, 0.74, 0.62)
         av[e] = av[e] + dz * 7.5
         if st[e] == 0 then
             st[e] = 4
@@ -924,14 +1098,13 @@ function strike(e, x, y, z, nx, ny, nz, power)
         return left
     end
     if k == 19 then
-        sparks(x, y, z, nx, ny, nz, 12)
+        impact(3, x, y, z, nx, ny, nz, 1.6, 1.10, 0, 0, 0)
         decal(e, x, y, z, nx, ny, nz, 3)
-        cue(23, x, y, z, 1.4, 1.1, 0.02)
         return left
     end
     if k == 20 or k == 21 then
         decal(e, x, y, z, nx, ny, nz, 3)
-        sparks(x, y, z, nx, ny, nz, 14)
+        impact(3, x, y, z, nx, ny, nz, 0.5, 1.25, 0, 0, 0)
         ring(x, y, z, 1.1)
         if k == 20 then
             -- red discs drive the wheel clockwise, white ones brake and reverse it: angled faces turn J into J R / I
@@ -949,12 +1122,8 @@ function strike(e, x, y, z, nx, ny, nz, power)
         return left
     end
     if k == 22 then
-        decal(e, x, y, z, nx, ny, nz, 2)
-        rx = nx
-        ry = 0.2
-        rz = nz
-        chips(6, x, y, z, 0.80, 0.74, 0.62)
-        cue(21, x, y, z, 2.0, 0.95, 0.02)
+        decal(e, x, y, z, nx, ny, nz, 6)
+        impact(5, x, y, z, nx, ny, nz, 1.9, 0.92, 0.80, 0.74, 0.62)
         if st[e] == 0 then
             st[e] = 4
             tm[e] = 3.2
@@ -968,12 +1137,8 @@ function strike(e, x, y, z, nx, ny, nz, power)
         return left
     end
     if k == 23 then
-        decal(e, x, y, z, nx, ny, nz, 2)
-        rx = nx
-        ry = 0.3
-        rz = nz
-        chips(7, x, y, z, 0.95, 0.80, 0.45)
-        cue(4, x, y, z, 0.6, 1.5, 0.02)
+        decal(e, x, y, z, nx, ny, nz, 6)
+        impact(5, x, y, z, nx, ny, nz, 1.3, 1.25, 0.95, 0.80, 0.45)
         push(e, j, x - cx, y - cy, z - cz)
         award(50, 1)
         return left
@@ -981,16 +1146,10 @@ function strike(e, x, y, z, nx, ny, nz, power)
     -- static world: the surface material decides between splinters, sparks and dust
     if hard < 0.3 then
         decal(-1, x, y, z, nx, ny, nz, 2)
-        rx = nx
-        ry = ny + 0.4
-        rz = nz
-        chips(9, x, y, z, 0.40, 0.24, 0.11)
-        puff(x, y, z, 0.06, 0.5, 0.35)
-        cue(21, x, y, z, 1.4, 0.9, 0.02)
+        impact(2, x, y, z, nx, ny, nz, 1.7, 1.0, 0.40, 0.24, 0.11)
     elseif hard > 0.8 then
-        cue(23, x, y, z, 1.4, 0.9, 0.02)
         decal(-1, x, y, z, nx, ny, nz, 3)
-        sparks(x, y, z, nx, ny, nz, 12)
+        impact(3, x, y, z, nx, ny, nz, 1.6, 0.95, 0, 0, 0)
     else
         impact_wall(x, y, z, nx, ny, nz)
     end
@@ -1003,14 +1162,8 @@ function ring(x, y, z, vol)
 end
 
 function impact_wall(x, y, z, nx, ny, nz)
-    cue(4, x, y, z, 1.5, 1.0, 0.02)
     decal(-1, x, y, z, nx, ny, nz, 1)
-    rx = nx
-    ry = ny + 0.3
-    rz = nz
-    chips(6, x + nx * 0.02, y + ny * 0.02, z + nz * 0.02, 0.30, 0.30, 0.32)
-    sparks(x, y, z, nx, ny, nz, 4)
-    puff(x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, 0.09, 0.8, 0.45)
+    impact(1, x, y, z, nx, ny, nz, 1.8, 1.0, 0.36, 0.36, 0.37)
 end
 
 shot_x = 0
@@ -1142,6 +1295,52 @@ function graze_chain(x, y, z, run, p)
     return 0
 end
 
+-- a bullet crosses whatever banners hang in its way: each keeps a hole and is punched along the line of flight (cloth takes next to nothing off the bullet)
+function pierce_cloth(x, y, z, dx, dy, dz, p)
+    for n = 1, 3 do
+        local k, t = cloth.shoot(x, y, z, dx, dy, dz, 3.0 + 2.5 * math.min(p, 1.5))
+        if k < 0 then return end
+        x = x + dx * t
+        y = y + dy * t
+        z = z + dz * t
+        -- lint in the colour of the banner: crimson, silk, midnight, linen, brocade, wool, crimson
+        local r = 0.42
+        local g = 0.05
+        local b = 0.06
+        if k == 1 or k == 4 then
+            g = 0.33
+            b = 0.16
+        elseif k == 2 then
+            r = 0.06
+            g = 0.08
+            b = 0.22
+        elseif k == 3 or k == 5 then
+            r = 0.58
+            g = 0.52
+            b = 0.42
+        end
+        -- the side it came in on faces the shot
+        impact(7, x, y, z, 0 - shot_x, 0 - shot_y, 0 - shot_z, 1.5, 1.0, r, g, b)
+        dx = dx * (1 - t)
+        dy = dy * (1 - t)
+        dz = dz * (1 - t)
+        if math.abs(dx) + math.abs(dy) + math.abs(dz) < 0.05 then return end
+        x = x + shot_x * 0.02
+        y = y + shot_y * 0.02
+        z = z + shot_z * 0.02
+    end
+end
+
+-- a draught that comes and goes through the hall, and the air a passer-by drags along
+function step_cloth()
+    local g = 0.55 + 0.35 * math.sin(time_now * 0.31) + 0.25 * math.sin(time_now * 0.83 + 1)
+    cloth.wind(0.30 * math.sin(time_now * 0.19), 0 - g)
+    if math.abs(mvx) + math.abs(mvz) > 0.5 then
+        local x, y, z = fps.get_pos()
+        cloth.push(x, y, z, 1.1, mvx * 0.10, 0, mvz * 0.10, 0.05)
+    end
+end
+
 function step_bullets(dt)
     for i = 0, pc[7] - 1 do
         local b = i * 8
@@ -1204,6 +1403,7 @@ function step_bullets(dt)
                 v = v * 0.7
                 w = w * 0.7
             end
+            pierce_cloth(x0, y0, z0, x - x0, y - y0, z - z0, bl[b])
             -- a faint glint marks its path for the frame
             fx.add(0, x0, y0 - 0.01, z0, x, y, z, 0.0035, 0.42, 0.34, 0.22, 1)
             bl[b] = p
@@ -1836,6 +2036,7 @@ function reset_run()
     kick_t = 0
     kick_o = 0
     wheel_v = 0.7
+    cloth.mend()
     for i = 0, 255 do
         lf[i] = 0
         db[i] = 0
@@ -1877,7 +2078,7 @@ end
 
 function on_init()
     phys.set_gravity(-9.81)
-    for i = 200, 231 do bl[i] = 0 end
+    for i = 200, 247 do bl[i] = 0 end
     clack_t = 0
     audio.mode(1, 1, 1)
     moon = 0
@@ -1990,6 +2191,7 @@ function on_update(dt)
     step_grenades(dt)
     step_blasts(dt)
     step_bullets(dt)
+    step_cloth()
     update_sound(dt)
     step_particles(dt)
     draw_decals()

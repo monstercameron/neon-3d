@@ -266,7 +266,7 @@ static int16_t       g_abuf[AUDIO_BUFS][AUDIO_FRAMES * 2];
 
 static int load_wav_into_arena(uint8_t *arena, uint64_t *heap_cur, int slot,
                                const char *path, int loop, float gain, double pitch_mul) {
-    if (!arena || !path || slot < 0 || slot >= 32) return 0;
+    if (!arena || !path || slot < 0 || slot >= 48) return 0;
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     uint8_t hdr[12];
@@ -332,7 +332,7 @@ static int load_shoothouse_audio_bank(uint8_t *arena) {
     uint64_t heap_cur = 0;
     int loaded = 0;
     static const struct { int slot; const char *path; float gain; } bank[] = {
-        {  0, "assets/audio/gunshot.wav",        1.00f },
+        {  0, "assets/audio/gunshot.wav",        1.90f },
         {  1, "assets/audio/slide_clack.wav",    0.95f },
         {  2, "assets/audio/shell_ping.wav",     0.90f },
         {  3, "assets/audio/steel_ding.wav",     1.00f },
@@ -356,6 +356,17 @@ static int load_shoothouse_audio_bank(uint8_t *arena) {
         { 28, "assets/audio/explosion.wav",       1.00f },
         { 29, "assets/audio/whoosh.wav",          1.00f },
         { 30, "assets/audio/gas_jet.wav",         1.00f },
+        { 31, "assets/audio/hit_concrete.wav",   1.00f },
+        { 32, "assets/audio/hit_concrete2.wav",  1.00f },
+        { 33, "assets/audio/hit_wood.wav",       1.00f },
+        { 34, "assets/audio/hit_sheet.wav",      1.00f },
+        { 35, "assets/audio/hit_can.wav",        1.00f },
+        { 36, "assets/audio/hit_card.wav",       1.00f },
+        { 37, "assets/audio/hit_plastic.wav",    1.00f },
+        { 38, "assets/audio/hit_cloth.wav",      1.00f },
+        { 39, "assets/audio/ricochet.wav",       1.00f },
+        { 40, "assets/audio/ricochet2.wav",      1.00f },
+        { 41, "assets/audio/hit_steel.wav",      1.00f },
     };
     for (int i = 0; i < (int)(sizeof(bank) / sizeof(bank[0])); i++) {
         loaded += load_wav_into_arena(arena, &heap_cur, bank[i].slot, bank[i].path, 0, bank[i].gain, 1.0);

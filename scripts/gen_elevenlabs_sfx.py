@@ -2,8 +2,15 @@
 """
 Generate Shoothouse 48 kHz 16-bit PCM WAV audio clips via ElevenLabs Sound Generation API.
 
-Reads ELEVENLABS_API_KEY from environment or Desktop/shared/api keys.md (never printed).
+Reads ELEVENLABS_API_KEY from environment or "api keys.md" on the desktop (never printed).
 Decodes each clip via ffmpeg to zero-latency 48 kHz 16-bit PCM WAV in assets/audio/.
+
+    python3 scripts/gen_elevenlabs_sfx.py [--force]              the shoothouse bank (existing files are kept)
+    python3 scripts/gen_elevenlabs_sfx.py --takes DIR [n]        n takes (4) of every bullet impact as DIR/<clip>_<take>.mp3
+    python3 scripts/gen_elevenlabs_sfx.py --impacts DIR          measure the takes, keep the best of each, write assets/audio/hit_*.wav, ricochet*.wav, gunshot.wav
+
+An impact has to land on the frame of the hit, so a take is cut at its attack. All impacts are then brought to the same
+perceived loudness (loudest 50 ms, K-weighted, peaks rounded off softly): the volumes in scripts/range_game.lua mean what they say.
 """
 import json
 import os
@@ -19,15 +26,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "assets" / "audio"
-SHARED_KEYS = Path(r"C:\Users\mreca\Desktop\shared\api keys.md")
+KEY_FILES = [Path.home() / "Desktop" / "api keys.md", Path.home() / "Desktop" / "shared" / "api keys.md"]
 
 # (filename, prompt, duration_seconds, prompt_influence, channels, is_loop)
 CLIPS = [
-    (
-        "gunshot.wav",
-        "Close-up single 9mm tactical pistol gunshot fired inside an indoor concrete shooting range, sharp supersonic crack and punchy tight low-end boom",
-        0.9, 0.55, 1, False,
-    ),
     (
         "slide_clack.wav",
         "Crisp metallic semi-automatic handgun slide snapping shut, close-up sharp steel mechanical click",
@@ -96,14 +98,99 @@ CLIPS = [
 ]
 
 
+# Bullet impacts and the shot itself: (clip, prompt, seconds asked for, seconds kept, loudness offset in dB, wanted spectral centroid in Hz)
+IMPACTS = [
+    ("hit_concrete", "Single 9mm bullet striking a solid concrete wall, sharp dry stone crack with a burst of dust and a few small chips of concrete falling, very close, no gunshot", 1.2, .75, 0, 3200),
+    ("hit_concrete2", "Rock struck once by a hammer and chipping, one sharp hard crack then tiny stone crumbs trickling down, dry close-up foley", 1.2, .75, 0, 3600),
+    ("hit_wood", "Single bullet punching into a thick wooden plank, hard dry knock with a crack of splintering wood, close-up foley, no gunshot", 1.0, .55, 0, 1800),
+    ("hit_sheet", "Single bullet punching through the thin sheet metal of an empty steel oil drum, short hollow metallic bang with a brief ring, close-up, no gunshot", 1.2, .80, 0, 2400),
+    ("hit_can", "Single bullet hitting an empty aluminium soda can, light tinny metallic pop and crumple, close-up foley, no gunshot", 1.0, .35, -1, 3000),
+    ("hit_card", "Single bullet punching through a taut cardboard target, short dry papery pop, close-up foley, no gunshot", 1.0, .30, -1, 2200),
+    ("hit_plastic", "Single bullet hitting a hollow hard plastic traffic cone, short dull plastic crack and pop, close-up foley, no gunshot", 1.0, .40, -1, 2000),
+    ("hit_cloth", "Canvas flag snapping once in the wind, one crisp short fabric snap and rustle, dry close-up foley", 1.0, .45, -2, 1800),
+    ("ricochet", "Western movie bullet ricochet, one sharp ping and a fast descending whine, single, dry", 1.5, 1.10, -2, 3500),
+    ("ricochet2", "Bullet glancing off concrete and buzzing past, short tumbling whirring ricochet whine, no gunshot", 1.5, 1.00, -2, 3000),
+    ("hit_steel", "Single bullet splattering against a thick heavy steel plate, hard dull metallic clank with very short ring, close-up, no gunshot", 1.2, .60, 0, 2800),
+    ("gunshot", "One single 9mm pistol shot in an indoor concrete range, loud powerful punchy blast with deep body and a short dense room tail, close microphone", 1.2, .95, 5, 1500),
+]
+
+
+def generate(prompt, seconds, influence=.6):
+    err = None
+    for key in load_api_keys():
+        try:
+            return call_elevenlabs(key, prompt, seconds, influence)
+        except urllib.error.HTTPError as e:
+            err = f"HTTP {e.code}: {e.read()[:160].decode(errors='replace')}"
+    raise SystemExit(f"ElevenLabs: {err or 'no API key found'}")
+
+
+def impact_takes(folder, n):
+    from concurrent.futures import ThreadPoolExecutor
+    folder.mkdir(parents=True, exist_ok=True)
+    jobs = [(folder / f"{c[0]}_{i}.mp3", c) for c in IMPACTS for i in range(n)]
+    def one(job):
+        if not job[0].exists(): job[0].write_bytes(generate(job[1][1], job[1][2])); print(job[0].name)
+    with ThreadPoolExecutor(3) as pool: list(pool.map(one, jobs))
+
+
+def k_weight(np, a):
+    """Rough K-weighting (ITU-R BS.1770) in the frequency domain: +4 dB above 1.5 kHz, nothing below about 60 Hz."""
+    f = np.fft.rfftfreq(len(a), 1 / 48000)
+    return np.fft.irfft(np.fft.rfft(a) * (1 + .585 * f ** 2 / (f ** 2 + 1500 ** 2)) * f ** 2 / (f ** 2 + 55 ** 2), len(a))
+
+
+def loudest(np, a, ms=50):
+    n = 48 * ms
+    e = np.cumsum(np.concatenate(([0], k_weight(np, a) ** 2))) if len(a) > n else np.array([0, (a ** 2).sum()])
+    return 10 * np.log10((e[n:] - e[:-n]).max() / n + 1e-12) if len(a) > n else 10 * np.log10(e[1] / n + 1e-12)
+
+
+def cut(np, mp3, keep):
+    """-> samples from the attack on (0.6 ms of lead-in), measurements."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(mp3), "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"], stdout=subprocess.PIPE, check=True).stdout
+    a = np.frombuffer(raw, np.float32).astype(np.float64); f = np.fft.rfftfreq(len(a), 1 / 48000)
+    a = np.fft.irfft(np.fft.rfft(a) * f ** 2 / (f ** 2 + 45 ** 2), len(a)); a /= np.abs(a).max() + 1e-9
+    env = np.sqrt(np.convolve(a ** 2, np.ones(48) / 48, "same")); at = int(np.argmax(env > .25 * env.max()))      # first loud millisecond
+    top = int(np.argmax(env)); low = np.flatnonzero(env[max(0, top - 4800):top] < .2 * env[top])                  # the strongest event, back to where it starts
+    if len(low): at = max(0, top - 4800) + int(low[-1])
+    lead = env[:max(1, at - 240)].max(); a = a[max(0, at - 29):][:int(keep * 48000)]
+    peak_at = int(np.argmax(np.abs(a))) / 48; s = np.abs(np.fft.rfft(a)) ** 2; f = np.fft.rfftfreq(len(a), 1 / 48000); c = (f * s).sum() / s.sum()
+    e2 = np.sqrt(np.convolve(a ** 2, np.ones(480) / 480, "same")); late = e2[int(.06 * 48000):].max() / e2.max()    # a second bang after the hit is a wrong take
+    return a, dict(lead=lead, peak_ms=peak_at, centroid=c, late=late, sec=len(a) / 48000)
+
+
+def impact_clips(folder):
+    import numpy as np
+    TARGET = -13.0                                                              # dB, loudest 50 ms
+    for name, _, _, keep, offset, want in IMPACTS:
+        best = None
+        for mp3 in sorted(folder.glob(name + "_[0-9]*.mp3")):
+            a, m = cut(np, mp3, keep); tail = name.startswith("ricochet")
+            cost = abs(np.log2(m["centroid"] / want)) + m["peak_ms"] / (120 if tail else 25) + (0 if tail else 3 * max(0, m["late"] - .25)) + 3 * m["lead"] + 3 * max(0, keep * .6 - m["sec"])
+            print(f"  {mp3.name:22s} attack {m['peak_ms']:6.1f} ms  centroid {m['centroid']:6.0f} Hz  late {m['late']:.2f}  lead {m['lead']:.2f}  {m['sec']:.2f} s  cost {cost:.2f}")
+            if best is None or cost < best[0]: best = (cost, a, mp3.name)
+        a = best[1]; k = min(len(a) // 3, 4800); a[-k:] *= np.linspace(1, 0, k) ** 2; a[:24] *= np.linspace(0, 1, 24)
+        if name == "gunshot":                                                   # a pressure thump under the blast, 95 Hz falling to 45, for speakers that can
+            t = np.arange(len(a)) / 48000; a = a / np.abs(a).max() * np.exp(-8.0 * t) + .55 * np.sin(2 * np.pi * np.cumsum(45 + 50 * np.exp(-t * 22)) / 48000) * np.exp(-t * 13)
+        g = 1.0                                                                 # soft ceiling at 0.89: louder clips keep their body and lose only the needle
+        for _ in range(24): g *= 10 ** ((TARGET + offset - loudest(np, .89 * np.tanh(a * g / .89))) / 20 * .8); g = min(g, 12)
+        out = .89 * np.tanh(a * g / .89)
+        with wave.open(str(OUT_DIR / (name + ".wav")), "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000); w.writeframes((out * 32767).astype("<i2").tobytes())
+        print(f"{name:14s} <- {best[2]:20s} {len(out)/48000:.2f} s  peak {np.abs(out).max():.2f}  loudness {loudest(np, out):6.1f} dB")
+
+
 def load_api_keys():
     keys = []
     for env_name in ("ELEVENLABS_API_KEY", "DF_ELEVENLABS_API_KEY"):
         val = os.environ.get(env_name, "").strip()
         if val and val not in keys:
             keys.append(val)
-    if SHARED_KEYS.exists():
-        txt = SHARED_KEYS.read_text(encoding="utf-8", errors="ignore")
+    for key_file in KEY_FILES:
+        if not key_file.exists():
+            continue
+        txt = key_file.read_text(encoding="utf-8", errors="ignore")
         for var_name in ("ELEVENLABS_API_KEY", "DF_ELEVENLABS_API_KEY"):
             m = re.search(rf"^{var_name}\s*=\s*(\S+)", txt, re.M)
             if m and m.group(1).strip() not in keys:
@@ -210,9 +297,13 @@ def convert_to_48k_wav(mp3_bytes, out_wav: Path, channels: int, is_loop: bool):
 
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    if "--takes" in sys.argv:
+        i = sys.argv.index("--takes"); return impact_takes(Path(sys.argv[i + 1]), int(sys.argv[i + 2]) if len(sys.argv) > i + 2 else 4)
+    if "--impacts" in sys.argv:
+        return impact_clips(Path(sys.argv[sys.argv.index("--impacts") + 1]))
     keys = load_api_keys()
     if not keys:
-        print("ERROR: No ElevenLabs API key found in env or Desktop/shared/api keys.md", file=sys.stderr)
+        print("ERROR: No ElevenLabs API key found in env or in \"api keys.md\" on the desktop", file=sys.stderr)
         sys.exit(1)
 
     force = "--force" in sys.argv

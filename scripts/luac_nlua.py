@@ -101,6 +101,7 @@ SYS_APIS = {
     "phys.ray":           (40, 6, 7),   # ox,oy,oz, dx,dy,dz -> eid, x,y,z, nx,ny,nz (exact OBB / cylinder)
     "fx.add":             (41, 12, 0),  # kind, x0,y0,z0, x1,y1,z1, radius, r,g,b, alpha
     "fx.decal":           (42, 11, 0),  # x,y,z, nx,ny,nz, radius, r,g,b, alpha
+    "fx.mark":            (66, 12, 0),  # x,y,z, nx,ny,nz, radius, tx,ty,tz (tangent), tile, opacity: bullet mark with relief (scripts/decal_assets.py)
     "hud.set_stats":      (43, 3, 0),   # seconds, magazine, reserve
     "light.count":        (44, 1, 0),   # active light slots (max 16)
     "ecs.get_half":       (45, 1, 3),   # eid -> hx,hy,hz
@@ -118,6 +119,10 @@ SYS_APIS = {
     "light.beam":         (55, 10, 0),  # slot, x,y,z, reach (0 = off), r,g,b, cone cosine (<= 0 glows all round, > 0 shines down and casts shafts), tube half length (z)
     "audio.play":         (59, 4, 0),   # clip, gain left, gain right, pitch
     "audio.play_3d":      (60, 6, 0),   # clip, x,y,z, volume, pitch (panned and attenuated from the player)
+    "cloth.shoot":        (62, 7, 2),   # x,y,z, dx,dy,dz (segment), speed given to the cloth m/s -> banner hit (-1 none), share of the segment 0..1; leaves a hole
+    "cloth.push":         (63, 8, 0),   # x,y,z, radius, vx,vy,vz, outward speed: moves whatever cloth is inside the radius
+    "cloth.wind":         (64, 2, 0),   # draught in the hall, x and z in m/s (gusts and eddies are added)
+    "cloth.mend":         (65, 0, 0),   # closes every bullet hole
     "audio.mode":         (61, 3, 0),   # script owns the cues (1/0), master volume, music volume
 }
 
@@ -479,6 +484,7 @@ class LuaCompiler:
                     break
             self.eat("OP", ")")
         f_pc = len(self.code)
+        assert len(params) <= 16, f"{fname}: {len(params)} parameters, the JIT passes 16 (LUA_MAX_PARAMS in emit_lua_vm.py)"
         self.funcs[fname] = f_pc
         saved_scopes, saved_top = self.scopes, self.reg_top
         self.scopes = [{}]
