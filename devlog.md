@@ -2296,3 +2296,33 @@ With two or more programs busy in bursts, section 80 made the mean better and th
 - **What is left:** core 0 can be taken too, and then the worker on it waits like before. Seen in about 1 of 700 frames with five such programs.
 - **Checks:** all 145 play-through checks pass, 80 pictures are the same to the bit as in section 80, the showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
 - **Sizes:** Oryon `217,720 B` (it was `217,192`), N1X byte for byte the same.
+
+## 82. Dearest First in More Phases
+
+Every phase ends with cores waiting for the last job. At 720p that was `~370 µs` of a `3.9 ms` frame. Only shading (phase 4) began with the tiles that took longest in the frame before. The shadow bands, the effects gather, the effects mix and the temporal filter now do the same, with the same sort. The effects and the temporal filter only do it below 400 tiles, as shading does; the 128 shadow bands do it at every size. Nothing about the picture depends on the order.
+
+| Phase, 720p at 60 Hz | time before | time now | waiting for the last job, before | now |
+| :-- | :-- | :-- | :-- | :-- |
+| shadows | 89 µs | **59** | 37 µs | **6** |
+| effects gather | 414 to 417 µs | **382 to 393** | 65 µs | **31 to 40** |
+| effects mix | 163 µs | **155** | 26 µs | **20** |
+| temporal filter | 303 to 314 µs | 296 to 305 | 32 to 41 µs | **17 to 20** |
+
+| 720p | mean | the same old build a second time |
+| :-- | :-- | :-- |
+| 60 Hz, still | `-1.9 %` | `+0.7 %` |
+| 60 Hz, walking | `-1.7 %` | `-0.7 %` |
+| 60 Hz, slow turn | `-2.3 %` | `+0.5 %` |
+| 60 Hz, slow turn, 2 programs in bursts | `-3.3 %`, slowest 1 % `-12 %` | `+0.3 %`, slowest 1 % `-2 %` |
+| no frame limit, still / slow turn (median) | `-1.9 %` / `-1.5 %` | `-1.4 %` / `-0.2 %` |
+
+- **This is a small win, right at the 2 % limit** below which changes are normally dropped. It stays because every 720p run went the same way and the phase times show where it comes from. Without other programs, the slowest 1 % moved by `-4` to `-8 %`, but the old build differs from itself by up to 12 % there.
+- **1080p and 4K: no change that can be measured.** 1080p gave `+1.4 %` still (the old build against itself: `+1.4 %`) and `-0.5 %` turning. 4K gave `+0.2`, `+0.5` and `-0.5 %` turning in three runs. The first two looked like a loss, so a version with the shadow order also limited to small pictures was tried: the same spread, so it was noise and the simpler version stayed.
+- **Without the shadows** the gain was only `~0.8 %` (no frame limit) and `0.3` to `2 %` (60 Hz).
+
+**Looked at again and still not worth it:** skipping whole blocks of 64 triangles that are out of view. The scene has 135 k triangles: 26.6 k static world, 45.7 k gun and hands, 62.7 k bodies. Looking down the range only 1 to 4 % of the blocks are out of view, which would save under 1 %. Facing the back wall more could go, but those frames already take 1.7 ms.
+
+**What is still waiting** at 720p: shading `~130 µs` after its last job is taken, vertices `~30`, motion blur `~16`, sort `~16`, grading `~14`.
+
+- **Checks:** all 145 play-through checks pass, 60 pictures are the same to the bit as in section 81, the showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `218,104 B` (it was `217,720`), N1X byte for byte the same.

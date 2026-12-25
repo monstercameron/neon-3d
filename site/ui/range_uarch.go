@@ -44,6 +44,7 @@ func uarchRangeSection(ctx context.Context) h.Node {
 			{"SME pays for dense matrices", "The cloth solver runs FMOPA with FP16 in and FP32 out: 1.18 ms for a 10-pass tick on one Prime core against 3.38 ms with FP16 NEON. One job per cluster, because a cluster has one unit."},
 			{"PRFM with a register offset is costly", "It walks the page table every time, even for a line just loaded: walks per pixel went from 0.02 to 0.38 and the frame became up to 28% slower. An address in a register plus a constant offset costs nothing."},
 			{"Half precision flushes small values", "Below 6e-5 a value becomes zero, and infinity times that zero made white dots in the first version of the grading."},
+			{"The last job costs as much as many small ones", "With 17 cores, the end of every phase is spent waiting for one of them. Starting with the jobs that took longest in the frame before cut the shadow phase from 89 to 59 microseconds without touching its inner loop."},
 			{"Heat sets the clock", "The same build needs 3.7 ms on a cool machine and 5.4 ms on a hot one. A waiting core that rests in WFE speeds up the busy ones."},
 		}),
 	)

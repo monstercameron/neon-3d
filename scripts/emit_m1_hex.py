@@ -5852,6 +5852,7 @@ b.load_f32(15, 0.5, tmp_w=0)
 
 b.label("p3_band")
 emit_claim_item(13, "p3_done")   # w13 = band
+if not IS_N1X: SCH.emit_take_band(b, globals(), 13)
 b.mov_imm64(0, OFF_SM_CNT); b.add_reg(0, 19, 0); b.add_reg(0, 0, 13, lsl=6)
 b.ldr_u(11, 0, 0, w=True) # w11 = band_tri_cnt
 b.lsl_imm(17, 13, SM_LOG, w=True)     # w17 = y_lo = band * SM_ROWS
@@ -5970,6 +5971,7 @@ b.cmp_reg(7, 8, w=True); b.bcc("ls", "p3_ry")
 b.label("p3_tnext")
 b.add_imm(14, 14, 4); b.add_imm(12, 12, 1); b.b("p3_tri")
 b.label("p3_band_done")
+if not IS_N1X: SCH.emit_took_band(b, globals())
 emit_item_done(); b.b("p3_band")
 b.label("p3_done")
 b.add_imm(31, 31, 16)
@@ -8493,6 +8495,7 @@ st_ldr(15, ST_RENDER_H, w=True)
 
 b.label("p5_next_tile")
 emit_claim_item(10, "p5_done", reverse=True) # w10 = tile_id (bottom-to-top heavy-first!)
+if not IS_N1X: SCH.emit_take(b, globals(), 10, SCH.AT_TAA, False, 5)
 if IS_N1X:
     b.str_u(31, 31, 12, w=True) # [sp,#12] = 0 (tile_max_valid flag for whole-tile DC ZVA Bloom0 fast-skip!)
 
@@ -8927,6 +8930,7 @@ st_ldr(0, ST_FUSED_GTAO, w=True); b.cbz(0, "p5_td_ret")
 b.mov(0, 26, w=True); b.mov(1, 28, w=True) # tile_x0, tile_y0
 b.bl("p9_gtao_one_tile")
 b.label("p5_td_ret")
+if not IS_N1X: SCH.emit_took(b, globals(), SCH.AT_TAA, False, 5)
 emit_item_done(); b.b("p5_next_tile")
 if not IS_N1X:
 
@@ -10470,6 +10474,7 @@ b.label("p11_fb_ok")
 st_ldr(21, ST_DEPTH_PTR); st_ldr(22, ST_RENDER_W, w=True); st_ldr(23, ST_RENDER_H, w=True)
 b.label("p11_next_tile")
 emit_claim_item(0, "p11_done", reverse=True)
+if not IS_N1X: SCH.emit_take(b, globals(), 0, SCH.AT_FX, True, 11)
 st_ldr(1, ST_TILES_X, w=True); b.udiv(2, 0, 1, w=True); b.mul(3, 2, 1, w=True); b.sub_reg(3, 0, 3, w=True)
 b.lsl_imm(26, 3, 6, w=True); b.lsl_imm(28, 2, 6, w=True)                    # tile origin
 b.add_imm(24, 26, 63, w=True); b.sub_imm(1, 22, 1, w=True); b.cmp_reg(24, 1, w=True); b.csel(24, 24, 1, 9, w=True) # x1 incl
@@ -10485,6 +10490,7 @@ b.label("p11_vol_tile")
 FLOOR.emit_pick(b, globals(), "p11_gloss")
 b.mov_imm64(0, OFF_VOL); b.add_reg(0, 19, 0); b.ldr_u(0, 0, 0, w=True); b.cbz(0, "p11_tile_end"); b.bl("p11_air")
 b.label("p11_tile_end")
+if not IS_N1X: SCH.emit_took(b, globals(), SCH.AT_FX, True, 11)
 emit_item_done(); b.b("p11_next_tile")
 b.label("p11_done")
 b.add_imm(31, 31, 16)
