@@ -1795,3 +1795,26 @@ The repairs cost about 0.7 %. **The lesson:** an average over a million pixels h
 - **`--upscale 1.5`** gains less than it did, because it does not combine with half shading: at 4K `-23.1 %` still, `-33.3 %` moving.
 - **Sizes:** Oryon `212,696 B` (it was `185,992`), N1X `189,480 B`, Windows PE `207,360 B`.
 - **Not verified:** nothing was run on N1X / Windows. All of this is for Oryon and first person; N1X only shares the banner step, the showroom only the resting cores and the shadow strips.
+
+---
+
+## 66. Looser Banners
+
+The banners looked too stiff. All constants of a banner sit in its header, so they were changed in the running game and the movement was measured frame by frame (fixed time step, the same run twice gives the same numbers).
+
+| One shot at the middle of the cloth | before | now |
+| :-- | :-- | :-- |
+| Velvet, furthest point | `7 cm` after 1.9 s | `24 cm` after 0.6 s |
+| Velvet, share of the cloth that moves more than 3 cm | `29 %` | `79 %` |
+| Velvet, fastest point | `1.0 m/s` | `2.5 m/s` |
+| Silk, furthest point (the draught included) | `11 cm` | `19 cm` |
+| Walking past the silk, mean movement | `12 cm` | `23 cm` |
+| Hanging in the draught, mean speed | `0.06 m/s` | `0.10 m/s` |
+
+- **It was not the stiffness.** A third of the bending stiffness alone took the velvet from 7 to 9 cm. The punch of a bullet died within a tick or two: it reached 22 cm around the hole, two or three vertices of a 9 cm grid, and the cloth around them swallowed it. The push now reaches 35 cm, which alone doubles the speed the velvet gets.
+- **Damping** `2.4` -> `0.9` per second, bending halved, the push of a shot `3.0 + 2.5 p` -> `5.0 + 3.0 p` m/s, a passer-by drags 16 % of their speed along instead of 10 %, and the draught has short gusts on top.
+- **Not taken:** a 50 cm push with a damping of 0.6 swings heavy velvet by 49 cm, and a still stronger draught carries the silk almost a metre when somebody walks past. Neither looks like a pistol range any more.
+- The scene file was patched in place (four constants a banner, no texture had to be repainted); the values are byte for byte what `scripts/cloth_assets.py` writes.
+- **Cost:** none that can be measured at 720p, `-1.0 %` still and `+0.1 %` moving (40 alternating bursts).
+- **Tests:** all scenarios pass but one line: `soak` had its slowest 1 % at `19.7 ms` (16.7 allowed, `12.0` in section 65). Not the banners: run in turns right after, the old ones got `19.0` and `18.2`, the new ones `17.5` and `18.3`. The machine was at 95 °C with a browser open, which is the likely reason but was not tested.
+- Seven shots leave 8 to 10 holes (8 or 9 with the old banners).

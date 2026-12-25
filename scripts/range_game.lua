@@ -1305,7 +1305,7 @@ end
 -- a bullet crosses whatever banners hang in its way: each keeps a hole and is punched along the line of flight (cloth takes next to nothing off the bullet)
 function pierce_cloth(x, y, z, dx, dy, dz, p)
     for n = 1, 3 do
-        local k, t = cloth.shoot(x, y, z, dx, dy, dz, 3.0 + 2.5 * math.min(p, 1.5))
+        local k, t = cloth.shoot(x, y, z, dx, dy, dz, 5.0 + 3.0 * math.min(p, 1.5))
         if k < 0 then return end
         x = x + dx * t
         y = y + dy * t
@@ -1340,11 +1340,11 @@ end
 
 -- a draught that comes and goes through the hall, and the air a passer-by drags along
 function step_cloth()
-    local g = 0.55 + 0.35 * math.sin(time_now * 0.31) + 0.25 * math.sin(time_now * 0.83 + 1)
+    local g = 0.55 + 0.35 * math.sin(time_now * 0.31) + 0.25 * math.sin(time_now * 0.83 + 1) + 0.25 * math.sin(time_now * 1.9) * math.sin(time_now * 0.37)
     cloth.wind(0.30 * math.sin(time_now * 0.19), 0 - g)
     if math.abs(mvx) + math.abs(mvz) > 0.5 then
         local x, y, z = fps.get_pos()
-        cloth.push(x, y, z, 1.1, mvx * 0.10, 0, mvz * 0.10, 0.05)
+        cloth.push(x, y, z, 1.2, mvx * 0.16, 0, mvz * 0.16, 0.08)
     end
 end
 

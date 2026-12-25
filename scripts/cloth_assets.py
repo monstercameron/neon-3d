@@ -6,10 +6,10 @@ import numpy as np
 import emit_cloth as E
 
 # area density kg/m2, Lame constants N/m, bending J, response to the draught (dungeonflux, cloth_stage.rs; bending is softer here so that hanging banners keep their folds)
-FABRIC = dict(velvet=(.22, 10., 20., 2.1e-4, 1.25), wool=(.26, 13., 24., 3.6e-4, 1.05), silk=(.11, 7.5, 15., 0.8e-4, 1.75),
-              linen=(.17, 11., 21., 1.7e-4, 1.45), brocade=(.25, 14., 25., 3.1e-4, 1.10), leather=(.38, 22., 38., 7.2e-4, .65))
+FABRIC = dict(velvet=(.22, 10., 20., 1.05e-4, 1.25), wool=(.26, 13., 24., 1.8e-4, 1.05), silk=(.11, 7.5, 15., 0.4e-4, 1.75),
+              linen=(.17, 11., 21., 0.85e-4, 1.45), brocade=(.25, 14., 25., 1.55e-4, 1.10), leather=(.38, 22., 38., 3.6e-4, .65))
 TETHER = 1.05                                             # no thread gets longer than this, measured from the rod
-DAMPING, TURBULENCE, HZ, ITERATIONS = 2.4, 1.10, 60, 10
+DAMPING, TURBULENCE, HZ, ITERATIONS = 0.9, 1.10, 60, 10
 
 def banner(pos, yaw, w, h, fabric, uv, slack=.05, hem=.12, wall=-9., phase=0., folds=2.5):
     """pos = middle of the rod, yaw = direction it faces (0 = +z), uv = (u0, v0, u1, v1) as seen from the front (the world is left-handed, so u runs against local x), slack = how much wider the cloth is than its rod, hem = weight in the lower seam (kg/m), wall = local z it cannot pass."""

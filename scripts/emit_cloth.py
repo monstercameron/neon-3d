@@ -730,7 +730,7 @@ def emit_cloth_engine(b, is_n1x, g):
     b.ldr_s(17, 31, 24); b.ldp_s(3, 4, 31, 12); b.ldr_s(5, 31, 20)
     for i in range(3): b.ldr_s(i, 31, 4 * i); b.fmadd(i, 3 + i, 16, i)                        # where it went through
     b.fmul(6, 3, 3); b.fmadd(6, 4, 4, 6); b.fmadd(6, 5, 5, 6); b.fsqrt(6, 6); b.fdiv(17, 17, 6)
-    b.fmul(6, 5, 17); b.fmul(5, 4, 17); b.fmul(4, 3, 17); b.load_f32(3, 0.22, tmp_w=4); b.load_f32(7, 0.0, tmp_w=4); b.bl("cloth_kick")
+    b.fmul(6, 5, 17); b.fmul(5, 4, 17); b.fmul(4, 3, 17); b.load_f32(3, 0.35, tmp_w=4); b.load_f32(7, 0.0, tmp_w=4); b.bl("cloth_kick")
     b.fmov_s_s(0, 16); b.ldr_u(0, 31, 28, w=True)
     b.label("cls_ret"); b.add_imm(31, 31, 32); b.ldp_post(12, 28, 31, 16); b.ldp_post(29, 30, 31, 16); b.ret()
     b.label("cloth_mend"); arena(1, OFF_CLOTH); b.movz(0, CL_MAX, w=True); b.label("clm_l"); b.str_u(31, 1, HDR["hole_n"], w=True); b.str_u(31, 1, HDR["hole_w"], w=True); b.add_imm(1, 1, CL_STRIDE >> 12, shift12=1); b.sub_imm(0, 0, 1, w=True, s=True); b.bcc("ne", "clm_l"); b.ret()

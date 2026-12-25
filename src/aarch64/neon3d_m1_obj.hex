@@ -48863,8 +48863,8 @@ fffc: 67 a0 aa d2  ; movz x7, #0x5503
 302b4: a6 08 31 1e  ; fmul s6, s5, s17
 302b8: 85 08 31 1e  ; fmul s5, s4, s17
 302bc: 64 08 31 1e  ; fmul s4, s3, s17
-302c0: c4 f5 88 52  ; movz w4, #0x47ae
-302c4: 24 cc a7 72  ; movk w4, #0x3e61, lsl #16
+302c0: 64 66 86 52  ; movz w4, #0x3333
+302c4: 64 d6 a7 72  ; movk w4, #0x3eb3, lsl #16
 302c8: 83 00 27 1e  ; fmov s3, w4
 302cc: 04 00 80 52  ; movz w4, #0x0
 302d0: 87 00 27 1e  ; fmov s7, w4

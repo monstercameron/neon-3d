@@ -44306,8 +44306,8 @@ fffc: 2a 01 00 b9  ; str w10, [x9, #0]
 2b8f4: a6 08 31 1e  ; fmul s6, s5, s17
 2b8f8: 85 08 31 1e  ; fmul s5, s4, s17
 2b8fc: 64 08 31 1e  ; fmul s4, s3, s17
-2b900: c4 f5 88 52  ; movz w4, #0x47ae
-2b904: 24 cc a7 72  ; movk w4, #0x3e61, lsl #16
+2b900: 64 66 86 52  ; movz w4, #0x3333
+2b904: 64 d6 a7 72  ; movk w4, #0x3eb3, lsl #16
 2b908: 83 00 27 1e  ; fmov s3, w4
 2b90c: 04 00 80 52  ; movz w4, #0x0
 2b910: 87 00 27 1e  ; fmov s7, w4
