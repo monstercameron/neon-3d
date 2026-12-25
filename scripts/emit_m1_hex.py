@@ -22,7 +22,7 @@ from emit_ecs_jolt import (
     emit_ecs_jolt_subsystem, OFF_ECS_HDR, OFF_ECS_COMP, OFF_VERT_EID,
     ECS_MASK, ECS_POS, ECS_PREV_POS, ECS_ROT_MAT, ECS_PREV_MAT, ECS_MOVED, ECS_VIS_MASK
 )
-import emit_texture as TEX, emit_shade8 as S8, emit_taa as TAA, emit_mblur as MB, emit_sched as SCH, emit_air as AIR, emit_contact as CON, emit_pack as PK, emit_floor as FLOOR, emit_half as HALF, emit_grade as GRD
+import emit_motion as MO, emit_trifill as FILL, emit_texture as TEX, emit_raster as RAS, emit_shade8 as S8, emit_taa as TAA, emit_mblur as MB, emit_sched as SCH, emit_air as AIR, emit_contact as CON, emit_pack as PK, emit_floor as FLOOR, emit_half as HALF, emit_grade as GRD
 from emit_upscale import emit_upscale, UP_PHASE
 from emit_lod import emit_lod
 from emit_decals import emit_decal_load, emit_mark_prepare, emit_mark_pixels
@@ -5566,6 +5566,7 @@ b.ldr_s(0, 7, 8); b.fmul(0, 0, 14); b.str_s(0, 16, TS_IZ2)
 b.str_s(14, 16, TS_INVA)
 b.str_u(1, 16, TS_MINX, w=True); b.str_u(2, 16, TS_MAXX, w=True)
 b.str_u(3, 16, TS_MINY, w=True); b.str_u(4, 16, TS_MAXY, w=True)
+if not IS_N1X: MO.emit_flag(b, globals())
 
 # Stage into all overlapping 64x64 tiles
 b.lsr_imm(1, 1, 6, w=True); b.lsr_imm(2, 2, 6, w=True) # tx0, tx1
@@ -5765,6 +5766,7 @@ b.ldr_s(0, 7, 8); b.fmul(0, 0, 14); b.str_s(0, 16, TS_IZ2)
 b.str_s(14, 16, TS_INVA)
 b.str_u(1, 16, TS_MINX, w=True); b.str_u(2, 16, TS_MAXX, w=True)
 b.str_u(3, 16, TS_MINY, w=True); b.str_u(4, 16, TS_MAXY, w=True)
+if not IS_N1X: MO.emit_flag(b, globals())
 b.lsr_imm(1, 1, 6, w=True); b.lsr_imm(2, 2, 6, w=True)
 b.lsr_imm(3, 3, 6, w=True); b.lsr_imm(4, 4, 6, w=True)
 b.mov(5, 3, w=True)
@@ -6119,13 +6121,14 @@ b.vfmul(24, 2, 6)  # v24 = 4*dx2
 b.dup_4s_s(25, 3)  # v25 = dy0
 b.dup_4s_s(26, 4)  # v26 = dy1
 b.dup_4s_s(27, 5)  # v27 = dy2
-b.add_imm(0, 13, 1, w=True); b.dup_4s(28, 0) # v28 = tri_id + 1
+b.add_imm(0, 13, 1, w=True); IS_N1X or (b.ldr_u(1, 14, MO.TS_REST, w=True), b.orr_reg(0, 0, 1, w=True)); b.dup_4s(28, 0) # v28 = tri_id + 1, bit 31 = at rest
 b.movz(0, 0, w=True); b.dup_4s(3, 0); b.vfadd(19, 19, 3); b.vfadd(20, 20, 3); b.vfadd(21, 21, 3) # -0.0 -> +0.0: on-edge pixels stay inside
 # Precompute linear depth plane (iz_row, diz_dx4, diz_dy) ONCE per tri -> replaces 9-cycle FMA chain in p4_vx with 1 VFADD!
 b.vfmul(17, 19, 14); b.vfmla(17, 20, 15); b.vfmla(17, 21, 16) # v17 = iz_row[0..3]
 b.vfmul(18, 22, 14); b.vfmla(18, 23, 15); b.vfmla(18, 24, 16) # v18 = diz_dx4
 b.vfmul(30, 25, 14); b.vfmla(30, 26, 15); b.vfmla(30, 27, 16) # v30 = diz_dy
 
+if not IS_N1X: S8.ops(b); RAS.emit_corners(b, globals())
 b.lsl_imm(4, 7, 8) # row_off = ly0 * 256 (64 floats = 256 bytes/row!)
 b.label("p4_vy")
 b.cmp_reg(7, 8, w=True); b.bcc("gt", "p4_vtnext")
@@ -6155,14 +6158,17 @@ if IS_N1X:
     b.b("p4_vx8")
 b.label("p4_vx")
 # Branchless 4-wide coverage + linear VFADD reversed-Z + running ptrs (zero FMA chain, zero reg-indexed mem!)
-b.vorr(3, 0, 1); b.vorr(3, 3, 2); b.vcmge_z_4s(3, 3)
-b.ldr_q(5, 16, 0); b.ldr_q(7, 17, 0)
-b.vfcmgt(6, 4, 5); b.vand(3, 3, 6)                      # inside & iz > old_z
-b.vbit(5, 4, 3); b.vbit(7, 28, 3)
-b.str_q(5, 16, 0); b.str_q(7, 17, 0)
-b.add_imm(16, 16, 16); b.add_imm(17, 17, 16)
-b.vfadd(0, 0, 22); b.vfadd(1, 1, 23); b.vfadd(2, 2, 24); b.vfadd(4, 4, 18)
-b.add_imm(9, 9, 4, w=True); b.cmp_reg(9, 6, w=True); b.bcc("le", "p4_vx")
+if IS_N1X:
+    b.vorr(3, 0, 1); b.vorr(3, 3, 2); b.vcmge_z_4s(3, 3)
+    b.ldr_q(5, 16, 0); b.ldr_q(7, 17, 0)
+    b.vfcmgt(6, 4, 5); b.vand(3, 3, 6)                      # inside & iz > old_z
+    b.vbit(5, 4, 3); b.vbit(7, 28, 3)
+    b.str_q(5, 16, 0); b.str_q(7, 17, 0)
+    b.add_imm(16, 16, 16); b.add_imm(17, 17, 16)
+    b.vfadd(0, 0, 22); b.vfadd(1, 1, 23); b.vfadd(2, 2, 24); b.vfadd(4, 4, 18)
+    b.add_imm(9, 9, 4, w=True); b.cmp_reg(9, 6, w=True); b.bcc("le", "p4_vx")
+else:
+    RAS.emit_group(b); b.add_imm(9, 9, 4, w=True); b.cmp_reg(9, 6, w=True); b.bcc("le", "p4_vx")
 
 b.label("p4_vny")
 b.vfadd(19, 19, 25); b.vfadd(20, 20, 26); b.vfadd(21, 21, 27); b.vfadd(17, 17, 30)
@@ -6263,6 +6269,7 @@ if _N1X_FP16_16:
     b.label("p4_spec8_st")
     b.str_u(0, 31, SP_SPEC8, w=True)
 
+if not IS_N1X: MO.emit_tile(b, globals())
 b.movz(7, 0, w=True)
 b.label("p4_sy")
 b.cmp_reg(7, 8, w=True); b.bcc("hs", "p4_store_maxvel")
@@ -6274,6 +6281,7 @@ b.cmp_reg(9, 6, w=True); b.bcc("hs", "p4_sny") # W is always a multiple of 4 -> 
 b.str_u(31, 31, SP_MODE8, w=True) # default: 4-px full-rate mode
 b.add_reg(1, 11, 9, lsl=2)
 b.ldr_q_reg(0, 21, 1)
+if not IS_N1X: MO.emit_group(b, globals(), _R_P4)
 if _N1X_FP16_16:
     # 16-Pixel Specialized 8-Wide FP16 (.8H) Interior Fast Path (Shoothouse walls/floor/targets/props)!
     b.ldr_u(2, 31, SP_SPEC16, w=True); b.cbz(2, "p4_chk8")
@@ -6426,6 +6434,7 @@ b.adr(17, "p4q_pool")
 b.uminv_4s(1, 0); b.fmov_w_s(1, 1); b.cbnz(1, "p4q_tri0")
 # Sky lanes present: lay sky under the whole quad first (color + far depth + zero velocity), geometry masks over it
 st_ldr(1, ST_BG_PTR); b.ldr_q_reg(1, 1, 16); b.str_q_reg(1, _R_P4, 16)
+if not IS_N1X: b.ldr_u(1, 31, MO.SP_ATTR, w=True); b.cbnz(1, "p4q_tri0", w=True)
 st_ldr(1, ST_DOF_ON, w=True); st_ldr(2, ST_GTAO_ON, w=True); b.orr_reg(1, 1, 2, w=True)
 st_ldr(2, ST_FPS_ON, w=True); b.orr_reg(1, 1, 2, w=True); b.cbz(1, "p4q_sk_nd")
 K(1, 999.0); st_ldr(1, ST_DEPTH_PTR); b.str_q_reg(1, 1, 16)
@@ -6480,6 +6489,7 @@ for ve, (yq, yl), (xq, xl), (dq, dl) in ((16, (2, 3), (2, 2), (3, 2)), (17, (3, 
     b.dup_4s_el(5, yq, yl); b.vfsub(5, 1, 5); b.vfmul_el(ve, 5, dq, dl + 1)
     b.dup_4s_el(5, xq, xl); b.vfsub(5, 0, 5); b.vfmla_el(ve, 5, dq, dl)
 tri_interp(2, TC_IZ0); v_rcp(19, 2, 3)
+if not IS_N1X: MO.emit_skip(b, globals())
 st_ldr(1, ST_DOF_ON, w=True); st_ldr(2, ST_GTAO_ON, w=True); b.orr_reg(1, 1, 2, w=True)
 st_ldr(2, ST_FPS_ON, w=True); b.orr_reg(1, 1, 2, w=True); b.cbz(1, "p4q_nd")
 st_ldr(1, ST_DEPTH_PTR); b.ldr_u(0, 31, SP_FULL, w=True); b.cbnz(0, "p4q_nd_full")
@@ -8280,61 +8290,66 @@ b.str_s(6, 24, TC_IZ0); b.str_s(7, 24, TC_IZ1); b.str_s(8, 24, TC_IZ2)
 b.mov_imm64(0, OFF_TRIS); b.add_reg(0, 19, 0); b.add_reg(0, 0, 12, lsl=4)
 b.ldr_u(1, 0, 0, w=True); b.ldr_u(2, 0, 4, w=True); b.ldr_u(3, 0, 8, w=True)
 b.ldr_u(5, 0, 12, w=True)
-# Tag static FPS world triangles with bit 31 (0x80000000) in TC_OBJID for exact zero-velocity early return!
-st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4_oid_st")
-b.cmp_imm(5, 255, w=True); b.bcc("eq", "p4_oid_st")
-st_ldr(0, ST_VM_VERTS, w=True); b.cmp_reg(1, 0, w=True); b.bcc("lo", "p4_oid_st")
-st_ldr(0, ST_ECS_ON, w=True); b.cbz(0, "p4_oid_stat")
-b.mov_imm64(0, OFF_VERT_EID); b.add_reg(0, 19, 0); b.add_reg(0, 0, 1, lsl=2); b.ldr_u(0, 0, 0, w=True)
-b.add_imm(31, 0, 1, w=True, s=True); b.bcc("eq", "p4_oid_stat") # eid == 0xFFFFFFFF -> static world!
-b.add_imm(31, 0, 2, w=True, s=True); b.bcc("eq", "p4_oid_st") # cloth
-# Shared Physics -> Graphics: sleeping dynamic entity (ECS_MOVED[eid]==0) ALSO gets zero-velocity fast path!
-b.mov_imm64(15, OFF_ECS_COMP + ECS_MOVED); b.add_reg(15, 19, 15); b.add_reg(15, 15, 0, lsl=2)
-b.ldr_u(15, 15, 0, w=True); b.cbnz(15, "p4_oid_st")
-b.label("p4_oid_stat")
-b.mov_imm32(0, 0x80000000); b.orr_reg(5, 5, 0, w=True)
+if not IS_N1X:
+    b.mov_imm64(0, OFF_TRI_SETUP); b.add_reg(0, 19, 0); b.add_reg(0, 0, 12, lsl=6); b.ldr_u(0, 0, MO.TS_REST, w=True); b.orr_reg(5, 5, 0, w=True)   # at rest: see emit_motion.py
+else:
+    # Tag static FPS world triangles with bit 31 (0x80000000) in TC_OBJID for exact zero-velocity early return!
+    st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "p4_oid_st")
+    b.cmp_imm(5, 255, w=True); b.bcc("eq", "p4_oid_st")
+    st_ldr(0, ST_VM_VERTS, w=True); b.cmp_reg(1, 0, w=True); b.bcc("lo", "p4_oid_st")
+    st_ldr(0, ST_ECS_ON, w=True); b.cbz(0, "p4_oid_stat")
+    b.mov_imm64(0, OFF_VERT_EID); b.add_reg(0, 19, 0); b.add_reg(0, 0, 1, lsl=2); b.ldr_u(0, 0, 0, w=True)
+    b.add_imm(31, 0, 1, w=True, s=True); b.bcc("eq", "p4_oid_stat") # eid == 0xFFFFFFFF -> static world!
+    b.add_imm(31, 0, 2, w=True, s=True); b.bcc("eq", "p4_oid_st") # cloth
+    # Shared Physics -> Graphics: sleeping dynamic entity (ECS_MOVED[eid]==0) ALSO gets zero-velocity fast path!
+    b.mov_imm64(15, OFF_ECS_COMP + ECS_MOVED); b.add_reg(15, 19, 15); b.add_reg(15, 15, 0, lsl=2)
+    b.ldr_u(15, 15, 0, w=True); b.cbnz(15, "p4_oid_st")
+    b.label("p4_oid_stat")
+    b.mov_imm32(0, 0x80000000); b.orr_reg(5, 5, 0, w=True)
 b.label("p4_oid_st")
 b.str_u(5, 24, TC_OBJID, w=True)
 
-# Pre-scale U*iz, V*iz, N*iz, SM*iz by inv_area (s9) into L1d TRI_CACHE [x24]
-b.mov_imm64(0, OFF_XFORM); b.add_reg(0, 19, 0)
-for vr, tc_u in ((1, TC_U0), (2, TC_U1), (3, TC_U2)):
-    b.add_reg(5, 0, vr, lsl=4); b.ldr_s(6, 5, 12); b.fmul(6, 6, 9); b.str_s(6, 24, tc_u)
-b.mov_imm64(0, OFF_WNORM); b.add_reg(0, 19, 0)
-for vr, tnx, tny, tnz, tv in ((1, TC_NX0, TC_NY0, TC_NZ0, TC_V0), (2, TC_NX1, TC_NY1, TC_NZ1, TC_V1), (3, TC_NX2, TC_NY2, TC_NZ2, TC_V2)):
-    b.add_reg(5, 0, vr, lsl=4)
-    b.ldr_s(6, 5, 0);  b.fmul(6, 6, 9); b.str_s(6, 24, tnx)
-    b.ldr_s(6, 5, 4);  b.fmul(6, 6, 9); b.str_s(6, 24, tny)
-    b.ldr_s(6, 5, 8);  b.fmul(6, 6, 9); b.str_s(6, 24, tnz)
-    b.ldr_s(6, 5, 12); b.fmul(6, 6, 9); b.str_s(6, 24, tv)
-b.mov_imm64(0, OFF_SM_P); b.add_reg(0, 19, 0)
-for vr, tsx, tsy, tsz in ((1, TC_SMX0, TC_SMY0, TC_SMZ0), (2, TC_SMX1, TC_SMY1, TC_SMZ1), (3, TC_SMX2, TC_SMY2, TC_SMZ2)):
-    b.add_reg(5, 0, vr, lsl=4)
-    b.ldr_s(6, 5, 0); b.fmul(6, 6, 9); b.str_s(6, 24, tsx)
-    b.ldr_s(6, 5, 4); b.fmul(6, 6, 9); b.str_s(6, 24, tsy)
-    b.ldr_s(6, 5, 8); b.fmul(6, 6, 9); b.str_s(6, 24, tsz)
-b.mov_imm64(0, OFF_PREV_XY); b.add_reg(0, 19, 0)
-for vr, tpx, tpy, tpz in ((1, TC_PX0, TC_PY0, TC_PZ0), (2, TC_PX1, TC_PY1, TC_PZ1), (3, TC_PX2, TC_PY2, TC_PZ2)):
-    b.add_reg(5, 0, vr, lsl=4)
-    b.ldr_s(6, 5, 0); b.fmul(6, 6, 9); b.str_s(6, 24, tpx)
-    b.ldr_s(6, 5, 4); b.fmul(6, 6, 9); b.str_s(6, 24, tpy)
-    b.ldr_s(6, 5, 8); b.fmul(6, 6, 9); b.str_s(6, 24, tpz)
+if not IS_N1X: FILL.emit_corners(b, globals(), "p4_tcf_ret")
+else:
+    # Pre-scale U*iz, V*iz, N*iz, SM*iz by inv_area (s9) into L1d TRI_CACHE [x24]
+    b.mov_imm64(0, OFF_XFORM); b.add_reg(0, 19, 0)
+    for vr, tc_u in ((1, TC_U0), (2, TC_U1), (3, TC_U2)):
+        b.add_reg(5, 0, vr, lsl=4); b.ldr_s(6, 5, 12); b.fmul(6, 6, 9); b.str_s(6, 24, tc_u)
+    b.mov_imm64(0, OFF_WNORM); b.add_reg(0, 19, 0)
+    for vr, tnx, tny, tnz, tv in ((1, TC_NX0, TC_NY0, TC_NZ0, TC_V0), (2, TC_NX1, TC_NY1, TC_NZ1, TC_V1), (3, TC_NX2, TC_NY2, TC_NZ2, TC_V2)):
+        b.add_reg(5, 0, vr, lsl=4)
+        b.ldr_s(6, 5, 0);  b.fmul(6, 6, 9); b.str_s(6, 24, tnx)
+        b.ldr_s(6, 5, 4);  b.fmul(6, 6, 9); b.str_s(6, 24, tny)
+        b.ldr_s(6, 5, 8);  b.fmul(6, 6, 9); b.str_s(6, 24, tnz)
+        b.ldr_s(6, 5, 12); b.fmul(6, 6, 9); b.str_s(6, 24, tv)
+    b.mov_imm64(0, OFF_SM_P); b.add_reg(0, 19, 0)
+    for vr, tsx, tsy, tsz in ((1, TC_SMX0, TC_SMY0, TC_SMZ0), (2, TC_SMX1, TC_SMY1, TC_SMZ1), (3, TC_SMX2, TC_SMY2, TC_SMZ2)):
+        b.add_reg(5, 0, vr, lsl=4)
+        b.ldr_s(6, 5, 0); b.fmul(6, 6, 9); b.str_s(6, 24, tsx)
+        b.ldr_s(6, 5, 4); b.fmul(6, 6, 9); b.str_s(6, 24, tsy)
+        b.ldr_s(6, 5, 8); b.fmul(6, 6, 9); b.str_s(6, 24, tsz)
+    b.mov_imm64(0, OFF_PREV_XY); b.add_reg(0, 19, 0)
+    for vr, tpx, tpy, tpz in ((1, TC_PX0, TC_PY0, TC_PZ0), (2, TC_PX1, TC_PY1, TC_PZ1), (3, TC_PX2, TC_PY2, TC_PZ2)):
+        b.add_reg(5, 0, vr, lsl=4)
+        b.ldr_s(6, 5, 0); b.fmul(6, 6, 9); b.str_s(6, 24, tpx)
+        b.ldr_s(6, 5, 4); b.fmul(6, 6, 9); b.str_s(6, 24, tpy)
+        b.ldr_s(6, 5, 8); b.fmul(6, 6, 9); b.str_s(6, 24, tpz)
 
-# Populate world-space P*iz*inva into TRI_CACHE (when Tiled Lights, TBN Normal Mapping, OR FPS camera is active!)
-b.ldr_u(0, 31, SP_LMASK, w=True); st_ldr(5, ST_NRM_ON, w=True); b.orr_reg(0, 0, 5, w=True)
-st_ldr(5, ST_FPS_ON, w=True); b.orr_reg(0, 0, 5, w=True)
-b.cbz(0, "p4_tcf_ret")
-b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0)
-for vr, tc_iz, twx, twy, twz in (
-    (1, TC_IZ0, TC_WX0, TC_WY0, TC_WZ0),
-    (2, TC_IZ1, TC_WX1, TC_WY1, TC_WZ1),
-    (3, TC_IZ2, TC_WX2, TC_WY2, TC_WZ2),
-):
-    b.add_reg(5, 0, vr, lsl=4)
-    b.ldr_s(7, 24, tc_iz) # iz * inv_area already!
-    b.ldr_s(6, 5, 0); b.fmul(6, 6, 7); b.str_s(6, 24, twx)
-    b.ldr_s(6, 5, 4); b.fmul(6, 6, 7); b.str_s(6, 24, twy)
-    b.ldr_s(6, 5, 8); b.fmul(6, 6, 7); b.str_s(6, 24, twz)
+    # Populate world-space P*iz*inva into TRI_CACHE (when Tiled Lights, TBN Normal Mapping, OR FPS camera is active!)
+    b.ldr_u(0, 31, SP_LMASK, w=True); st_ldr(5, ST_NRM_ON, w=True); b.orr_reg(0, 0, 5, w=True)
+    st_ldr(5, ST_FPS_ON, w=True); b.orr_reg(0, 0, 5, w=True)
+    b.cbz(0, "p4_tcf_ret")
+    b.mov_imm64(0, OFF_WPOS); b.add_reg(0, 19, 0)
+    for vr, tc_iz, twx, twy, twz in (
+        (1, TC_IZ0, TC_WX0, TC_WY0, TC_WZ0),
+        (2, TC_IZ1, TC_WX1, TC_WY1, TC_WZ1),
+        (3, TC_IZ2, TC_WX2, TC_WY2, TC_WZ2),
+    ):
+        b.add_reg(5, 0, vr, lsl=4)
+        b.ldr_s(7, 24, tc_iz) # iz * inv_area already!
+        b.ldr_s(6, 5, 0); b.fmul(6, 6, 7); b.str_s(6, 24, twx)
+        b.ldr_s(6, 5, 4); b.fmul(6, 6, 7); b.str_s(6, 24, twy)
+        b.ldr_s(6, 5, 8); b.fmul(6, 6, 7); b.str_s(6, 24, twz)
 
 # Compute per-triangle world-space Tangent T & Bitangent B ONCE on cache miss for TBN Normal Mapping!
 st_ldr(5, ST_NRM_ON, w=True); b.cbz(5, "p4_tcf_ret")
@@ -8345,11 +8360,13 @@ b.add_reg(5, 0, 3, lsl=4); b.ldr_s(6, 5, 0); b.ldr_s(7, 5, 4); b.ldr_s(8, 5, 8)
 b.fsub(3, 3, 0); b.fsub(4, 4, 1); b.fsub(5, 5, 2) # e1 = P1 - P0
 b.fsub(6, 6, 0); b.fsub(7, 7, 1); b.fsub(8, 8, 2) # e2 = P2 - P0
 # Recover raw UVs: u_k = TC_U_k / TC_IZ_k, v_k = TC_V_k / TC_IZ_k
-b.ldr_s(9, 24, TC_IZ0); b.fast_rcp(10, 9, 11); b.ldr_s(12, 24, TC_U0); b.fmul(12, 12, 10); b.ldr_s(13, 24, TC_V0); b.fmul(13, 13, 10)
-b.ldr_s(9, 24, TC_IZ1); b.fast_rcp(10, 9, 11); b.ldr_s(14, 24, TC_U1); b.fmul(14, 14, 10); b.ldr_s(15, 24, TC_V1); b.fmul(15, 15, 10)
-b.ldr_s(9, 24, TC_IZ2); b.fast_rcp(10, 9, 11); b.ldr_s(16, 24, TC_U2); b.fmul(16, 16, 10); b.ldr_s(17, 24, TC_V2); b.fmul(17, 17, 10)
-b.fsub(14, 14, 12); b.fsub(15, 15, 13) # du1, dv1
-b.fsub(16, 16, 12); b.fsub(17, 17, 13) # du2, dv2
+if not IS_N1X: FILL.emit_uv(b, globals())
+else:
+    b.ldr_s(9, 24, TC_IZ0); b.fast_rcp(10, 9, 11); b.ldr_s(12, 24, TC_U0); b.fmul(12, 12, 10); b.ldr_s(13, 24, TC_V0); b.fmul(13, 13, 10)
+    b.ldr_s(9, 24, TC_IZ1); b.fast_rcp(10, 9, 11); b.ldr_s(14, 24, TC_U1); b.fmul(14, 14, 10); b.ldr_s(15, 24, TC_V1); b.fmul(15, 15, 10)
+    b.ldr_s(9, 24, TC_IZ2); b.fast_rcp(10, 9, 11); b.ldr_s(16, 24, TC_U2); b.fmul(16, 16, 10); b.ldr_s(17, 24, TC_V2); b.fmul(17, 17, 10)
+    b.fsub(14, 14, 12); b.fsub(15, 15, 13) # du1, dv1
+    b.fsub(16, 16, 12); b.fsub(17, 17, 13) # du2, dv2
 b.fmul(18, 14, 17); b.fmsub(18, 16, 15, 18) # det = du1*dv2 - du2*dv1
 b.fabs(19, 18)
 # Per-triangle Mipmap LOD Select (0 per-pixel cost!): rho^2 = |det| * 2048^2 * |inv_area| -> IEEE-754 exponent!
@@ -8367,11 +8384,13 @@ st_ldr(5, ST_FPS_ON, w=True); b.cbz(5, "p4_mip_done")
 # First person: level and anisotropy are picked per 4 px from the exact perspective gradients. d(u)/dx = z (d(u/z)/dx - u d(1/z)/dx), so six constants do.
 b.stp_pre(6, 7, 31, -16); b.stp_pre(4, 8, 31, -16)
 b.load_f32(18, 8192.0, tmp_w=5)
-for i, tc in enumerate((TC_U0, TC_V0, TC_IZ0)):
-    for j, tcd in enumerate((TC_DX0, TC_DY0)):
-        b.ldr_s(9, 24, tc); b.ldr_s(10, 24, tcd); b.fmul(11, 9, 10)
-        for k in (1, 2): b.ldr_s(9, 24, tc + 4 * k); b.ldr_s(10, 24, tcd + 8 * k); b.fmadd(11, 9, 10, 11)
-        b.fmul(11, 11, 18); b.str_s(11, 24, TC_G + 8 * i + 4 * j)
+if not IS_N1X: FILL.emit_gradients(b, globals())
+else:
+    for i, tc in enumerate((TC_U0, TC_V0, TC_IZ0)):
+        for j, tcd in enumerate((TC_DX0, TC_DY0)):
+            b.ldr_s(9, 24, tc); b.ldr_s(10, 24, tcd); b.fmul(11, 9, 10)
+            for k in (1, 2): b.ldr_s(9, 24, tc + 4 * k); b.ldr_s(10, 24, tcd + 8 * k); b.fmadd(11, 9, 10, 11)
+            b.fmul(11, 11, 18); b.str_s(11, 24, TC_G + 8 * i + 4 * j)
 b.fadd(9, 12, 14); b.fadd(10, 12, 16); b.fmin(11, 9, 10); b.fmin(11, 11, 12); b.fmax(9, 9, 10); b.fmax(9, 9, 12); b.str_s(11, 24, TC_BOX); b.str_s(9, 24, TC_BOX + 4)
 b.fadd(9, 13, 15); b.fadd(10, 13, 17); b.fmin(11, 9, 10); b.fmin(11, 11, 13); b.fmax(9, 9, 10); b.fmax(9, 9, 13); b.str_s(11, 24, TC_BOX + 8); b.str_s(9, 24, TC_BOX + 12)
 # finest level wanted: narrow side of the footprint at the nearest corner

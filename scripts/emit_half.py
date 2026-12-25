@@ -63,9 +63,21 @@ def emit_lights(b, e):
 
 
 def emit_group(b, e, P):
-    """v0 = triangles of the four pixels at x = w9, y = w7, w0 still holds the first: is it a hole? Then its colours are 0 until the end of the tile, but for the sky"""
-    b.ldr_u(1, 31, SP_HALF, w=True); b.cbz(1, "hf_go", w=True); b.eor_reg(2, 1, 7, w=True); eorlsr(b, 2, 2, 9, 2); b.movz(3, 1, w=True); b.and_reg(2, 2, 3, w=True); b.str_u(2, 31, SP_SKIP, w=True); b.cbz(2, "hf_go", w=True)
+    """v0 = triangles of the four pixels at x = w9, y = w7, emit_motion.py has seen that it is a hole (SP_SKIP): its colours are 0 until the end of the tile, but for the sky"""
+    b.ldr_u(2, 31, SP_SKIP, w=True); b.cbz(2, "hf_go", w=True)
     b.veor(1, 1, 1); b.vcmeq_4s(1, 0, 1); b.ldr_q_reg(2, P, 16); b.vand(1, 1, 2); b.str_q_reg(1, P, 16); b.label("hf_go")
+
+
+def emit_again(b, e, v, no):
+    """v(v) = motion of the four pixels at w9, w7, which are a hole: was their surface one in the last frame, too? Else it goes on at no. Clobbers w0..w3, v2 (v3 if v is 2)"""
+    st_ldr = e["st_ldr"]
+    t = 5 - v if v == 2 else 2; b.umaxv_4s(t, v); b.fmov_w_s(1, t); b.sxth(0, 1); b.asr_imm(1, 1, 16)                                                                      # motion of one of its pixels
+    b.cmp_imm(0, 0, w=True); b.emit(0x5A80A400 | 0 << 16 | 0 << 5 | 2, "cneg w2, w0, lt"); b.cmp_imm(1, 0, w=True); b.emit(0x5A81A400 | 1 << 5 | 3, "cneg w3, w1, lt"); b.add_reg(2, 2, 3, w=True); b.cmp_imm(2, SLOW, w=True); b.bcc("hi", no)      # fast: no point is skipped for long
+    b.add_reg(2, 26, 9, w=True); b.lsl_imm(2, 2, 4, w=True); b.add_imm(2, 2, 32, w=True); b.sub_reg(2, 2, 0, w=True); b.asr_imm(2, 2, 4)       # x, y where that was
+    b.add_reg(3, 28, 7, w=True); b.lsl_imm(3, 3, 4, w=True); b.add_imm(3, 3, 8, w=True); b.sub_reg(3, 3, 1, w=True); b.asr_imm(3, 3, 4)
+    st_ldr(0, e["ST_RENDER_W"], w=True); b.cmp_reg(2, 0, w=True); b.bcc("hs", no); st_ldr(0, e["ST_RENDER_H"], w=True); b.cmp_reg(3, 0, w=True); b.bcc("hs", no)
+    st_ldr(0, e["ST_TILES_X"], w=True); b.lsr_imm(1, 3, 6, w=True); b.mul(1, 1, 0, w=True); b.lsr_imm(0, 2, 6, w=True); b.add_reg(1, 1, 0, w=True); st_ldr(0, e["ST_HALF_WAS"]); b.ldrb_reg(0, 0, 1)
+    b.eor_reg(1, 0, 3, w=True); eorlsr(b, 1, 1, 2, 2); b.emit(0x0A400000 | 0 << 16 | 1 << 10 | 1 << 5 | 1, "and w1, w1, w0, lsr #1"); b.emit(0x36000000 | 1, f"tbz w1, #0, {no}", ("b14", no))
 
 
 def emit_attr(b, e):
@@ -73,13 +85,7 @@ def emit_attr(b, e):
     (A list of left-over pixels may be on its way in between, that is not one)"""
     st_ldr = e["st_ldr"]
     b.ldr_u(0, 31, SP_SKIP, w=True); b.cbz(0, "hf_do", w=True); b.ldr_u(1, 31, e["PK"].SP_KIND, w=True); b.cbnz(1, "hf_do", w=True)
-    b.umaxv_4s(3, 2); b.fmov_w_s(1, 3); b.sxth(0, 1); b.asr_imm(1, 1, 16)                                                                      # motion of one of its pixels
-    b.cmp_imm(0, 0, w=True); b.emit(0x5A80A400 | 0 << 16 | 0 << 5 | 2, "cneg w2, w0, lt"); b.cmp_imm(1, 0, w=True); b.emit(0x5A81A400 | 1 << 5 | 3, "cneg w3, w1, lt"); b.add_reg(2, 2, 3, w=True); b.cmp_imm(2, SLOW, w=True); b.bcc("hi", "p4q_st_chk")      # fast: no point is skipped for long
-    b.add_reg(2, 26, 9, w=True); b.lsl_imm(2, 2, 4, w=True); b.add_imm(2, 2, 32, w=True); b.sub_reg(2, 2, 0, w=True); b.asr_imm(2, 2, 4)       # x, y where that was
-    b.add_reg(3, 28, 7, w=True); b.lsl_imm(3, 3, 4, w=True); b.add_imm(3, 3, 8, w=True); b.sub_reg(3, 3, 1, w=True); b.asr_imm(3, 3, 4)
-    st_ldr(0, e["ST_RENDER_W"], w=True); b.cmp_reg(2, 0, w=True); b.bcc("hs", "p4q_st_chk"); st_ldr(0, e["ST_RENDER_H"], w=True); b.cmp_reg(3, 0, w=True); b.bcc("hs", "p4q_st_chk")
-    st_ldr(0, e["ST_TILES_X"], w=True); b.lsr_imm(1, 3, 6, w=True); b.mul(1, 1, 0, w=True); b.lsr_imm(0, 2, 6, w=True); b.add_reg(1, 1, 0, w=True); st_ldr(0, e["ST_HALF_WAS"]); b.ldrb_reg(0, 0, 1)
-    b.eor_reg(1, 0, 3, w=True); eorlsr(b, 1, 1, 2, 2); b.emit(0x0A400000 | 0 << 16 | 1 << 10 | 1 << 5 | 1, "and w1, w1, w0, lsr #1"); b.emit(0x36000000 | 1, "tbz w1, #0, p4q_st_chk", ("b14", "p4q_st_chk"))
+    emit_again(b, e, 2, "p4q_st_chk")
     b.label("hf_again"); st_ldr(1, e["ST_VEL_PTR"]); b.ldr_q_reg(2, 1, 16); b.movz(0, 1, w=True); b.dup_4s(3, 0); b.vorr(3, 2, 3); b.ldr_q(4, 31, e["SP_MASK"]); b.vbit(2, 3, 4); b.str_q_reg(2, 1, 16); b.label("hf_do")      # shaded: the resolve is told so
 
 

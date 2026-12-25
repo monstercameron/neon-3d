@@ -1848,3 +1848,54 @@ The banners looked too stiff. All constants of a banner sit in its header, so th
 - **Cost** (old and new in turns): 720p `-1.6 %` still, `+1.4 %` moving (40 bursts, single fifths differ by up to 9.5 %, so neither is a real difference); 4K `-0.4 %` still, `+0.7 %` moving (15 bursts). The slowest 1 % at 4K moving read `34.2 -> 48.6 ms`; that is about one frame out of 90 and was not followed up. Memory unchanged. The reference pictures of the showroom keep their checksums.
 - **Tests:** new `feel` scenario (sway at 30 and 60 Hz, clicks against shots, time to aim, aim after a blast). `audio` knows that a reload with a round in the chamber has no slide. Every scenario passes, `soak` with its slowest 1 % at `12.0 ms` (section 66 had `19.7 ms` at 95 °C; this run was cooler, which fits heat as the cause but does not prove it).
 - **Site:** new page `/cloth` with five screenshots of this build (`--no-half`), a list of all rendering features on the main page, and what sections 61 to 66 taught on the two microarchitecture pages.
+
+## 68. Work That Nobody Needed
+
+The next round of the search for frame time. Section 65 made the work itself cheaper; this one counted how much of it is for nothing. Instructions per frame are the measure for that, because they do not depend on the temperature. The time comes from old and new builds taking turns.
+
+| # | What | Instructions per frame, 1080p still / moving | Picture | Verdict |
+| :-- | :--- | :--- | :--- | :--- |
+| 1 | Holes and shaded pixels get a loop each in the resolve of moving tiles | `-0.5 / -1.3 %` | same bits | **Keep** |
+| 2 | A triangle that covers its part of a tile completely, or not at all, is told by its corners | `-3.4 / -3.4 %` | same bits | **Keep** |
+| 3 | Large boxes that are partly covered are walked in bands of 8 rows, each only as wide as the edges allow | `-3.7 / -2.6 %` | 69 dB at worst (rounding) | **Keep** |
+| 4 | Depth and motion of everything at rest in one pass per tile | `-5 / -3.5 %` | as close to full shading as before, to 0.01 dB | **Keep** |
+| 5 | A triangle's corner values are turned and scaled four at a time | 720p `-2.2 / -0.5 %` | same bits | **Keep** |
+| | Fewer taps for motion blur of less than 4 pixels | nothing in a fast pan, `-1 %` in a very slow one, no time | | Drop |
+
+| Old and new in turns, 15 to 40 pairs | still | moving |
+| :-- | :-- | :-- |
+| 1280 × 720 | `3.74` -> `3.63 ms` (**-3.3 %**) | `4.19` -> `4.07 ms` (**-3.0 %**) |
+| 1920 × 1080 | `7.88` -> `7.61 ms` (**-3.2 %**) | `7.76` -> `7.47 ms` (**-3.5 %**) |
+| 3840 × 2160 | `25.95` -> `25.38 ms` (**-2.9 %**) | `27.82` -> `26.03 ms` (**-6.0 %**) |
+
+In every fifth of every run the new build is faster. Memory is the same, instructions per frame at 1080p fall by 11.8 and 12.4 %, wrongly guessed branches by 9 and 6 %. The slowest 1 % scatters both ways and shows nothing.
+
+- **The rasterizer walked empty boxes.** At 1080p the triangles of a frame had `4.1` million groups of four pixels in their boxes, for a picture of `0.5` million. In `0.9` million of those the triangle was nowhere near (long and slanted, its box crosses tiles it never touches), and in boxes that are partly covered only 38 % of the groups had a pixel in them. Three edges at the four corners settle the first case and the opposite one, a wall that fills the tile, where only depths are left to compare. Section 65 had tried the first case alone and dropped it (`-0.9 / -0.4 %`); the three together pay.
+- **A hole does not need its triangle.** Half of the picture is not shaded in a frame, and yet every hole went through the triangle cache, the edge weights and three interpolations, only to write down its depth and motion. Whatever is at rest moves with the camera alone: one matrix from this frame's pixel and `1/z` to the last frame's position, a dozen instructions per pixel for a whole tile in one go. A triangle learns in its setup that it is at rest (hall, or a body that sleeps) and carries that as bit 31 of its number in the visibility buffer. A hole that shows only such triangles is finished with that; shaded groups skip the part as well. Section 65 had this under "not tried" and guessed 2 % while moving.
+- **Bug on the way:** without TAA the pass is off, but the flag was still in the triangle numbers and got used as an index. `--no-taa` crashed at once; the ordinary test scenes never would have shown it.
+
+### What the measurements say
+
+**Where the cycles are** (`tests/range/pmu.py`, 720p, after these changes, still / moving): lighting `16 / 17 %`, texture fetches `11 / 11 %`, waiting for other cores `17 / 11 %`, vertices and sorting `5 / 7 %`, resolve `4 / 8 %`, rasterizer about `6 / 5 %`, light in the air `4.5 / 4.4 %`, sun shadow `4 / 4 %`, relief `3 / 2 %`, motion blur `1.5 / 4.5 %`. No single loop has more than 6 %, so there is no big one left to fix; what is left are many small ones.
+
+- **"Stalled front end" does not mean instruction supply here.** The counter shows it for 32 to 46 % of the cycles. Small loops with a known bottleneck tell what it counts on this core: it also runs while the window is full behind a chain of operations that wait for each other. Waiting for memory counts as "back end". Shading four pixels is such a chain (weights, depth, footprint, address, texel, normal, light), about 1,800 instructions and 800 cycles long by the profile.
+- **Fewer instructions are not the same as less time.** 12 % fewer instructions gave 3 %. What went away was easy work that ran at 4 to 7 instructions per cycle; what stays is the chain, at 1 to 2.5. The next step has to shorten the chain or run two groups side by side, as the lighting in half precision already does.
+- **Wrongly guessed branches** come to `0.7` per pixel still and `0.36` moving at 1080p, spread over more than 40 places; the worst one has 1.7 % of them. They are dear because most of them hang on the end of the chain, not because there are many. Taking out a single one is not worth it.
+- **A slow turn costs the most.** Turning by one or two mouse counts a frame at 1080p takes `8.6 ms`, standing still `7.5`, a fast pan `7.7`. Effects of still tiles can not be reused then, and there is no blur yet that would hide anything. Aiming is exactly that, so it should be measured from now on.
+- **The start of the lighting record** (`s8_rec`) has 10 % of all L2 misses in the samples. That looked like cold triangle records that a prefetch could fetch in time. Not built: a cache of 64 triangles is 32 KiB per core and warm, and a sample lands some instructions after the one that waits, so the texels in front of it are the likely reason. That is a guess, not a measurement.
+
+### Looked at and left alone
+
+- **Skipping blocks of triangles or vertices that are off screen:** looking down the range not one block of 512, 128 or 64 triangles lies outside as a whole. It would only help somebody who faces a wall (up to 25,000 of 135,000 triangles). Of all triangles 45,700 are the pistol and the arms, 38,600 the banners, 26,600 the hall.
+- **Fewer blur taps:** 3 or 5 instead of 9 below 4 pixels of motion, still at most a pixel apart. Same number of instructions in a fast pan, 1 % less in a very slow one, no time. Removed.
+- **Exact spans per row** in the rasterizer instead of bands of 8: would save another 0.5 million groups at 1080p, but every row would then end somewhere else, which is a wrong guess per row and costs more than it saves (calculated, not built). Bands of 16 rows would leave 1.8 million groups, bands of 8 leave 1.6, of 2.8 before.
+- **Stopping the walk along an edge early** in the resolve: a check after three of seven steps saves about 112 instructions, which is what one wrong guess costs (calculated, not built).
+
+### Not tried yet
+
+- Static vertices four at a time: 71,000 of them, about 1 % at 720p and less above.
+- Shading two groups of four side by side up to the texels, so that their chains overlap.
+
+### Around it
+
+- **Checks:** all scenarios of the play-through pass. `marks_on_everything` failed once while three other test runs were loading the machine by mistake, and passed six times out of six afterwards. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K; odd sizes, `--no-taa`, `--no-half` and `--upscale` were compared with the old build. N1X is byte for byte what it was, Oryon is `214,936 B` now.
