@@ -50,11 +50,12 @@ func newBundle() *i18n.Bundle {
 	return b
 }
 
-// NewApp constructs the 6-page GoWebFrameWerks + GoWebFrameWidgets report:
+// NewApp constructs the 7-page GoWebFrameWerks + GoWebFrameWidgets report:
 //   - /             Thesis, Live Flamegraph, C vs Bare-Metal Evidence, Precedence DAG & Gallery
 //   - /journey      Research Journey & Devlog: "We Built 10 Clever Optimizations and Threw Out 7"
 //   - /uarch        Qualcomm Oryon 18-Core CPU Microarchitecture & PMU ISA Exploration
 //   - /n1x          NVIDIA RTX Spark N1X 20-Core CPU uArch, Flamegraph & ISA Matrix
+//   - /cloth        Cloth banners: the neural solver, mesh, shading and bullets on the CPU
 //   - /windowing    Hyprland Wayland vs Windows 11 Win32 Windowing & Input Hooks
 //   - /architecture NEON-3D Core Engine Microarchitecture Infographic Walkthrough
 func NewApp(opts ...router.MuxOption) *app.App {
@@ -66,6 +67,8 @@ func NewApp(opts ...router.MuxOption) *app.App {
 	mux.Handle("/n1x", n1xUarchPage)
 	mux.Handle("/windowing", windowingPage)
 	mux.Handle("/architecture", engineArchPage)
+	mux.Handle("/cloth", clothPage)
+	mux.Handle("/features", reportPage)
 	mux.Handle("/precedence", reportPage)
 	mux.Handle("/benchmarks", reportPage)
 	mux.Handle("/gallery", reportPage)
@@ -112,6 +115,7 @@ func pageShell(ctx context.Context, _ *router.Context, activePage, pageTitle str
 			Mark:       brandMark,
 			Links: []widgets.NavLink{
 				{ID: "nav-home", Label: kit.Lit("Thesis & Proof"), Href: "/", Current: isPage("home")},
+				{ID: "nav-cloth", Label: kit.Lit("Cloth"), Href: "/cloth", Current: isPage("cloth")},
 				{ID: "nav-journey", Label: kit.Lit("Journey"), Href: "/journey", Current: isPage("journey")},
 				{ID: "nav-uarch", Label: kit.Lit("Oryon uArch"), Href: "/uarch", Current: isPage("uarch")},
 				{ID: "nav-n1x", Label: kit.Lit("N1X uArch"), Href: "/n1x", Current: isPage("n1x")},
@@ -150,6 +154,7 @@ func reportPage(ctx context.Context, rc *router.Context) h.Node {
 				Items: []func(context.Context) h.Node{
 					heroSection,
 					statsStripSection,
+					featureSection,
 					func(ctx context.Context) h.Node {
 						return homeFlamegraphSection(ctx, flameChip)
 					},
@@ -699,6 +704,11 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 		h.Nav(
 			deepDiveGridStyle.Sheet(),
 			h.Aria("label", "Dedicated technical deep-dive pages"),
+			deepDiveCard(ctx, "cloth", widgets.CardOpts{
+				Eyebrow: kit.Lit("Physics on the CPU"),
+				Title:   kit.Lit("Neural Cloth Banners"),
+				Text:    kit.Lit("A 113,574-parameter network solves seven banners: SME and NEON kernels, ticks without a barrier, bullet holes and the two limits."),
+			}),
 			deepDiveCard(ctx, "journey", widgets.CardOpts{
 				Eyebrow: kit.Lit("Devlog"),
 				Title:   kit.Lit("10 Built, 7 Thrown Out"),
@@ -722,7 +732,7 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 			deepDiveCard(ctx, "architecture", widgets.CardOpts{
 				Eyebrow: kit.Lit("Engine blueprints"),
 				Title:   kit.Lit("Core Engine uArch"),
-				Text:    kit.Lit("10-phase TBDR pipeline, exact 64-bit ST_EPOCH job word & CASAL ticket barrier, and register partitioning."),
+				Text:    kit.Lit("Tile-based deferred pipeline, exact 64-bit ST_EPOCH job word & CASAL ticket barrier, and register partitioning."),
 			}),
 		),
 	)
@@ -779,7 +789,7 @@ func warStoriesSection(ctx context.Context) h.Node {
 								Title: kit.Lit("1. Why We Dropped SME After Benchmarking All 18 Oryon Cores"),
 								Badge: kit.Lit("6x Cluster Reality"),
 								Body: func(_ context.Context) h.Node {
-									return prose("512-bit SME is shared across a 6-core Oryon cluster (~15 FP32 FMA lanes/cycle cluster-wide vs 96 across 6 NEON cores) and SMSTART/SMSTOP costs ~65 cycles. Dropping SME for 18-core NEON unlocked 6x real shading throughput.")
+									return prose("512-bit SME is shared across a 6-core Oryon cluster (~15 FP32 FMA lanes/cycle cluster-wide vs 96 across 6 NEON cores) and SMSTART/SMSTOP costs ~65 cycles. Dropping SME for 18-core NEON unlocked 6x real shading throughput. It came back later for one job, the dense matrix products of the cloth solver: 1.18 ms a tick against 3.38 ms with NEON.")
 								},
 							},
 							{
@@ -884,6 +894,7 @@ func footerSection(ctx context.Context) h.Node {
 					{Label: kit.Lit("N1X 20-Core uArch"), Href: "/n1x"},
 					{Label: kit.Lit("Hyprland vs Win32"), Href: "/windowing"},
 					{Label: kit.Lit("Core Engine uArch"), Href: "/architecture"},
+					{Label: kit.Lit("Cloth Physics"), Href: "/cloth"},
 				},
 			},
 		},

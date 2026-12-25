@@ -284,7 +284,7 @@ func barrierClusterInfographicSVG() h.Node {
 
 			svgBox(36, 236, 156, 48, "var(--fw-surface-alt)", "var(--fw-blue)", 6),
 			svgMono(114, 256, "BITS 63..56 (8b)", "var(--fw-blue)", 10, "middle"),
-			svgTxt(114, 274, "Phase ID (1..10)", "var(--fw-fg)", 13, svgSemibold, "middle"),
+			svgTxt(114, 274, "Phase ID (1..13)", "var(--fw-fg)", 13, svgSemibold, "middle"),
 
 			svgBox(200, 236, 236, 48, "var(--fw-surface-alt)", "var(--fw-emerald)", 6),
 			svgMono(318, 256, "BITS 55..32 (24 bits)", "var(--fw-emerald)", 10, "middle"),
@@ -367,6 +367,7 @@ func engineArchPage(ctx context.Context, rc *router.Context) h.Node {
 					archClusterAndBarrierSection,
 					archRegisterPinningSection,
 					archDeepWalkthroughSection,
+					archRangeSection,
 				},
 			})
 		},
@@ -379,7 +380,7 @@ func archHeaderSection(ctx context.Context) h.Node {
 		pageTopStyle.Sheet(),
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Title:        kit.Lit("Inside the 212,696-Byte Machine-Code Engine"),
-			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (and a standalone 202.5 KiB pure-.hex PE32+ Win32 runtime on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — rebuilding byte for byte from source via vercel-labs/zerolang — into 506–515 FPS 720p and 67–72 FPS Native 4K CPU rendering with zero GPU and zero C/Clang/libc on both OSes."),
+			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (and a standalone 202.5 KiB pure-.hex PE32+ Win32 runtime on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — rebuilding byte for byte from source via vercel-labs/zerolang — into CPU rendering with zero GPU and zero C/Clang/libc on both OSes: 506–515 FPS at 720p and 67–72 FPS at native 4K on the previous range scene; the rebuilt, far heavier range takes 4.15 ms a frame at 720p and 32.05 ms at 4K (Oryon, 17 threads, still camera)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "to-uarch", Label: kit.Lit("Explore Oryon CPU uArch"), Href: "/uarch", Variant: kit.Primary},
@@ -410,7 +411,7 @@ func archPipelineInfographicSection(ctx context.Context) h.Node {
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 						Title:        kit.Lit("10-Phase Tile-Based Deferred Pipeline & Shared Data Fabric"),
-						Lead:         kit.Lit("Every frame flows left-to-right across 10 deterministic phases backed by flat mmap slabs aligned to Oryon's 64-byte cache lines and 256 KiB Prime L1d."),
+						Lead:         kit.Lit("Every frame flows left-to-right across 10 deterministic phases backed by flat mmap slabs aligned to Oryon's 64-byte cache lines and 256 KiB Prime L1d. The rebuilt first-person range adds three more: world effects, the cloth mesh and, on request, upscaling (below)."),
 						HeadingLevel: 2,
 					})
 				},
@@ -435,7 +436,7 @@ func archPhaseBudgetAndBinarySection(ctx context.Context) h.Node {
 				func(ctx context.Context) h.Node {
 					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 						Title:        kit.Lit("Per-Phase Frame Budget & 207.7 KiB Binary Anatomy"),
-						Lead:         kit.Lit("Profiling every phase in microseconds explains why our optimization precedence attacked Phase 4 shading first — while keeping the entire engine binary smaller than a single JPEG."),
+						Lead:         kit.Lit("Profiling every phase in microseconds (on the previous range scene) explains why our optimization precedence attacked Phase 4 shading first — while keeping the entire engine binary smaller than a single JPEG."),
 						HeadingLevel: 2,
 					})
 				},

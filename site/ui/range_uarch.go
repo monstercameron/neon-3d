@@ -1,0 +1,44 @@
+package ui
+
+import (
+	"context"
+
+	"github.com/monstercameron/GoWebFrameWerks/h"
+)
+
+// What devlog sections 63 to 65 added to the two microarchitecture pages.
+
+func archRangeSection(ctx context.Context) h.Node {
+	return section(ctx, "range", "Inside a First-Person Frame Today",
+		"The rebuilt shooting range shades far more per pixel than the scenes above, and much of the frame was rebuilt around that. All of this is the Oryon build in first person; N1X shares only the banner step.",
+		plainTable("The range before and after one day of speed work (median of paired bursts, 17 threads, 89 to 95 °C)", []string{"Resolution", "Still camera", "Moving camera"}, [][]string{
+			{"1280 x 720", "8.94 to 4.15 ms", "10.09 to 4.43 ms"},
+			{"1920 x 1080", "19.57 to 8.97 ms", "22.05 to 9.10 ms"},
+			{"3840 x 2160", "73.19 to 32.05 ms", "93.49 to 33.58 ms"},
+		}),
+		plainTable("What the frame does differently (720p, still / moving camera, each against the build right before it)", []string{"Mechanism", "How it works", "Measured"}, [][]string{
+			{"Half the shading per frame", "Depth and motion stay exact for every pixel; textures and light are done in a checkerboard of four-pixel runs, and the temporal filter keeps the rest. Not the same picture: 33 to 36 dB. --no-half turns it off.", "-23.1% / -18.2%"},
+			{"Texture rows and FP16 light", "Tiles are plain rows, so one UDOT blends four texels; eight pixels are lit at once.", "-16.2% / -12.1% together"},
+			{"Collected left-over pixels", "The rim pixels of a triangle wait until eight are together; lanes in use rose from 74% to 90%.", "-7.1% / -4.1%"},
+			{"Dearest tiles first", "Each tile notes its time; the next frame starts the slow ones early (up to 400 tiles).", "-1.4% / -2.7 to -4.2%"},
+			{"Reuse for still tiles", "Shadows, fog and reflections of a tile in which nothing moved for two frames are redone every other frame. Slowly moving tiles did the same at first (0.7% with a moving camera), but old shadows left black strips along moving edges.", "-3.6% still"},
+			{"Waiting cores rest", "After 300 tries a waiting core sleeps in WFE, which leaves more clock to the others.", "-2.3% / -2.4%"},
+			{"Cloth work list", "Solver ticks wait on a list that workers empty between phases; a banner gets all 10 passes only when it moves and none when out of sight.", "-0.3% / -5.4% (the skipping)"},
+			{"Texture streaming by workers", "The main thread only lists missing tiles; workers unpack them next to the screen tiles.", "stall 2.6 to 0.003 ms; moving -3.1%"},
+		}),
+		para("Three phases follow the ten above: phase 11 draws the world effects (bullet marks, floor reflections, light in the air, particles), phase 12 turns solver ticks into the cloth mesh, and phase 13 rebuilds a larger frame when --upscale is given. It saves 45% of a still 4K frame and 35% of a moving one against native, as measured before half shading, which it does not combine with."),
+		para("Tried and dropped: banners on a core of their own, 12, 14, 16 or 18 threads instead of 17, one shared pool of cheap tiles, four triangles set up at once, hot loops on 64-byte borders, a single texture sample instead of two, overlapping frames and early occlusion culling."),
+	)
+}
+
+func uarchRangeSection(ctx context.Context) h.Node {
+	return section(ctx, "range-lessons", "What the Range Taught About This Core",
+		"Found while building the cloth and cutting the range's frame time in half.",
+		plainTable("Later findings on Oryon", []string{"Finding", "Detail"}, [][]string{
+			{"SME pays for dense matrices", "The cloth solver runs FMOPA with FP16 in and FP32 out: 1.18 ms for a 10-pass tick on one Prime core against 3.38 ms with FP16 NEON. One job per cluster, because a cluster has one unit."},
+			{"PRFM with a register offset is costly", "It walks the page table every time, even for a line just loaded: walks per pixel went from 0.02 to 0.38 and the frame became up to 28% slower. An address in a register plus a constant offset costs nothing."},
+			{"Half precision flushes small values", "Below 6e-5 a value becomes zero, and infinity times that zero made white dots in the first version of the grading."},
+			{"Heat sets the clock", "The same build needs 3.7 ms on a cool machine and 5.4 ms on a hot one. A waiting core that rests in WFE speeds up the busy ones."},
+		}),
+	)
+}

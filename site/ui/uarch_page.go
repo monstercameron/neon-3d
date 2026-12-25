@@ -183,6 +183,7 @@ func uarchPage(ctx context.Context, rc *router.Context) h.Node {
 					uarchAsymmetryAndCacheSection,
 					uarchBandwidthAndSMESection,
 					uarchReplacementsSection,
+					uarchRangeSection,
 					func(ctx context.Context) h.Node {
 						return uarchMatrixTableSection(ctx, isaRowsSig)
 					},

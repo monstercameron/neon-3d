@@ -137,7 +137,7 @@ func sheet(decls string) ds.Lazy {
 }
 
 var (
-	rootStyle = sheet("line-height: var(--fw-leading-normal); overflow-wrap: break-word; transition: var(--fw-transition-fill); --fw-signal: var(--n3d-page); --fw-cyan: var(--n3d-page)")
+	rootStyle = sheet("line-height: var(--fw-leading-normal); overflow-wrap: break-word; font-variant-ligatures: none; transition: var(--fw-transition-fill); --fw-signal: var(--n3d-page); --fw-cyan: var(--n3d-page)")
 
 	// ---- Colour --------------------------------------------------------------
 	pageToken = map[string]string{
@@ -147,6 +147,7 @@ var (
 		"n1x":          "--n3d-phase-geom",
 		"windowing":    "--n3d-core-big-alt",
 		"architecture": "--n3d-phase-postfx",
+		"cloth":        "--n3d-phase-raster",
 	}
 	// Every page has one colour from the pipeline palette. It fills the band behind
 	// the title and marks the current link, the main button and the section rules.
@@ -164,17 +165,14 @@ var (
 			css.Media(ds.AtLG, css.Decls("display: block")))
 	}}
 
-	// Five cards: a row on laptops, one over two pairs on tablets, a list on phones.
+	// Six cards: two rows of three on laptops, pairs on tablets, a list on phones.
 	deepDiveGridStyle = ds.Lazy{Build: func() css.Sheet {
 		return css.Style(css.Decls("display: grid; grid-template-columns: var(--fw-cols-one); gap: var(--fw-space-sm)"),
 			css.Media(ds.AtMD, css.Decls("grid-template-columns: repeat(2, minmax(0, 1fr))")),
-			css.Media("(width >= "+ds.Value("--fw-bp-lg")+")", css.Decls("grid-template-columns: repeat(5, minmax(0, 1fr))")))
+			css.Media("(width >= "+ds.Value("--fw-bp-lg")+")", css.Decls("grid-template-columns: repeat(3, minmax(0, 1fr))")))
 	}}
 	// The card's words take the ink of its solid colour.
 	deepDiveCardStyle = sheet("background: var(--n3d-tile); border-color: var(--n3d-tile); --fw-fg: var(--n3d-ink); --fw-fg-soft: var(--n3d-ink); --fw-muted: var(--n3d-ink); --fw-border-strong: var(--n3d-ink); --fw-focus: var(--n3d-ink)")
-	deepDiveWideStyle = ds.Lazy{Build: func() css.Sheet {
-		return css.Style(css.Media("("+ds.Value("--fw-bp-md")+" <= width < "+ds.Value("--fw-bp-lg")+")", css.Decls("grid-column: 1 / -1")))
-	}}
 
 	// ---- Page grid ---------------------------------------------------------
 	// Pages stack these blocks with no gap: each block carries its own space, so
@@ -258,13 +256,10 @@ func statStrip(ctx context.Context, label string, items []widgets.StatItem) h.No
 func deepDiveCard(ctx context.Context, page string, o widgets.CardOpts) h.Node {
 	o.Href = "#/" + page
 	o.Attrs = append(o.Attrs, hue("--n3d-tile", pageToken[page]).Sheet(), deepDiveCardStyle.Sheet())
-	if page == "journey" {
-		o.Attrs = append(o.Attrs, deepDiveWideStyle.Sheet())
-	}
 	return widgets.Card(ctx, o)
 }
 
-// hueRule is the stripe of all six page colours that closes a page.
+// hueRule is the stripe of all the page colours that closes a page.
 func hueRule() h.Node { return h.Div(hueRuleStyle.Sheet(), h.Aria("hidden", "true")) }
 
 // tileField is a frame caught halfway: screen tiles in the pipeline's colours,
