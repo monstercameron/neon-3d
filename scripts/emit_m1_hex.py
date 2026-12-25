@@ -22,7 +22,7 @@ from emit_ecs_jolt import (
     emit_ecs_jolt_subsystem, OFF_ECS_HDR, OFF_ECS_COMP, OFF_VERT_EID,
     ECS_MASK, ECS_POS, ECS_PREV_POS, ECS_ROT_MAT, ECS_PREV_MAT, ECS_MOVED, ECS_VIS_MASK
 )
-import emit_motion as MO, emit_trifill as FILL, emit_texture as TEX, emit_raster as RAS, emit_shade8 as S8, emit_taa as TAA, emit_mblur as MB, emit_sched as SCH, emit_air as AIR, emit_contact as CON, emit_pack as PK, emit_floor as FLOOR, emit_half as HALF, emit_grade as GRD, emit_rescue as RSC, emit_vtx4 as V4
+import emit_motion as MO, emit_trifill as FILL, emit_texture as TEX, emit_raster as RAS, emit_shade8 as S8, emit_taa as TAA, emit_mblur as MB, emit_sched as SCH, emit_air as AIR, emit_dof as DOF, emit_contact as CON, emit_pack as PK, emit_floor as FLOOR, emit_half as HALF, emit_grade as GRD, emit_rescue as RSC, emit_vtx4 as V4
 from emit_upscale import emit_upscale, UP_PHASE
 from emit_lod import emit_lod
 from emit_decals import emit_decal_load, emit_mark_prepare, emit_mark_pixels
@@ -10060,59 +10060,61 @@ emit_item_done(); b.b("p8_next_tile")
 #     of confusion of whichever surface is in front reaches across to this pixel. ---
 P8F_TAPS = 14
 b.label("p8f_tile")
-b.adr(17, "p4q_pool"); b.sub_imm(31, 31, 16 * P8F_TAPS)
-st_ldr_s(0, ST_DOF_LUA); b.scvtf_s_w(1, 15); b.fmul(0, 0, 1); b.load_f32(1, 1.0 / 720.0, tmp_w=0); b.fmul(0, 0, 1) # s0 = amount * H / 720
-b.load_f32(1, 3.3, tmp_w=0); b.fmul(1, 1, 0); b.dup_4s_s(20, 1)              # v20 = blur of the hands, px
-b.load_f32(2, 1.7, tmp_w=0); b.fmul(2, 2, 0); b.dup_4s_s(21, 2)              # v21 = limit in the world, px
-st_ldr_s(2, ST_DOF_FOCUS); b.dup_4s_s(22, 2); K(23, 1.0); KI(24, 0)
-b.adr(1, "dof_fps_taps"); b.movz(2, 0, w=True); b.add_imm(3, 31, 0)
-b.label("p8f_pre")
-b.ldr_s(2, 1, 0); b.fmul(2, 2, 1); b.fcvtas_w_s(4, 2); b.ldr_s(3, 1, 4); b.fmul(3, 3, 1); b.fcvtas_w_s(5, 3); b.sxtw(4, 4); b.sxtw(5, 5)
-b.scvtf_s_w(2, 4); b.scvtf_s_w(3, 5); b.fmul(2, 2, 2); b.fmadd(2, 3, 3, 2); b.fsqrt(2, 2); b.str_s(2, 3, 8)
-b.mul(5, 5, 13); b.add_reg(5, 5, 4, lsl=2); b.str_u(5, 3, 0)
-b.add_imm(1, 1, 8); b.add_imm(3, 3, 16); b.add_imm(2, 2, 1, w=True); b.cmp_imm(2, P8F_TAPS, w=True); b.bcc("lo", "p8f_pre")
-def coc(vd, z, t0=6, t1=7):
-    """circle of confusion in px at depth z"""
-    K(t0, 0.80 * VM_SLICE); b.vfsub(vd, t0, z); K(t0, 1.9 / VM_SLICE); b.vfmul(vd, vd, t0); b.vfmin(vd, vd, 23); b.vfmax(vd, vd, 24); b.vfmul(vd, vd, 20)   # hands and rear sight
-    b.vfsub(t0, z, 22); b.vfabs(t0, t0); b.vfrecpe(t1, z); b.vfmul(t0, t0, t1); K(t1, 1.25); b.vfmul(t0, t0, t1); b.vfmin(t0, t0, 23); b.vfmul(t0, t0, 21)
-    K(t1, 0.94 * VM_SLICE); b.vfcmgt(t1, z, t1); b.vbit(vd, t0, t1)
-b.mov(7, 28, w=True)
-b.label("p8f_y")
-b.cmp_reg(7, 12, w=True); b.bcc("hs", "p8f_done")
-b.mul(11, 7, 13); b.mov(8, 26, w=True)
-b.label("p8f_x")
-b.cmp_reg(8, 25, w=True); b.bcc("hs", "p8f_ny")
-b.add_reg(16, 11, 8, lsl=2); b.add_reg(9, 20, 16); b.add_reg(10, 21, 16); b.ldr_q(0, 9, 0)
-b.cmp_imm(8, 16, w=True); b.bcc("lo", "p8f_st"); b.sub_imm(0, 14, 20, w=True); b.cmp_reg(8, 0, w=True); b.bcc("hi", "p8f_st")      # frame border: plain copy
-b.cmp_imm(7, 12, w=True); b.bcc("lo", "p8f_st"); b.sub_imm(0, 15, 12, w=True); b.cmp_reg(7, 0, w=True); b.bcc("hs", "p8f_st")
-b.ldr_q(1, 10, 0); coc(2, 1)                                                # v1 = depth, v2 = own blur
-b.fmaxv_4s(3, 2); b.load_f32(4, 0.45, tmp_w=0); b.fcmp(3, 4); b.bcc("gt", "p8f_go")
-b.vorr(3, 1, 1)
-for t in (P8F_TAPS - 1, P8F_TAPS - 2, P8F_TAPS - 3, P8F_TAPS - 4): b.ldr_u(0, 31, 16 * t); b.ldr_q_reg(4, 10, 0); b.vfmin(3, 3, 4)
-b.fminv_4s(3, 3); b.load_f32(4, 0.80 * VM_SLICE, tmp_w=0); b.fcmp(3, 4); b.bcc("ge", "p8f_st")                                               # nothing blurred nearby
-b.label("p8f_go")
-KI(25, 0xFF)
-b.vushr_4s(8, 0, 16); b.vand(8, 8, 25); b.vushr_4s(9, 0, 8); b.vand(9, 9, 25); b.vand(10, 0, 25)
-for v in (8, 9, 10): b.vucvtf_4s(v, v); b.vfmul(v, v, v)                    # accumulate in linear light: highlights stay highlights
-b.vorr(11, 23, 23); K(12, -0.04); b.vfadd(12, 1, 12)                        # v11 = weight, v12 = "in front of me" limit
-b.movz(1, P8F_TAPS, w=True); b.add_imm(2, 31, 0)
-b.label("p8f_tap")
-b.ldr_u(0, 2, 0); b.ldr_s(26, 2, 8); b.dup_4s_s(26, 26); b.add_imm(2, 2, 16)
-b.ldr_q_reg(3, 10, 0); b.ldr_q_reg(4, 9, 0); coc(5, 3)
-b.vfcmgt(6, 12, 3); b.vbif(5, 2, 6)                                         # reach of the surface in front
-b.vfsub(5, 5, 26); b.vfadd(5, 5, 23); b.vfmin(5, 5, 23); b.vfmax(5, 5, 24); b.vfadd(11, 11, 5)
-for sh, acc in ((16, 8), (8, 9), (0, 10)):
-    if sh: b.vushr_4s(6, 4, sh); b.vand(6, 6, 25)
-    else: b.vand(6, 4, 25)
-    b.vucvtf_4s(6, 6); b.vfmul(6, 6, 6); b.vfmla(acc, 6, 5)
-b.sub_imm(1, 1, 1, w=True); b.cbnz(1, "p8f_tap")
-b.vfrecpe(6, 11); b.vfrecps(7, 11, 6); b.vfmul(6, 6, 7)
-for v in (8, 9, 10): b.vfmul(v, v, 6); b.vfadd(v, v, 23); b.vfrsqrte(3, v); b.vfmul(4, 3, 3); b.vfrsqrts(4, 4, v); b.vfmul(3, 3, 4); b.vfmul(v, v, 3); b.vfcvtzs(v, v); b.vumin_4s(v, v, 25)
-KI(0, 0xFF000000); b.vshl_4s(8, 8, 16); b.vshl_4s(9, 9, 8); b.vorr(0, 0, 8); b.vorr(0, 0, 9); b.vorr(0, 0, 10)
-b.label("p8f_st")
-(st_ldr(1, ST_DOF_TMP), b.str_q_reg(0, 1, 16)) if IS_N1X else b.str_q_reg(0, 18, 16); b.add_imm(8, 8, 4, w=True); b.b("p8f_x")
-b.label("p8f_ny"); b.add_imm(7, 7, 1, w=True); b.b("p8f_y")
-b.label("p8f_done"); b.add_imm(31, 31, 16 * P8F_TAPS); b.b("p8_tile_done")
+if not IS_N1X: DOF.emit_tile(b, globals()); b.b("p8_tile_done")                                       # eight wide, circles and squares once per tile
+else:
+    b.adr(17, "p4q_pool"); b.sub_imm(31, 31, 16 * P8F_TAPS)
+    st_ldr_s(0, ST_DOF_LUA); b.scvtf_s_w(1, 15); b.fmul(0, 0, 1); b.load_f32(1, 1.0 / 720.0, tmp_w=0); b.fmul(0, 0, 1) # s0 = amount * H / 720
+    b.load_f32(1, 3.3, tmp_w=0); b.fmul(1, 1, 0); b.dup_4s_s(20, 1)              # v20 = blur of the hands, px
+    b.load_f32(2, 1.7, tmp_w=0); b.fmul(2, 2, 0); b.dup_4s_s(21, 2)              # v21 = limit in the world, px
+    st_ldr_s(2, ST_DOF_FOCUS); b.dup_4s_s(22, 2); K(23, 1.0); KI(24, 0)
+    b.adr(1, "dof_fps_taps"); b.movz(2, 0, w=True); b.add_imm(3, 31, 0)
+    b.label("p8f_pre")
+    b.ldr_s(2, 1, 0); b.fmul(2, 2, 1); b.fcvtas_w_s(4, 2); b.ldr_s(3, 1, 4); b.fmul(3, 3, 1); b.fcvtas_w_s(5, 3); b.sxtw(4, 4); b.sxtw(5, 5)
+    b.scvtf_s_w(2, 4); b.scvtf_s_w(3, 5); b.fmul(2, 2, 2); b.fmadd(2, 3, 3, 2); b.fsqrt(2, 2); b.str_s(2, 3, 8)
+    b.mul(5, 5, 13); b.add_reg(5, 5, 4, lsl=2); b.str_u(5, 3, 0)
+    b.add_imm(1, 1, 8); b.add_imm(3, 3, 16); b.add_imm(2, 2, 1, w=True); b.cmp_imm(2, P8F_TAPS, w=True); b.bcc("lo", "p8f_pre")
+    def coc(vd, z, t0=6, t1=7):
+        """circle of confusion in px at depth z"""
+        K(t0, 0.80 * VM_SLICE); b.vfsub(vd, t0, z); K(t0, 1.9 / VM_SLICE); b.vfmul(vd, vd, t0); b.vfmin(vd, vd, 23); b.vfmax(vd, vd, 24); b.vfmul(vd, vd, 20)   # hands and rear sight
+        b.vfsub(t0, z, 22); b.vfabs(t0, t0); b.vfrecpe(t1, z); b.vfmul(t0, t0, t1); K(t1, 1.25); b.vfmul(t0, t0, t1); b.vfmin(t0, t0, 23); b.vfmul(t0, t0, 21)
+        K(t1, 0.94 * VM_SLICE); b.vfcmgt(t1, z, t1); b.vbit(vd, t0, t1)
+    b.mov(7, 28, w=True)
+    b.label("p8f_y")
+    b.cmp_reg(7, 12, w=True); b.bcc("hs", "p8f_done")
+    b.mul(11, 7, 13); b.mov(8, 26, w=True)
+    b.label("p8f_x")
+    b.cmp_reg(8, 25, w=True); b.bcc("hs", "p8f_ny")
+    b.add_reg(16, 11, 8, lsl=2); b.add_reg(9, 20, 16); b.add_reg(10, 21, 16); b.ldr_q(0, 9, 0)
+    b.cmp_imm(8, 16, w=True); b.bcc("lo", "p8f_st"); b.sub_imm(0, 14, 20, w=True); b.cmp_reg(8, 0, w=True); b.bcc("hi", "p8f_st")      # frame border: plain copy
+    b.cmp_imm(7, 12, w=True); b.bcc("lo", "p8f_st"); b.sub_imm(0, 15, 12, w=True); b.cmp_reg(7, 0, w=True); b.bcc("hs", "p8f_st")
+    b.ldr_q(1, 10, 0); coc(2, 1)                                                # v1 = depth, v2 = own blur
+    b.fmaxv_4s(3, 2); b.load_f32(4, 0.45, tmp_w=0); b.fcmp(3, 4); b.bcc("gt", "p8f_go")
+    b.vorr(3, 1, 1)
+    for t in (P8F_TAPS - 1, P8F_TAPS - 2, P8F_TAPS - 3, P8F_TAPS - 4): b.ldr_u(0, 31, 16 * t); b.ldr_q_reg(4, 10, 0); b.vfmin(3, 3, 4)
+    b.fminv_4s(3, 3); b.load_f32(4, 0.80 * VM_SLICE, tmp_w=0); b.fcmp(3, 4); b.bcc("ge", "p8f_st")                                               # nothing blurred nearby
+    b.label("p8f_go")
+    KI(25, 0xFF)
+    b.vushr_4s(8, 0, 16); b.vand(8, 8, 25); b.vushr_4s(9, 0, 8); b.vand(9, 9, 25); b.vand(10, 0, 25)
+    for v in (8, 9, 10): b.vucvtf_4s(v, v); b.vfmul(v, v, v)                    # accumulate in linear light: highlights stay highlights
+    b.vorr(11, 23, 23); K(12, -0.04); b.vfadd(12, 1, 12)                        # v11 = weight, v12 = "in front of me" limit
+    b.movz(1, P8F_TAPS, w=True); b.add_imm(2, 31, 0)
+    b.label("p8f_tap")
+    b.ldr_u(0, 2, 0); b.ldr_s(26, 2, 8); b.dup_4s_s(26, 26); b.add_imm(2, 2, 16)
+    b.ldr_q_reg(3, 10, 0); b.ldr_q_reg(4, 9, 0); coc(5, 3)
+    b.vfcmgt(6, 12, 3); b.vbif(5, 2, 6)                                         # reach of the surface in front
+    b.vfsub(5, 5, 26); b.vfadd(5, 5, 23); b.vfmin(5, 5, 23); b.vfmax(5, 5, 24); b.vfadd(11, 11, 5)
+    for sh, acc in ((16, 8), (8, 9), (0, 10)):
+        if sh: b.vushr_4s(6, 4, sh); b.vand(6, 6, 25)
+        else: b.vand(6, 4, 25)
+        b.vucvtf_4s(6, 6); b.vfmul(6, 6, 6); b.vfmla(acc, 6, 5)
+    b.sub_imm(1, 1, 1, w=True); b.cbnz(1, "p8f_tap")
+    b.vfrecpe(6, 11); b.vfrecps(7, 11, 6); b.vfmul(6, 6, 7)
+    for v in (8, 9, 10): b.vfmul(v, v, 6); b.vfadd(v, v, 23); b.vfrsqrte(3, v); b.vfmul(4, 3, 3); b.vfrsqrts(4, 4, v); b.vfmul(3, 3, 4); b.vfmul(v, v, 3); b.vfcvtzs(v, v); b.vumin_4s(v, v, 25)
+    KI(0, 0xFF000000); b.vshl_4s(8, 8, 16); b.vshl_4s(9, 9, 8); b.vorr(0, 0, 8); b.vorr(0, 0, 9); b.vorr(0, 0, 10)
+    b.label("p8f_st")
+    (st_ldr(1, ST_DOF_TMP), b.str_q_reg(0, 1, 16)) if IS_N1X else b.str_q_reg(0, 18, 16); b.add_imm(8, 8, 4, w=True); b.b("p8f_x")
+    b.label("p8f_ny"); b.add_imm(7, 7, 1, w=True); b.b("p8f_y")
+    b.label("p8f_done"); b.add_imm(31, 31, 16 * P8F_TAPS); b.b("p8_tile_done")
 
 b.label("p8_done")
 b.add_imm(31, 31, 16)

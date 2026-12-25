@@ -2423,3 +2423,30 @@ Without a frame limit an almost finished build measured `-5.3 %` at 4K, `-2.1 %`
 
 - **Checks:** all 145 play-through checks pass. 48 pictures of a walk with turns (720p, 1080p and an odd 1366 x 768) and 20 with shots and grenades are the same to the bit as in section 83. The showroom keeps its `CRC32C` at 720p and 4K, nine walks at 1080p end without a crash, and the offsets check is clean.
 - **Sizes:** Oryon `221,880 B` (it was `221,112`). N1X is byte for byte the same and has none of this. **Not verified:** whether it would help there.
+
+## 86. Aiming: the Blur Takes a Quarter of the Time
+
+**Nobody had measured with the gun up.** All profiles so far were of walking and looking around. While aiming, depth of field (phase 8) took `680 to 730 µs` at 720p, `1.88 ms` at 1080p and `7.8 to 8.4 ms` at 4K: 14, 17 and 21 % of the frame. It was still the first version, four pixels at a time in FP32. Each pixel looks at 14 others, and for each of them it worked out the circle of confusion from the depth again and unpacked and squared the three colours again.
+
+**Now** (`scripts/emit_dof.py`) those five values are worked out once for a strip of a tile and the rows and columns around it, and kept in planes on the stack. A tap is five loads and nine operations for eight pixels in FP16; before, about 46 instructions for four. Strips have as many rows as fit into 40 with the reach of the taps above and below, so the planes (38 KB) stay in the L1 cache. A strip in which nothing is out of focus gets copied. The loads ask four rows ahead as in section 85.
+
+| Aiming, no frame limit, slow turn | depth of field before | after | whole frame | the same old build a second time |
+| :-- | :-- | :-- | :-- | :-- |
+| 720p | 731 µs | 187 µs | **`-11.0 %`** (4.86 to 4.34 ms) | `+0.3 %` |
+| 1080p | 1,883 µs | 499 µs | **`-11.5 %`** (11.18 to 9.86 ms) | `+0.7 %` |
+| 4K | 8,431 µs | 2,513 µs | **`-14.6 %`** (39.3 to 33.4 ms) | `0.0 %` |
+
+| Aiming, 720p, 60 Hz | pairs, median | mean | slowest 1 % | rounds better | the same old build a second time (pairs / mean / slowest 1 %) |
+| :-- | :-- | :-- | :-- | :-- | :-- |
+| slow turn | **`-10.0 %`** | 4.51 to 3.98 ms | `-28 %` | 20 of 20 | `0.0` / `-1.0` / `-3.7 %` |
+| still | **`-10.7 %`** | 3.89 to 3.52 ms | `-3 %` | 18 of 20 | `-0.7` / `-0.2` / `+1.6 %` |
+
+**The picture while aiming is not the same to the bit,** it is the same to the eye. Compared after the colour pass, which sharpens and so makes differences larger: `51.1 dB` or better in 60 pictures at 720p and 16 each at 1366 x 768, 1132 x 1386, 1440p and 4K. 47 % of the pixels are equal, 36 % differ by 1 of 255, 16 % by 2, 0.4 % by 3. Up to 69 pixels of a picture differ by more than 6 (at most 99). My reading is that those are groups of four that lie right on the limit between blurred and not (0.45 pixels), where the old rounding fell on one side and the new one on the other. The new picture is 0.19 of 255 brighter on average: the old code always rounded down. Memory: nothing new, the planes lie on the stack of each worker.
+
+**With the gun down nothing changes:** 32 pictures of walking, turning, shots and grenades are the same to the bit.
+
+- **A mistake on the way:** the sums of the taps lay in the registers with blur strength and focus. The first strip of each tile was right, the second had combs in it. `-75 %` had already been measured then. So: look at the picture before believing the time.
+- **Checks:** all 145 play-through checks pass. The showroom keeps its `CRC32C` at 720p and 4K, six walks at 1080p and six more that raise and lower the gun (1080p and 1366 x 768) end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `223,096 B` (it was `221,880`), N1X byte for byte the same: it keeps the old blur.
+
+**Where this stands, and what is still open.** The search ends here for now. Not measured yet: frames with shots, explosions, reloading and many particles; aiming shows that such a case can hide a whole phase. Ideas with an estimate of about 1 % each, so below the limit: FP16 eight wide for the start of the lighting record, a tiled shadow map, the brightness plane of the temporal filter worked out twice at tile edges. Whether sections 85 and 86 help on N1X is open as well.
