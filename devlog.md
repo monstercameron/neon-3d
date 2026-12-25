@@ -2396,8 +2396,8 @@ Also, motion blur no longer reads the target back for a block of 16 pixels that 
 
 | Whole frame against section 83 | pairs, median | mean | rounds better | the same old build a second time (pairs / mean) |
 | :-- | :-- | :-- | :-- | :-- |
-| 4K, 25 Hz, slow turn | **`-10.4 %`** | 31.6 to 28.1 ms | 12 of 12 | `-2.4 %` / `-2.3 %` |
-| 4K, 25 Hz, walking | **`-7.2 %`** | 23.6 to 22.0 ms | 11 of 12 | `+2.2 %` / `+3.1 %` |
+| 4K, 25 Hz, slow turn, three runs | **`-10.4`, `-7.0`, `-5.9 %`** | 31.6 to 28.1, 33.5 to 31.0, 33.6 to 32.3 ms | 12, 12 and 10 of 12 | `-2.4 %` / `-2.3 %` in the first, then 0.4 % or less |
+| 4K, 25 Hz, walking, two runs | **`-7.2`, `-8.6 %`** | 23.6 to 22.0, 24.1 to 21.9 ms | 11 and 12 of 12 | `+2.2 %` / `+3.1 %`, then `+0.3 %` / `-0.2 %` |
 | 1080p, 60 Hz, slow turn | `-3.5 %` | 8.70 to 8.43 ms | 16 of 22 | `+0.6 %` / `+1.0 %` |
 | 720p, 60 Hz, slow turn | `-1.9 %` | 3.97 to 3.87 ms | 15 of 22 | `+0.1 %` / `-0.3 %` |
 | 720p, 60 Hz, walking | `-0.9 %` | 3.16 to 3.12 ms | 15 of 22 | `+0.8 %` / `-0.4 %` |
@@ -2411,6 +2411,7 @@ Without a frame limit an almost finished build measured `-5.3 %` at 4K, `-2.1 %`
 - **Fetching the target for writing** in motion blur: gives back half of the win.
 - **`DC ZVA`** on the lines of the temporal filter's two targets: the pass gets 12 % slower. On depth and motion in the shading phase: `+1 %` turning, not a win.
 - **Other distances:** 2 and 8 rows for motion blur, 4 and 16 for the brightness plane, 8 and 16 for history, 8 and 16 for the fog mix: the same or slower. A burst at the start of the tile in the temporal filter: nothing.
+- **The same for shading:** asking early for the lines that depth and motion are written to, and reading depth ahead for the floor reflections. Without a frame limit `-0.7 to -1.8 %` at 4K, `-1.2 %` at 1080p, `+1.2 %` at 720p, where the same build twice also gave `+1.1 %`. In real pacing nothing that shows: 4K turning `-0.9 %`, walking `+0.5 %`, 1080p `-0.6 %`. Below the limit. Asking for the colour lines as well added nothing.
 - **Writing only one copy in the temporal filter** (picture and history are the same): ruled out in section 69 already, a build without the second write was not faster.
 
 **Measured since section 84 and not kept:**
