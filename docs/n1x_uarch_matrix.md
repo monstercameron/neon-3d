@@ -299,3 +299,27 @@ Following the exact same empirical philosophy ("use the most optimal ISA instruc
     - **ElevenLabs 14-Clip (BGM + Ambience + Ambient FX + Action SFX):** **`0.52 ms` total (`1.46 µs` per `10.67 ms` block = `7,306×` faster than real time / `0.014%` of 1 core)**, peak `20,160 / 32,767` (`61.5%`, zero clipping), RMS `4,525.0`.
     - **Zero-Asset Procedural Fallback (`--proc-only`, `AESE+FCMLA`):** **`0.79 ms` total (`2.21 µs` / block = `4,826×` realtime / `0.021%` of 1 core)**, peak `22,688 / 32,767` (`69.2%`), RMS `2,965.4`.
   - Live speaker playback is currently wired on **Windows 11 ARM64 only** (`win32/neon3d_win32.c` `winmm waveOut`, `4 × 512` frames, `TIME_CRITICAL` thread, `--bgm <wav>`, `--no-bgm`, `--no-ambience`, zero overhead in `--bench`); Linux ALSA/PipeWire output is not yet wired.
+
+
+---
+
+## 8. Cross-Domain Exotic Instruction-Abuse Study (`win32/n1x_exotic_isa_probe.c`) & Wave 10 Pure-`.hex` PE32+
+
+Measured directly on pinned **Cortex-X925 (`cpu15`, `3.35 GHz`)** and **Cortex-A725 (`cpu0`, `2.62 GHz`)**:
+
+| Cross-Domain Trick | Original Domain | Repurposed Role | X925 | A725 | Verdict |
+|---|---|---|---:|---:|---|
+| **`PMULL.1Q(x, ~0)`** | AES-GCM GHASH | 64-bit Prefix-XOR / Gray-code decode | **`0.95c`** (`6.59×`) | **`0.98c`** (`6.60×`) | 100% bit-exact 1-insn win |
+| **`PMULL.8H(x, x)`** | AES-GCM GHASH | 2D Morton Z-order interleave | **`0.30c/px`** (`1.58×` vs `BDEP`) | **`0.33c/px`** (`1.52×` vs `BDEP`) | Beats N1X-only `SVE2-BitPerm BDEP` |
+| **`AESE+AESMC` (1r/2r)** | AES-128 crypto | PRNG / film grain / blast noise | **`122.7 / 55.7 GB/s`** | **`84.9 / 38.6 GB/s`** | Adopted (chained 1r zero-`INS` in Wave 10!) |
+| **`SM4E`** | Chinese SM4 | 4-round/insn PRNG (`50.1%` aval.) | **`50.9 GB/s`** (`5.77×`) | **`42.1 GB/s`** (`7.68×`) | Beats 2-round AES on A725! |
+| **`SHA3 XAR+RAX1`** | Keccak / SHA-3 | 128-bit XOR-rotate bit-mix | **`62.0 GB/s`** (`7.02×`) | **`37.5 GB/s`** (`6.84×`) | Fast 128b mixer |
+| **Int `SQDMULH+ADD`** | Q31 DSP | True sRGB `x^(1/2.2)` gamma bit-hack | **`0.44c`** (`2.11×` vs `FSQRT`) | **`0.43c`** (`2.28×` vs `FSQRT`) | Faster AND better (`36.6` vs `32.5 dB`) than `FSQRT` |
+| **Int `(bits>>1)+C`** | Int shift+add | Fast `sqrt(x)` (`38.7 dB` / CAS weight) | **`0.21c`** (`4.33×` vs `FSQRT`) | **`0.25c`** (`3.97×` vs `FSQRT`) | Adopted in Wave 10 `p7_cas` (FP16 `USHR #1 + 0x1DE4`) |
+| **Int `0x7EF311C3-bits`** | Int subtract | Fast `1/x` + 1-NR | `0.65c` vs `FRECPE` `0.25c` | `0.80c` vs `FRECPE` `0.49c` | **Trap:** hardware `FRECPE` wins by `2.6×` |
+| **`USDOT.4S` / `SMMLA`** | INT8 AI | AoS `RGBA8` bilinear / 3×3 matrix | **`0.61c/px`** / **`0.11c/px`** | **`0.74c/px`** / **`0.24c/px`** | Adopted (`UDOT.4S` 2×2 bilinear in Wave 10 `p4q_tx_bil`) |
+| **`BFMMLA`** | BF16 AI | `Mat4 × Vec4` projection | **`48 FMA/c`** (`2×` FP32) | **`0.73c/vtx`** | Ideal for shadow verts / frustum cull |
+| **`2-Reg TBL.16B`** | Byte permute | 32-entry parallel math curve LUT | **`0.064c/px` (`15.7 px/c`)** | **`0.077c/px` (`13.0 px/c`)** | All 6 X925 pipes (`96 B/c`) |
+| **`SHA3 EOR3/BCAX`** | SHA-3 Keccak | Fused 3-input bitwise logic | `1.98×` / `0.99×` | `2.40×` / `2.04×` | Clean drop-in win |
+
+- **Pure-`.hex` Windows 11 ARM64 PE32+ Executable (`scripts/emit_win32_pe.py` → `build/neon3d_n1x.exe` & `src/aarch64/neon3d_n1x_pe.hex`, `118,784 B` / `116.0 KiB`):** Eliminates Clang/C on Windows completely (static 6-DLL Import Table + pure emitted AArch64 Win32/DPI/RawInput/`waveOut` runtime). With Wave 10 (`UDOT.4S` bilinear, zero-`INS` chained `AESE+AESMC` grain, FP16 bit-shift CAS `sqrt`, single-transfer Bloom zero-skip), pure-`.hex` N1X Shoothouse jumped **`327 → 353–355 FPS` (`+8.0%`)** at 720p, **`173 → 187–189 FPS` (`+8.1%`)** at 1080p, and Soldier 720p reached **`529 FPS` (`1.88 ms`)**.

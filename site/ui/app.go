@@ -209,7 +209,7 @@ func heroSection(ctx context.Context) h.Node {
 		widgets.Hero(ctx, widgets.HeroOpts{
 			Layout: widgets.HeroVisualEnd,
 			Title:  kit.Lit("Are We Ready to Ditch Programming Languages?"),
-			Lead:   kit.Lit("NEON-3D is a 103,864-byte (101.4 KiB) Linux AArch64 AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, and zero GPU on Linux (and runs on Windows 11 ARM64 via a Clang-compiled Win32 host bridge)."),
+			Lead:   kit.Lit("NEON-3D is a 103,864-byte (101.4 KiB) Linux AArch64 ELF64 & 118,784-byte (116.0 KiB) Windows 11 ARM64 PE32+ AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, zero CRT, and zero GPU on BOTH Linux and Windows."),
 			Copy: func(ctx context.Context) h.Node {
 				return widgets.Stack(ctx, widgets.StackOpts{
 					Row:  true,
@@ -834,9 +834,10 @@ func warStoriesSection(ctx context.Context) h.Node {
 
 func reproSection(ctx context.Context) h.Node {
 	cmds := strings.Join([]string{
-		"# 1. Rebuild Oryon .hex + byte-identical Linux ELF64 (103,864 B) and N1X .hex (103,736 B)",
+		"# 1. Rebuild Oryon .hex + Linux ELF64 (103,864 B), N1X .hex (103,768 B) & pure-.hex Windows PE32+ (118,784 B)",
 		"python3 scripts/emit_m1_hex.py --target oryon   # writes src/aarch64/neon3d_m1_obj.hex + build/neon3d_m1_obj",
 		"python3 scripts/emit_m1_hex.py --target n1x     # writes src/aarch64/neon3d_n1x.hex",
+		"python3 scripts/emit_win32_pe.py                # writes src/aarch64/neon3d_n1x_pe.hex + build/neon3d_n1x.exe (zero C!)",
 		"",
 		"# 2. Launch the Triple-A Shoothouse live on Linux Wayland (zero C/LLVM/libc)",
 		"./build/neon3d_m1_obj assets/pistol_fps.obj --fps \\",
@@ -845,9 +846,8 @@ func reproSection(ctx context.Context) h.Node {
 		"  --ecs assets/pistol_range.ecs --lua assets/range_game.nlua \\",
 		"  --fx-ultra --res 1280x720 -j 12",
 		"",
-		"# 3. Windows 11 ARM64: build Clang Win32 host bridge & run with live 16-voice audio",
-		".\\scripts\\build_win64.ps1",
-		".\\build\\neon3d_win64.exe assets/pistol_fps.obj --fps --tex assets/pistol_albedo.ppm --orm assets/pistol_orm.ppm --normal assets/pistol_normal.ppm --anim assets/pistol.skl --ecs assets/pistol_range.ecs --lua assets/range_game.nlua --fx-ultra --res 1280x720 -j 20",
+		"# 3. Launch the pure-.hex Windows 11 ARM64 PE32+ executable with live 16-voice audio (zero C/Clang!)",
+		".\\build\\neon3d_n1x.exe assets/pistol_fps.obj --fps --tex assets/pistol_albedo.ppm --orm assets/pistol_orm.ppm --normal assets/pistol_normal.ppm --anim assets/pistol.skl --ecs assets/pistol_range.ecs --lua assets/range_game.nlua --fx-ultra --res 1280x720 -j 20",
 	}, "\n")
 
 	return h.Section(
@@ -864,11 +864,11 @@ func reproSection(ctx context.Context) h.Node {
 func footerSection(ctx context.Context) h.Node {
 	return widgets.Footer(ctx, widgets.FooterOpts{
 		Label: kit.Lit("NEON-3D Project Metadata"),
-		Note:  kit.Lit("Linux ELF64 (103,864 B) rebuilds byte for byte from source via vercel-labs/zerolang (3 leaf-kernel SMT-LIB2 VCs emitted via zero prove with solver: none, checked by zero verify-leaf + oracle tests; MIT code license, see ASSETS_LICENSES.md for third-party models/audio). Note: this interactive Go/Wasm report site itself is ~4.2 MiB gzipped (Go js/wasm runtime + charts) — completely separate from the 101.4 KiB engine."),
+		Note:  kit.Lit("Both Linux ELF64 (103,864 B) and Windows 11 ARM64 PE32+ (118,784 B) rebuild byte for byte from source with zero C compiler, zero assembler, and zero linker (3 leaf-kernel SMT-LIB2 VCs emitted via zero prove with solver: none, checked by zero verify-leaf + oracle tests; MIT code license, see ASSETS_LICENSES.md for third-party models/audio). Note: this interactive Go/Wasm report site itself is ~4.2 MiB gzipped — completely separate from the 101–116 KiB engine."),
 		Cells: []widgets.FooterCell{
 			{
-				Label: kit.Lit("ENGINE BINARIES"),
-				Value: kit.Lit("103,864 B Oryon ELF64 · 103,736 B N1X"),
+				Label: kit.Lit("PURE-.HEX BINARIES"),
+				Value: kit.Lit("103,864 B Linux ELF64 · 118,784 B Win64 PE32+"),
 				Wide:  true,
 			},
 			{

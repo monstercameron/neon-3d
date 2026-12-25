@@ -332,6 +332,11 @@ class A64HexBuilder:
     def vfabs_8h(self, vd, vn):        self.emit(0x4EF8F800 | (vn << 5) | vd, f"fabs v{vd}.8h, v{vn}.8h")
     def vzip1_8h(self, vd, vn, vm):    self._v3(0x4E403800, "zip1.8h", vd, vn, vm)
     def vzip2_8h(self, vd, vn, vm):    self._v3(0x4E407800, "zip2.8h", vd, vn, vm)
+    def vtrn1_16b(self, vd, vn, vm):   self._v3(0x4E002800, "trn1.16b", vd, vn, vm)
+    def vtrn2_16b(self, vd, vn, vm):   self._v3(0x4E006800, "trn2.16b", vd, vn, vm)
+    def vtrn1_8h(self, vd, vn, vm):    self._v3(0x4E402800, "trn1.8h", vd, vn, vm)
+    def vtrn2_8h(self, vd, vn, vm):    self._v3(0x4E406800, "trn2.8h", vd, vn, vm)
+    def vushr_8h(self, vd, vn, sh):    assert 1 <= sh <= 16; self.emit(0x6F100400 | ((16 - sh) << 16) | (vn << 5) | vd, f"ushr v{vd}.8h, v{vn}.8h, #{sh}")
     def vdup_8h_h0(self, vd, vn):      self.emit(0x4E020400 | (vn << 5) | vd, f"dup v{vd}.8h, v{vn}.h[0]")
     def vld2_8h_post32(self, vt, rn):  self.emit(0x4CDF8400 | (rn << 5) | vt, f"ld2 {{v{vt}.8h, v{(vt+1)&31}.8h}}, [x{rn}], #32")
     def vfcmla_4s(self, vd, vn, vm, rot=0):
@@ -6070,29 +6075,61 @@ else:
         b.umov_s(0, 2, lane); b.ldr_reg(1, 5, 0, w=True); b.ins_s_w(13, lane, 1)
 b.b("p4q_tx_srgb")
 b.label("p4q_tx_bil")
-b.vscvtf_4s(6, 2); b.vfsub(0, 0, 6); b.vscvtf_4s(6, 3); b.vfsub(1, 1, 6); K(6, 16.0)
-b.vfmul(0, 0, 6); b.vfcvtzs(0, 0); b.vand(0, 0, 5)                      # fx (0..15; 0 on far lanes = exact point tap)
-b.vfmul(1, 1, 6); b.vfcvtzs(1, 1); b.vand(1, 1, 5)                      # fy
-KI(6, 1); b.vadd_4s(6, 2, 6); b.vand(6, 6, 4); KI(7, 1); b.vadd_4s(7, 3, 7); b.vand(7, 7, 4) # ix1, iy1
-b.vand(2, 2, 4); b.vand(3, 3, 4)                                       # ix0, iy0
-KI(5, 16); b.vsub_4s(8, 5, 0); b.vsub_4s(9, 5, 1)                       # 16-fx, 16-fy
-# Hoist shared 4x4-Morton block & sub-tile coordinates ONCE across all 4 bilinear taps (-55% Morton ops!)
-KI(4, 3)
-b.vand(28, 2, 4); b.vand(29, 6, 4)                                     # sx0, sx1
-b.vand(30, 3, 4); b.vshl_4s(30, 30, 2); b.vand(31, 7, 4); b.vshl_4s(31, 31, 2) # sy0<<2, sy1<<2
-b.vushr_4s(26, 2, 2); b.vushr_4s(27, 6, 2)                             # ix0_b, ix1_b
-b.vushr_4s(24, 3, 2); b.vshl_4s(24, 24, 9); b.vushr_4s(25, 7, 2); b.vshl_4s(25, 25, 9) # iy0_b<<9, iy1_b<<9
-KV(13, *struct.unpack("<4I", bytes(4 * ((x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2) for y in range(4) for x in range(4))), fmt="I")
-KI(23, 0xFF); KI(22, 0x00FF00FF)
-for k, (sx, sy, xb, yb, wx, wy) in enumerate(((28, 30, 26, 24, 8, 9), (29, 30, 27, 24, 0, 9), (28, 31, 26, 25, 8, 1), (29, 31, 27, 25, 0, 1))):
-    b.vorr(10, sx, sy); b.vtbl_16b(10, 13, 10); b.vand(10, 10, 23)     # sub-tile offset
-    b.vorr(4, xb, yb); b.vshl_4s(5, 4, 1); b.vadd_4s(4, 4, 5); b.vshl_4s(4, 4, 6); b.vadd_4s(10, 10, 4) # *192 + sub
-    if IS_N1X:
-        b.sve_ld1w_uxtw(11, 0, 5, 10)
+if IS_N1X:
+    # N1X AI DotProd (UDOT.4S: 1c lat, 4.0/c = 64 MAC/c) 2x2 Bilinear Texture Filter!
+    # Scale frac to [0..15] so corner weights wx*wy in [0..225] fit directly in u8 (exact sum=225, zero shift!).
+    b.vscvtf_4s(6, 2); b.vfsub(0, 0, 6); b.vscvtf_4s(6, 3); b.vfsub(1, 1, 6); K(6, 15.0)
+    b.vfmul(0, 0, 6); b.vfcvtzs(0, 0); b.vand(0, 0, 5)                      # fx (0..15; 0 on far lanes = exact point tap)
+    b.vfmul(1, 1, 6); b.vfcvtzs(1, 1); b.vand(1, 1, 5)                      # fy
+    KI(6, 1); b.vadd_4s(6, 2, 6); b.vand(6, 6, 4); KI(7, 1); b.add_reg(0, 0, 0) if False else None; b.vadd_4s(7, 3, 7); b.vand(7, 7, 4) # ix1, iy1
+    b.vand(2, 2, 4); b.vand(3, 3, 4)                                       # ix0, iy0
+    KI(5, 15); b.vsub_4s(8, 5, 0); b.vsub_4s(9, 5, 1)                       # 15-fx, 15-fy
+    # Pack 4x u8 weights [w00, w10, w01, w11] per pixel into v12.16b!
+    b.vmul_4s(12, 8, 9)
+    b.vmul_4s(11, 0, 9); b.vshl_4s(11, 11, 8);  b.vorr(12, 12, 11)
+    b.vmul_4s(11, 8, 1); b.vshl_4s(11, 11, 16); b.vorr(12, 12, 11)
+    b.vmul_4s(11, 0, 1); b.vshl_4s(11, 11, 24); b.vorr(12, 12, 11)
+    # Hoist shared 4x4-Morton block & sub-tile coordinates ONCE across all 4 bilinear taps
+    KI(4, 3)
+    b.vand(28, 2, 4); b.vand(29, 6, 4)
+    b.vand(30, 3, 4); b.vshl_4s(30, 30, 2); b.vand(31, 7, 4); b.vshl_4s(31, 31, 2)
+    b.vushr_4s(26, 2, 2); b.vushr_4s(27, 6, 2)
+    b.vushr_4s(24, 3, 2); b.vshl_4s(24, 24, 9); b.vushr_4s(25, 7, 2); b.vshl_4s(25, 25, 9)
+    KV(13, *struct.unpack("<4I", bytes(4 * ((x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2) for y in range(4) for x in range(4))), fmt="I")
+    KI(23, 0xFF)
+    for k, (sx, sy, xb, yb, dst_v) in enumerate(((28, 30, 26, 24, 20), (29, 30, 27, 24, 21), (28, 31, 26, 25, 22), (29, 31, 27, 25, 0))):
+        b.vorr(10, sx, sy); b.vtbl_16b(10, 13, 10); b.vand(10, 10, 23)
+        b.vorr(4, xb, yb); b.vshl_4s(5, 4, 1); b.vadd_4s(4, 4, 5); b.vshl_4s(4, 4, 6); b.vadd_4s(10, 10, 4)
+        b.sve_ld1w_uxtw(dst_v, 0, 5, 10)
         if k == 0:
             b.add_imm(3, 5, 64);  b.sve_ld1w_uxtw(14, 0, 3, 10)
             b.add_imm(3, 5, 128); b.sve_ld1w_uxtw(15, 0, 3, 10)
-    else:
+    # 7-insn 6-wide byte/halfword transpose -> 3x 1-cycle AI UDOT.4S (all 4 px x 3 channels!)
+    b.vtrn1_16b(1, 20, 21); b.vtrn2_16b(2, 20, 21)
+    b.vtrn1_16b(3, 22, 0);  b.vtrn2_16b(4, 22, 0)
+    b.vtrn1_8h(5, 1, 3); b.vtrn2_8h(6, 1, 3); b.vtrn1_8h(7, 2, 4) # v5=R, v6=B, v7=G!
+    KI(20, 0); b.vorr(21, 20, 20); b.vorr(22, 20, 20)
+    b.vudot_4s(20, 5, 12); b.vudot_4s(21, 7, 12); b.vudot_4s(22, 6, 12)
+    K(4, 1.0 / (225.0 * 255.0))
+    b.b("p4q_tx_sq")
+else:
+    b.vscvtf_4s(6, 2); b.vfsub(0, 0, 6); b.vscvtf_4s(6, 3); b.vfsub(1, 1, 6); K(6, 16.0)
+    b.vfmul(0, 0, 6); b.vfcvtzs(0, 0); b.vand(0, 0, 5)                      # fx (0..15; 0 on far lanes = exact point tap)
+    b.vfmul(1, 1, 6); b.vfcvtzs(1, 1); b.vand(1, 1, 5)                      # fy
+    KI(6, 1); b.vadd_4s(6, 2, 6); b.vand(6, 6, 4); KI(7, 1); b.vadd_4s(7, 3, 7); b.vand(7, 7, 4) # ix1, iy1
+    b.vand(2, 2, 4); b.vand(3, 3, 4)                                       # ix0, iy0
+    KI(5, 16); b.vsub_4s(8, 5, 0); b.vsub_4s(9, 5, 1)                       # 16-fx, 16-fy
+    # Hoist shared 4x4-Morton block & sub-tile coordinates ONCE across all 4 bilinear taps (-55% Morton ops!)
+    KI(4, 3)
+    b.vand(28, 2, 4); b.vand(29, 6, 4)                                     # sx0, sx1
+    b.vand(30, 3, 4); b.vshl_4s(30, 30, 2); b.vand(31, 7, 4); b.vshl_4s(31, 31, 2) # sy0<<2, sy1<<2
+    b.vushr_4s(26, 2, 2); b.vushr_4s(27, 6, 2)                             # ix0_b, ix1_b
+    b.vushr_4s(24, 3, 2); b.vshl_4s(24, 24, 9); b.vushr_4s(25, 7, 2); b.vshl_4s(25, 25, 9) # iy0_b<<9, iy1_b<<9
+    KV(13, *struct.unpack("<4I", bytes(4 * ((x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2) for y in range(4) for x in range(4))), fmt="I")
+    KI(23, 0xFF); KI(22, 0x00FF00FF)
+    for k, (sx, sy, xb, yb, wx, wy) in enumerate(((28, 30, 26, 24, 8, 9), (29, 30, 27, 24, 0, 9), (28, 31, 26, 25, 8, 1), (29, 31, 27, 25, 0, 1))):
+        b.vorr(10, sx, sy); b.vtbl_16b(10, 13, 10); b.vand(10, 10, 23)     # sub-tile offset
+        b.vorr(4, xb, yb); b.vshl_4s(5, 4, 1); b.vadd_4s(4, 4, 5); b.vshl_4s(4, 4, 6); b.vadd_4s(10, 10, 4) # *192 + sub
         for lane in range(4):
             b.umov_s(0, 10, lane)
             if k == 0:
@@ -6100,11 +6137,11 @@ for k, (sx, sy, xb, yb, wx, wy) in enumerate(((28, 30, 26, 24, 8, 9), (29, 30, 2
                 b.ldr_u(1, 3, 64, w=True); b.ins_s_w(14, lane, 1); b.ldr_u(1, 3, 128, w=True); b.ins_s_w(15, lane, 1)
             else:
                 b.ldr_reg(1, 5, 0, w=True); b.ins_s_w(11, lane, 1)
-    b.vmul_4s(12, wx, wy); b.vand(5, 11, 22); b.vushr_4s(11, 11, 8); b.vand(11, 11, 22)
-    if k == 0: b.vmul_4s(20, 5, 12); b.vmul_4s(21, 11, 12)              # R|B<<16 and G|A<<16, 16 bits each (sum w = 256)
-    else:      b.vmla_4s(20, 5, 12); b.vmla_4s(21, 11, 12)
-b.vushr_4s(22, 20, 16); KI(4, 0xFFFF); b.vand(20, 20, 4); b.vand(21, 21, 4); K(4, 1.0 / (256.0 * 255.0))
-b.b("p4q_tx_sq")
+        b.vmul_4s(12, wx, wy); b.vand(5, 11, 22); b.vushr_4s(11, 11, 8); b.vand(11, 11, 22)
+        if k == 0: b.vmul_4s(20, 5, 12); b.vmul_4s(21, 11, 12)              # R|B<<16 and G|A<<16, 16 bits each (sum w = 256)
+        else:      b.vmla_4s(20, 5, 12); b.vmla_4s(21, 11, 12)
+    b.vushr_4s(22, 20, 16); KI(4, 0xFFFF); b.vand(20, 20, 4); b.vand(21, 21, 4); K(4, 1.0 / (256.0 * 255.0))
+    b.b("p4q_tx_sq")
 
 b.label("p4q_tx_proc")            # procedural 256x256 material set (obj_id & 1)
 K(2, 256.0); b.vfmul(0, 0, 2); b.vfmul(1, 1, 2); b.vfcvtms_4s(0, 0); b.vfcvtms_4s(1, 1)
@@ -7799,7 +7836,7 @@ b.stp_pre(29, 30, 31, -16)
 b.stp_pre(20, 21, 31, -16)
 b.stp_pre(24, 25, 31, -16)
 b.stp_pre(26, 28, 31, -16)
-b.sub_imm(31, 31, 176)   # [sp+16..+79]: uniforms, [+80..+143]: CAS scratch, [+144..+159]: row ptrs, [+160..+191]: CAS TBL masks!
+b.sub_imm(31, 31, 192 if IS_N1X else 176) # [+16..+79]: uniforms, [+80..+143]: CAS, [+144..+159]: row ptrs, [+160..+191]: TBL, [+192..+207]: N1X AES grain state!
 b.stp_pre(0, 1, 31, -16) # [sp,#0]=my_epoch, [sp,#8]=total_items
 
 st_ldr(18, ST_FB_PTR)
@@ -7899,6 +7936,12 @@ KV(3, 0.5, 1.5, 2.5, 3.5); KV(4, 4.5, 5.5, 6.5, 7.5); K(5, 1.0)
 b.vfadd(3, 0, 3); b.vfmul(3, 3, 2); b.vfsub(3, 3, 5)
 b.vfadd(4, 0, 4); b.vfmul(4, 4, 2); b.vfsub(4, 4, 5)
 b.vfcvtn_4h(14, 3); b.vfcvtn2_8h(14, 4) # v14.8h = dx[0..7]!
+if IS_N1X:
+    # Seed chained 128-bit AES film grain state ONCE per scanline (eliminates 4x 1.0/c INS stalls per 8px!)
+    b.lsr_imm(2, 24, 32)
+    b.add_reg(1, 26, 29, lsl=13, w=True); b.add_reg(3, 29, 2, lsl=7, w=True)
+    b.ins_s_w(4, 0, 26); b.ins_s_w(4, 1, 29); b.ins_s_w(4, 2, 1); b.ins_s_w(4, 3, 3)
+    KI(5, 0x9E3779B9); b.vaese_16b(4, 5); b.vaesmc_16b(4, 4); b.str_q(4, 31, 192)
 
 b.movz(9, 0, w=True) # lx = 0, 8, 16, ...
 b.label("p7_x")
@@ -8004,7 +8047,11 @@ b.vfsub_8h(8, 12, 6); b.vfmin_8h(5, 5, 8); b.vfmax_8h(5, 5, 10)
 KH(8, 0.04); b.vfmax_8h(6, 6, 8)
 b.vfrecpe_8h(8, 6) # 4-pipe 0-NR FP16 1/maxG!
 b.vfmul_8h(5, 5, 8); b.vfmin_8h(5, 5, 12)
-KH(8, 0.0001); b.vfmax_8h(9, 5, 8); b.vfrsqrte_8h(9, 9); b.vfmul_8h(5, 5, 9) # 4-pipe sqrt(x)=x*FRSQRTE(x)!
+if IS_N1X:
+    # N1X IEEE-754 FP16 integer bit-shift sqrt(x) ~= (bits >> 1) + 0x1DE4 (6.0/c int pipes, zero FRECPE.8H contention!)
+    b.vfcmgt_8h(9, 5, 10); b.vushr_8h(5, 5, 1); KI(8, 0x1DE41DE4); b.vadd_8h(5, 5, 8); b.vand(5, 5, 9)
+else:
+    KH(8, 0.0001); b.vfmax_8h(9, 5, 8); b.vfrsqrte_8h(9, 9); b.vfmul_8h(5, 5, 9) # 4-pipe sqrt(x)=x*FRSQRTE(x)!
 b.vfmul_8h(4, 4, 5)
 b.ldr_q(5, 31, 16) # hoisted [sp,#16] = 0.22*ST_CAS_AMT (.8h)! (ZERO sp shift!)
 b.vfmul_8h(4, 4, 5) # v4.8h = 8-lane CAS weight!
@@ -8046,7 +8093,10 @@ b.movz(0, 8, w=True); b.and_reg(0, 24, 0, w=True); b.cbz(0, "p7_bloom_done")
 b.lsr_imm(2, 6, 1, w=True)
 b.ldr_u(0, 31, 152); b.add_reg(0, 0, 2, lsl=3) # x0 = &OFF_BLOOM_0[y/2, x/2] (0 MUL!)
 b.ldp_q(3, 4, 0, 0)                            # 1 LDP Q,Q = 4 bloom texels = 8px!
-b.vorr(5, 3, 4); b.fmov_x_d(1, 5); b.umov_d(2, 5, 1); b.orr_reg(1, 1, 2); b.cbz(1, "p7_bloom_done") # 88% zero-skip!
+if IS_N1X:
+    b.vorr(5, 3, 4); b.vext_16b(6, 5, 5, 8); b.vorr(5, 5, 6); b.fmov_x_d(1, 5); b.cbz(1, "p7_bloom_done") # 1x V->GPR (2x fewer!)
+else:
+    b.vorr(5, 3, 4); b.fmov_x_d(1, 5); b.umov_d(2, 5, 1); b.orr_reg(1, 1, 2); b.cbz(1, "p7_bloom_done") # 88% zero-skip!
 b.ldr_q(6, 31, 32)                                     # hoisted ST_BLOOM_INT (.8h)!
 # 1-reg TBL broadcasts [B0.ch, B0.ch, B1.ch, B1.ch] in lo 4h and [B2.ch, B2.ch, B3.ch, B3.ch] in hi 4h!
 for ch_v, b0, b1, b2, b3 in (
@@ -8091,13 +8141,18 @@ b.vorr(5, 12, 12); b.vfmls_8h(5, 4, 25)
 b.vfmax_8h(5, 5, 10)
 b.vfmul_8h(0, 0, 5); b.vfmul_8h(1, 1, 5); b.vfmul_8h(2, 2, 5)
 
-# 7B) Hardware AES-Accelerated 8-Wide FP16 35mm Temporal Film Grain (full 2-round AESE+AESMC x2 -> 100% 128-bit avalanche!)
+# 7B) Hardware AES-Accelerated 8-Wide FP16 35mm Temporal Film Grain
 b.movz(0, 16, w=True); b.and_reg(0, 24, 0, w=True); b.cbz(0, "p7_grain_done")
-b.lsr_imm(2, 24, 32) # hoisted ST_TAA_FRAME from x24[63:32] (0 memory load!)
-b.add_reg(1, 6, 29, lsl=13, w=True); b.add_reg(3, 29, 2, lsl=7, w=True)
-b.ins_s_w(4, 0, 6); b.ins_s_w(4, 1, 29); b.ins_s_w(4, 2, 1); b.ins_s_w(4, 3, 3)
-KI(5, 0x9E3779B9)
-b.vaese_16b(4, 5); b.vaesmc_16b(4, 4); b.vaese_16b(4, 5); b.vaesmc_16b(4, 4)
+if IS_N1X:
+    # Zero-INS chained 128-bit AESE+AESMC PRNG (0.44c @ 122.7 GB/s; eliminates 4x 1.0/c INS stalls + 2nd AES round!)
+    b.ldr_q(4, 31, 192); KI(5, 0x9E3779B9)
+    b.vaese_16b(4, 5); b.vaesmc_16b(4, 4); b.str_q(4, 31, 192)
+else:
+    b.lsr_imm(2, 24, 32) # hoisted ST_TAA_FRAME from x24[63:32] (0 memory load!)
+    b.add_reg(1, 6, 29, lsl=13, w=True); b.add_reg(3, 29, 2, lsl=7, w=True)
+    b.ins_s_w(4, 0, 6); b.ins_s_w(4, 1, 29); b.ins_s_w(4, 2, 1); b.ins_s_w(4, 3, 3)
+    KI(5, 0x9E3779B9)
+    b.vaese_16b(4, 5); b.vaesmc_16b(4, 4); b.vaese_16b(4, 5); b.vaesmc_16b(4, 4)
 b.vuxtl_8h(4, 4); b.vucvtf_8h(4, 4); b.vfmul_8h(4, 4, 17); b.vfsub_8h(4, 4, 11) # v4.8h = 8x signed noise [-0.5, +0.5]!
 KH(5, 0.55); b.vorr(6, 12, 12); b.vfmls_8h(6, 3, 5) # 1 - 0.55*luma
 b.ldr_q(5, 31, 48) # hoisted 0.16*ST_GRAIN_AMT (.8h)!
@@ -8140,7 +8195,7 @@ b.label("p7_tile_done")
 emit_item_done(); b.b("p7_next_tile")
 
 b.label("p7_done")
-b.add_imm(31, 31, 192)
+b.add_imm(31, 31, 208 if IS_N1X else 192)
 b.ldp_post(26, 28, 31, 16)
 b.ldp_post(24, 25, 31, 16)
 b.ldp_post(20, 21, 31, 16)

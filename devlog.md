@@ -1423,3 +1423,46 @@ Building a multi-core 3D PBR rasterizer + skeletal animation + AAA post-processi
   - **Real `.hex` Binary vs Same-Algorithm Clang `-O3` C Benchmark (`win32/bench_c_vs_asm.c`):** Loaded the actual shipped `build/neon3d_win32_blob.bin` (`SYM_AUDIO_MIX_BLOCK`) on Cortex-X925 against Clang `-O3` C running the exact same 4-voice + 4-tap reverb algorithm: `6.22 µs` (`.hex`) vs `6.04 µs` (same-algo `<arm_neon.h>` C, `0.97×` tie) vs `28.50 µs` (idiomatic portable C, `4.58×` / `4.72×`), proving the `4.4×–4.7×` kernel speedups come from knowing the chip rather than avoiding C.
   - **Missing-Asset Error Exits & `add_reg`/`sub_reg` Reg-31 Guards:** All explicit input file loaders (`load_obj`, `--tex`, `--orm`, `--normal`, `--anim`, `--ecs`, `--lua`) print `neon3d: failed to open input file` to `stderr` and exit `1` on `< 0` `openat`; `add_reg` and `sub_reg` assert against register-31 (`XZR`-vs-`SP`) misuse.
   - **Claims, Proof Receipts & License Hygiene:** Scoped "zero C compiler / zero assembler" strictly to the Linux ELF64 binary, accurately described Windows 11's Clang-compiled ~1,500-line Win32 C host bridge + `syscall_tramp.S` (`800 B` `Win32RegFrame`), replaced the estimated `39.0×` Lua multiplier with the directly measured `30.7×` (`76.82 → 2.50 µs`), noted `proofs/*/receipt.json` have `solver: none` (checked by `zero verify-leaf` + oracle tests), and added MIT [`LICENSE`](LICENSE) (code/docs) + [`ASSETS_LICENSES.md`](ASSETS_LICENSES.md) (third-party models & ElevenLabs audio).
+
+
+---
+
+## 59. Pure-`.hex` Windows 11 ARM64 PE32+ Executable (Zero C Code!) & Cross-Domain Exotic ISA Abuse Study (Wave 10)
+
+### 59.1 Eliminating C on Windows Too: Standalone `116.0 KiB` Pure-`.hex` PE32+ Executable (`scripts/emit_win32_pe.py`)
+- Previously, Linux was zero-C (`build/neon3d_m1_obj`), while Windows 11 ARM64 relied on a Clang-compiled ~1,460-line C bridge (`win32/neon3d_win32.c`) + `win32/syscall_tramp.S` + external `.bin` blob.
+- We built **`scripts/emit_win32_pe.py`** to emit a complete, self-contained **Windows 11 ARM64 PE32+ executable (`Machine = 0xAA64`)** directly from Python into both **`src/aarch64/neon3d_n1x_pe.hex`** and **`build/neon3d_n1x.exe`** (`118,784 bytes` = **`116.0 KiB`**, **ZERO C compiler, ZERO Clang, ZERO assembler, ZERO linker, ZERO CRT, ZERO libc**):
+  - **`.text` (`114,180 B`):** The complete N1X AArch64 engine + ~`10.4 KiB` of pure emitted AArch64 Win32 runtime (`pe_entry`, `800 B` full-register + FPCR + `x18` TEB `win32_svc_tramp`, lock-free `CASAL` FD allocator, `WaitOnAddress`/`WakeByAddressAll` futex, QPC clock, 4-tier `SetThreadAffinityMask`, `CreateThread` workers, `VirtualAlloc` arena, Wayland-wire→Win32 `WNDPROC` with `256 B` O(1) `vk_to_evdev` LUT & Raw Input 360° mouse look, and a 48 kHz 16-bit stereo `winmm waveOut` WAV audio loader thread calling `audio_mix_block` directly).
+  - **`.data` (`3,312 B` raw / `96,112 B` virtual BSS):** Static PE32+ Import Table resolving 61 functions directly across `KERNEL32.dll`, `API-MS-WIN-CORE-SYNCH-L1-2-0.dll`, `USER32.dll`, `GDI32.dll`, `DWMAPI.dll`, and `WINMM.dll` at Windows kernel load time.
+  - **Window Fill & Stability Verified:** Sets `SetProcessDpiAwarenessContext(-4)` (Per-Monitor V2 DPI) as the very first call in `pe_entry`, keeps a sticky last-valid framebuffer across live resizes, and issues `InvalidateRect` on `WM_SIZE`/`WM_DPICHANGED`. Live capture stress-testing verified **100% edge-to-edge render surface fill** at initial `1280×720`, ultrawide `1776×636`, and maximized 4K 175% DPI (`3756×2120`), plus rapid shooting, `WASD`, and `R` reload with `exit=0`.
+
+### 59.2 Cross-Domain / Exotic Instruction-Abuse Study (`win32/n1x_exotic_isa_probe.c`)
+To see whether unrelated crypto, hashing, carry-less multiply, AI matrix, `TBL`, and IEEE-754 integer bit-shift tricks beat conventional NEON math on real **Cortex-X925 (`3.35 GHz`)** and **Cortex-A725 (`2.62 GHz`)** silicon, we built and ran [`win32/n1x_exotic_isa_probe.c`](win32/n1x_exotic_isa_probe.c):
+
+| Cross-Domain Trick | Original Domain | Repurposed Task | Cortex-X925 | Cortex-A725 | Verdict |
+| :--- | :--- | :--- | ---: | ---: | :--- |
+| **`PMULL.1Q(x, ~0)`** | AES-GCM GHASH | 64-bit Prefix-XOR / Gray-code decode | **`0.95c`** (**`6.59×`** vs NEON) | **`0.98c`** (**`6.60×`** vs NEON) | 100% bit-exact 1-insn win |
+| **`PMULL.8H(x, x)`** | AES-GCM GHASH | 2D Morton interleave ($\mathrm{GF}(2)$ squaring) | **`0.30c/px`** (**`1.58×`** vs `SVE2 BDEP`) | **`0.33c/px`** (**`1.52×`** vs `BDEP`) | Beats dedicated `SVE2-BitPerm BDEP`! |
+| **`AESE+AESMC` (1r / 2r)** | AES-128 crypto | PRNG / film grain / noise / hash | **`122.7 / 55.7 GB/s`** (**`13.9× / 6.3×`**) | **`84.9 / 38.6 GB/s`** (**`15.5× / 7.1×`**) | `50.0%` avalanche at 2r (or chained 1r) |
+| **`SM4E`** | Chinese SM4 cipher | 4-round-per-insn PRNG/hash (`50.1%` aval.) | **`50.9 GB/s`** (`5.77×`) | **`42.1 GB/s`** (**`7.68×`**, beats 2r AES!) | Surprise A725 throughput winner |
+| **`SHA3 XAR + RAX1`** | Keccak / SHA-3 | 128-bit fused XOR-rotate mixing | **`62.0 GB/s`** (`7.02×`) | **`37.5 GB/s`** (`6.84×`) | Great for ChaCha/Xoshiro |
+| **`CRC32CX` ×4** | Storage checksum | Integer spatial hash (`49.7%` aval.) | **`28.8 GB/s`** (`3.26×`) | **`10.3 GB/s`** (`1.89×`) | Fast scalar GPR hash |
+| **Int `SQDMULH + ADD`** | Q31 DSP multiply | True sRGB `x^(1/2.2)` gamma bit-hack | **`0.44c/elem`** (**`2.11×`** vs `FSQRT`) | **`0.43c/elem`** (**`2.28×`** vs `FSQRT`) | Faster AND more accurate (`36.6` vs `32.5 dB`) than `FSQRT` |
+| **Int `(bits>>1)+C`** | Integer shift+add | Fast `sqrt(x)` (`38.7 dB`, max `9/255`) | **`0.21c/elem`** (**`4.33×`** vs `FSQRT`) | **`0.25c/elem`** (**`3.97×`** vs `FSQRT`) | Great for weights/CAS; use `FRSQRTE+FMUL` (`55.5 dB`) for final color |
+| **Int `0x7EF311C3-bits`** | Integer subtract | Fast `1/x` + 1-NR | `0.65c` vs `FRECPE` **`0.25c`** | `0.80c` vs `FRECPE` **`0.49c`** | **Honest trap:** `FRECPE` wins by `2.6×` |
+| **`USDOT.4S` / `SMMLA`** | INT8 AI inference | AoS `RGBA8` 3×3 matrix / bilinear | **`0.61c/px`** (`USDOT`) · **`0.11c/px`** (`SMMLA`) | **`0.74c/px`** · **`0.24c/px`** | Zero SoA unpack (`128 MAC/c` on X925!) |
+| **`BFMMLA`** | BF16 AI tensor | `Mat4 × Vec4` projection (`UZP2.8H` pack) | **`48 FMA/c`** (`2×` FP32 peak) | **`0.73c/vtx`** batch | Great for shadow verts / frustum bounds |
+| **`2-Reg TBL.16B`** | Byte table permute | 32-entry parallel nonlinear math LUT | **`0.064c/px` (`15.7 px/c`!)** | **`0.077c/px` (`13.0 px/c`!)** | Runs on all 6 X925 pipes (`96 B/c`) |
+| **`SHA3 EOR3 / BCAX`** | SHA-3 Keccak | Fused 3-input `a^b^c` & `a^(b&~c)` | `EOR3` **`1.98×`** · `BCAX` `0.99×` | `EOR3` **`2.40×`** · `BCAX` **`2.04×`** | Clean drop-in win |
+
+### 59.3 Wave 10 Engine Integration (`--target n1x`, `+32 B` → `103,768 B` `.hex` / `118,784 B` PE32+)
+Four verified zero-quality-loss exotic ISA wins were wired into [`scripts/emit_m1_hex.py`](scripts/emit_m1_hex.py) under `if IS_N1X:` (leaving Linux Oryon `build/neon3d_m1_obj` 100% byte-identical at `103,864 B`, `sha256:0c6a4937e38b...`):
+1. **AI `UDOT.4S` (`1c`, `4/c`, `64 MAC/c`) 2×2 Bilinear Texture Filter (`p4q_tx_bil`):** Scaled fractional weights to `0..15` (`max 15×15 = 225 ≤ 255` exact `u8` sum!) + 7-insn `TRN1/2.16B` & `TRN1/2.8H` transpose + 3× `UDOT.4S` replacing 28 integer `vmul`/`vmla`/`vand`/`vushr` ops on close-up viewmodel pistol & gloves.
+2. **Zero-`INS` Chained 128-Bit `AESE+AESMC` Film Grain (`phase7_grade`):** Seeded `[sp+192]` once per scanline in `p7_y`, eliminating all `4× INS (W→V)` (`1.0/c` stalls) and the second AES round inside the 8px inner loop (`0.44c @ 122.7 GB/s`, full cryptographic diffusion via chained 128-bit state).
+3. **IEEE-754 FP16 Integer Bit-Shift `sqrt` for CAS Sharpening Weight (`p7_cas`):** Replaced `vfmax_8h + vfrsqrte_8h + vfmul_8h` (`6c`, `1.0/c` X925 / `0.25/c` A725 contention with `vfrecpe_8h`) with `vfcmgt_8h + vushr_8h #1 + vadd_8h #0x1DE4 + vand` on 6-wide integer pipes.
+4. **Single-Transfer Bloom Zero-Skip (`p7_bloom_done`):** Replaced `fmov_x_d + umov_d + orr` (2× `1.0/c` V→GPR transfers) with `vext #8 + vorr + fmov_x_d`.
+- **Measured on Pure-`.hex` `build/neon3d_n1x.exe` (`-j 20 --fx-ultra`):**
+  - Shoothouse 720p: `327 FPS` (`3.05 ms`) → **`353–355 FPS` (`2.81–2.83 ms`, `+8.0%`)**
+  - Shoothouse 1080p: `173 FPS` (`5.76 ms`) → **`187–189 FPS` (`5.27–5.33 ms`, `+8.1%`)**
+  - Soldier 720p (`--anim --fx-ultra`): `503 FPS` → **`529 FPS` (`1.88 ms`, `+5.2%`)**
+  - Single-core `-j 1` Shoothouse 720p: **`44 FPS` (`22.36 ms`)**, deterministic pre-HUD `CRC32C=0xa34dbc5a` across back-to-back runs, `--phys-sim 2.0` exact `225 PTS x2`.

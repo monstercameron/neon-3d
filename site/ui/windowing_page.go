@@ -348,7 +348,7 @@ func windowingHeaderSection(ctx context.Context) h.Node {
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Eyebrow:      kit.Lit("OS DISPLAY & INPUT ARCHITECTURE · HYPRLAND WAYLAND VS WINDOWS 11 WIN32"),
 			Title:        kit.Lit("Hooking Bare AArch64 Machine Code into a Window: Hyprland vs Windows 11"),
-			Lead:         kit.Lit("NEON-3D ships zero third-party windowing libraries — no SDL, no GLFW, no winit, and no libwayland-client. On Linux/Hyprland, the 101.4 KiB pure-zerolang ELF64 binary talks binary Wayland wire packets straight over an AF_UNIX socket with zero C/libc. On Windows 11 ARM64, a Clang-compiled ~1,500-line Win32 C host bridge (win32/neon3d_win32.c) plus an AArch64 assembly syscall trampoline (win32/syscall_tramp.S, saving an 800-byte Win32RegFrame and restoring x18 TEB) intercepts those exact Wayland packets and translates them live into native Win32, Raw Input, Per-Monitor V2 DPI, DWM, and winmm waveOut audio calls."),
+			Lead:         kit.Lit("NEON-3D ships zero third-party windowing libraries — no SDL, no GLFW, no winit, and no libwayland-client — and zero C code on either OS. On Linux/Hyprland, the 101.4 KiB pure-zerolang ELF64 binary talks binary Wayland wire packets straight over an AF_UNIX socket. On Windows 11 ARM64, scripts/emit_win32_pe.py emits a standalone 116.0 KiB pure-.hex PE32+ executable (static 6-DLL Import Table + pure emitted AArch64 800-byte Win32RegFrame x18 TEB trampoline, Per-Monitor V2 DPI, Raw Input, DWM, and winmm waveOut audio — zero Clang, zero assembler, zero linker)."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "win-to-arch", Label: kit.Lit("Engine uArch Infographic"), Href: "/architecture", Variant: kit.Primary},
