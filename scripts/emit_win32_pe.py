@@ -627,13 +627,13 @@ def emit_win32_pe_runtime(b, ns):
     lea_data(2, "g_teb_table")
     str_x_lsl3(18, 2, 1)      # g_teb_table[tid] = genuine worker TEB!
     b.label("we_no_teb")
-    b.ldr_u(2, 0, 0x00)       # x2 = child_sp (inside arena + OFF_WPOOL + (tid<<16) + 0xFFE0)
-    # Update Windows TEB.StackBase ([x18+0x08]) & TEB.StackLimit ([x18+0x10]) so ntdll stack checks pass!
+    b.ldr_u(2, 0, 0x00)       # x2 = child_sp (inside dedicated OFF_WSTACK + (tid<<16) + 0xFFE0, disjoint from OFF_WPOOL!)
+    # Update Windows TEB.StackBase ([x18+0x08]) & TEB.StackLimit ([x18+0x10]) for the dedicated 64 KiB worker stack!
     b.add_imm(3, 2, 0x20)
-    b.mov_imm32(4, 0x7000)
+    b.mov_imm32(4, 0xF000)
     b.sub_reg(4, 2, 4)
-    b.str_u(3, 18, 0x08)      # TEB.NtTib.StackBase  = slot top (+0x10000)
-    b.str_u(4, 18, 0x10)      # TEB.NtTib.StackLimit = slot stack bottom (28 KiB stack above TRI_CACHE!)
+    b.str_u(3, 18, 0x08)      # TEB.NtTib.StackBase  = dedicated stack top (+0x10000)
+    b.str_u(4, 18, 0x10)      # TEB.NtTib.StackLimit = dedicated stack bottom (60 KiB stack, 0 overlap with staging/TRI_CACHE!)
     b.add_imm(31, 2, 0)       # sp = child_sp
     b.add_imm(17, 0, 0x10)    # x17 = &regs[0]
     b.ldp(19, 20, 17, 19 * 8)

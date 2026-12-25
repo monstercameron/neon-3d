@@ -581,6 +581,7 @@ OFF_SM_OCC_STAT = 0x58D00000  #   4 KiB static dilated 64x64 shadow occupancy ca
 OFF_SM_DIRTY    = 0x58D01000  #  64 B   per-band dynamic-shadow dirty flags (0=clean static, 1=needs restore)
 OFF_GTAO_HALF   = 0x58E00000  #   4 MiB half-res W/2 x H/2 L2-resident GTAO cache (up to 4K!)
 OFF_DEPTH_HALF  = 0x59200000  #   4 MiB half-res W/2 x H/2 L2-resident FP16 depth pyramid (4x less GTAO traffic!)
+OFF_WSTACK      = 0x5C000000  #   2 MiB (32 x 64 KiB) dedicated per-worker stacks (N1X: 100% separate from OFF_WPOOL!)
 
 # Inside each 64B OFF_TRI_SETUP[t] cache line:
 TS_X0 = 0;  TS_Y0 = 4;  TS_X1 = 8;  TS_Y1 = 12; TS_X2 = 16; TS_Y2 = 20
@@ -1801,8 +1802,8 @@ st_ldr(10, ST_NTHREADS, w=True)
 b.movz(11, 1)               # tid = 1..N-1
 b.label("sw_lp")
 b.cmp_reg(11, 10); b.bcc("hs", "sw_done")
-# child_sp = arena + OFF_WPOOL + (tid << 16) + 0xFFE0
-b.mov_imm64(1, OFF_WPOOL); b.add_reg(1, 19, 1)
+# child_sp = arena + (OFF_WSTACK on N1X else OFF_WPOOL) + (tid << 16) + 0xFFE0
+b.mov_imm64(1, OFF_WSTACK if IS_N1X else OFF_WPOOL); b.add_reg(1, 19, 1)
 b.lsl_imm(2, 11, 16); b.add_reg(1, 1, 2)
 b.mov_imm32(2, 0xFFE0); b.add_reg(1, 1, 2)
 b.mov(28, 11)               # pass tid in x28 to child!
@@ -1863,7 +1864,7 @@ b.b("wl_spin")
 # Derives tid -> my_cl (0=Prime1, 1=Prime2, 2=Perf0) register-free from SP vs OFF_WPOOL!
 # Only touches x0..x6 (preserves x7..x28, v0..v31!)
 b.label("claim_work_item")
-b.mov_imm64(3, OFF_WPOOL); b.add_reg(3, 19, 3)
+b.mov_imm64(3, OFF_WSTACK if IS_N1X else OFF_WPOOL); b.add_reg(3, 19, 3)
 b.add_imm(2, 31, 0)                      # x2 = SP (ADD X2, SP, #0)
 b.sub_reg(2, 2, 3); b.lsr_imm(2, 2, 16)  # x2 = tid (1..N-1 for workers, >=MAX for main thread OS stack)
 b.movz(1, 0, w=True)
@@ -5671,12 +5672,12 @@ if IS_N1X:
     b.vorr(3, 0, 1);   b.vorr(11, 8, 9)
     b.vorr(3, 3, 2);   b.vorr(11, 11, 10)
     b.vcmge_z_4s(3, 3); b.vcmge_z_4s(11, 11)
-    b.ldp_q(5, 13, 16, 0); b.ldp_q(7, 29, 17, 0)                    # 32B L1d paired loads from running ptrs!
+    b.ldp_q(5, 13, 16, 0); b.ldp_q(7, 14, 17, 0)                    # 32B L1d paired loads (v14 is dead; preserve v29=neon_0123!)
     b.vfcmgt(6, 4, 5); b.vfcmgt(31, 12, 13)
     b.vand(3, 3, 6);   b.vand(11, 11, 31)
     b.vbit(5, 4, 3);   b.vbit(13, 12, 11)
-    b.vbit(7, 28, 3);  b.vbit(29, 28, 11)
-    b.stp_q(5, 13, 16, 0); b.stp_q(7, 29, 17, 0)                    # 32B L1d paired stores to running ptrs!
+    b.vbit(7, 28, 3);  b.vbit(14, 28, 11)
+    b.stp_q(5, 13, 16, 0); b.stp_q(7, 14, 17, 0)                    # 32B L1d paired stores to running ptrs!
     b.add_imm(16, 16, 32); b.add_imm(17, 17, 32)
     b.vfadd(0, 8, 22); b.vfadd(1, 9, 23); b.vfadd(2, 10, 24); b.vfadd(4, 12, 18)
     b.add_imm(9, 9, 8, w=True); b.cmp_reg(9, 6, w=True); b.bcc("gt", "p4_vny")

@@ -722,7 +722,7 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 					Title:   kit.Lit("Hyprland vs Win32 ->"),
 					Tone:    widgets.ToneInfo,
 					Href:    "#/windowing",
-					Text:    kit.Lit("Zero-libc Wayland IPC vs Clang-compiled Win32 C host bridge, x18 TEB trampoline, and Windows waveOut audio."),
+					Text:    kit.Lit("Zero-libc Wayland IPC vs standalone 126.5 KiB pure-.hex Win32 PE32+ runtime (zero C/Clang), x18 TEB trampoline, and Windows waveOut audio."),
 				},
 				{
 					Eyebrow: kit.Lit("ENGINE BLUEPRINTS"),

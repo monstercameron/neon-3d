@@ -432,7 +432,7 @@ var galleryImages = []widgets.GalleryImage{
 	{
 		Src:     "images/shoothouse_hero.png",
 		Alt:     kit.Lit("NEON-3D Shoothouse 1920x1080 CPU render"),
-		Caption: kit.Lit("Shoothouse Hero · 1920x1080 --fx-ultra (187 FPS measured on N1X)"),
+		Caption: kit.Lit("Shoothouse Hero · 1920x1080 --fx-ultra (191 FPS measured on N1X pure-PE)"),
 		Width:   1920,
 		Height:  1080,
 	},

@@ -393,7 +393,7 @@ func archHeaderSection(ctx context.Context) h.Node {
 		widgets.PageHeader(ctx, widgets.PageHeaderOpts{
 			Eyebrow:      kit.Lit("CORE ENGINE MICROARCHITECTURE · VISUAL INFOGRAPHIC"),
 			Title:        kit.Lit("Inside the 103,864-Byte Machine-Code Engine"),
-			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (or the Clang-compiled Win32 C host bridge on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — rebuilding byte for byte from source via vercel-labs/zerolang — into 506–515 FPS 720p and 68–72 FPS Native 4K CPU rendering with zero GPU (and zero C/libc on Linux)."),
+			Lead:         kit.Lit("A visual walkthrough of how NEON-3D turns raw Linux syscalls (and a standalone 126.5 KiB pure-.hex PE32+ Win32 runtime on Windows 11 ARM64), 18 Qualcomm Oryon / 20 NVIDIA N1X cores, cache-line-aligned data slabs, a 4.5 KiB hybrid audio mixer, and a self-hosted 1.1 KiB AArch64 Lua JIT — rebuilding byte for byte from source via vercel-labs/zerolang — into 506–515 FPS 720p and 67–72 FPS Native 4K CPU rendering with zero GPU and zero C/Clang/libc on both OSes."),
 			HeadingLevel: 1,
 			Actions: []widgets.Action{
 				{ID: "to-uarch", Label: kit.Lit("Explore Oryon CPU uArch"), Href: "/uarch", Variant: kit.Primary},
