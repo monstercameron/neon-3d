@@ -1948,10 +1948,65 @@ A round of searching with little to show for it. What is in changes no pixel: 15
 ### Measured and not built
 
 - **A quarter of the pixels on plain surfaces too,** not only in fast turns (section 69): only 2 to 7 % of the tiles are so smooth that filling them in would be off by less than one step of 255 on average, 18 % in front of a wall. At best 1 to 3 %, for a visible risk.
-- **Holding tiles that do not change** and shading only a quarter of them: about `-20 %` standing still by calculation. But the picture that stands still is the one people look at closely, moving shadows would drag behind, and a held gun always moves the camera a little. Not built.
+- **Holding tiles that do not change** and shading only a quarter of them: about `-20 %` standing still by calculation. But the picture that stands still is the one people look at closely, moving shadows would drag behind, and a held gun always moves the camera a little. Not built. (That was wrong: the camera is perfectly still when nobody touches the mouse, and the lag can be dealt with. Section 71.)
 - **Skipping surfaces that lie completely in shadow.** The sun's shadow costs 4 % of the cycles. The test for "nothing in the way" already answers two thirds of all groups. An equal one for "wholly in shadow" could save about 1 %, below the limit of 2 %.
 
 ### Around it
 
 - **Checks:** all 145 play-through checks pass, the traffic cone of section 69 among them. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K, four walks through the range at 1080p end without a crash, and the offsets check is clean.
 - **Sizes:** Oryon `213,224 B` (it was `216,344`), N1X byte for byte what it was. **Not verified:** nothing was run on N1X / Windows, none of this is in them.
+
+## 71. Standing Still, a Quarter Is Enough as Well
+
+Whoever stands still and looks has the picture on the screen already. The engine still shaded every second run of four pixels in every frame, to arrive at the same colours again.
+
+| Old and new in turns, 15 to 25 pairs | still | moving |
+| :-- | :-- | :-- |
+| 720p | 3.60 → 3.31 ms, **`-8.7 %`** | `+1.8 %` (an earlier run of the same program `-0.3 %`) |
+| 1080p | 7.38 → 6.80 ms, **`-9.7 %`** | `+0.8 %` |
+| 4K | 24.88 → 22.32 ms, **`-11.9 %`** | `+0.1 %` |
+
+Medians, 81 to 94 °C. The gain begins 48 frames after coming to a stop. Moving gains nothing, and the small plus is within what the same program differs from itself. Memory is the same (480, 559 and 924 MB).
+
+**The slowest 1 %** looked worse at first (720p 5.6 → 6.3 ms, 1080p 8.7 → 11.5 ms, 4K 33 → 40 ms, standing still), but that is three frames per run. Measured again with 500 frames a run and the old program against itself: no frame number is slow every time, and the slow ones come 15 to 20 in a row at random moments, in the old program as well (35 and 70 frames above 5.5 ms out of 4,000, new: 77). Something else on the computer takes the cores then. At 1080p the slowest 1 % is 11.5 → 11.0 ms measured this way. There is no sign that the change causes slow frames, and at 720p none that it helps against them.
+
+- **How:** the camera stands still, nothing moved in a tile for 48 frames, and everything in it belongs to the hall or lies at rest: then one run in four is shaded. The other three keep their history exactly as it is until it is their turn. The resolve gets cheaper, too: in such a tile it no longer compares eight neighbours for every pixel, only for the fresh ones.
+- **The turn order is not simply 1, 2, 3, 4.** The camera jitters through 16 places, two frames each. In a fixed order of four, every pixel would only ever see eight of them, half the pixels the left ones, the other half the right ones. The order is swapped every four and every sixteen frames, so each run sees all 16.
+- **Fresh pixels count 1/16 instead of 1/8, with dithered rounding.** Eight bits of history cannot take a sixteenth of a small difference, it is rounded away. Now the rounding moves with every frame and row, and on average the right value arrives.
+- **When it goes back to half:** when 16 fresh pixels in the tile find a history that lies far outside of the colours around them (a new bullet hole, a hard shadow), or when 16 × 16 pixels are brighter or darker as a whole over eight frames (a soft shadow, a reflection that wanders). The muzzle flash switches it off everywhere at once.
+
+**Is it as good?** Four views at 720p, each frame against the average of 64 fully shaded ones, only the tiles this is about:
+
+| View | half (before) | quarter (now) | flicker before | now |
+| :-- | :-- | :-- | :-- | :-- |
+| lanes | 36.42 dB | 36.73 dB | 0.32 | 0.08 |
+| right wall | 36.65 dB | 36.80 dB | 0.25 | 0.07 |
+| left wall | 37.37 dB | 37.51 dB | 0.28 | 0.08 |
+| roof | 35.92 dB | 35.75 dB | 0.25 | 0.07 |
+
+Flicker is the mean change of a pixel from one frame to the next, 0 to 255. So the picture is as close to the truth as it was and stands about four times as still. Between 59 and 80 % of the tiles take part; the rest is the pistol, which breathes, banners, the conveyor, and tiles where the check raises a false alarm.
+
+### What went wrong on the way
+
+Each of these looked fine in the average and was only seen in the worst blocks, enlarged:
+
+- **Tiles with bodies that hardly move** were let in at first. Less than 1/16 pixel per frame counts as no motion, but it adds up: a number on a banner fell apart, a bottle got black specks. Checking for the exact motion was not enough either: if a can starts to roll in the very frame its tile is at a quarter, three quarters of it show a rough guess for that frame. So nothing that can move by itself may be in the tile.
+- **16 frames of waiting were too few.** What was wrong after a turn was still wrong when the tile went to a quarter, and then it stayed for a second.
+- **A shadow with little contrast** stayed under the first check and lagged behind. The mean over 16 × 16 pixels sees it. Taken from a single frame, though, it raised the alarm nearly everywhere (11 to 29 % of the tiles left), because the jitter shifts a whole block at once. Over eight frames that cancels out.
+- **Limiting the history to the colours around** made it slightly worse, 0.1 dB. With two checks for change it is not needed.
+
+### Tried and dropped
+
+| Idea | Result |
+| :-- | :-- |
+| 1080p: expensive tiles first in three rough groups | still `+1.5 %`, moving `+0.7 %`: neighbours no longer share the cache |
+| The 34 cheapest tiles last, for all cores together | cores idle 62 instead of 92 µs at the end of shading, but the frame is not faster (`+0.3`, `0.0`, `+0.9`, `+0.1 %`) |
+| Reflections, light in the air and contact shadows of such a tile every fourth frame instead of every second | `-1.0` to `-1.5 %`, and one block visibly worse |
+
+The second one is worth remembering. The cores wait for 9 % of all cycles at 720p, and that looks like a lot to win. But the chip runs into its heat limit: a core that rests leaves its share of the clock to the others. **Waiting is nearly free here, only work costs time.**
+
+### Around it
+
+- **Checks:** all 145 play-through checks pass. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K, three walks through the range at 1080p end without a crash, and the offsets check is clean. With things moving in front of a still camera, and while shooting, none of the 8,640 blocks per view is noticeably worse than before.
+- **Options:** odd sizes, 1440p, `--no-half`, `--upscale`, `--no-taa` and `--shutter 0` are at least 68 dB from the old program after a few frames and equally bright.
+- **Sizes:** Oryon `214,760 B` (it was `213,224`), N1X byte for byte what it was. **Not verified:** nothing was run on N1X / Windows, none of this is in them.

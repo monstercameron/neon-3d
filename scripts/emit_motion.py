@@ -35,13 +35,13 @@ def emit_tile(b, e):
     b.cbz(1, "mo_mv", w=True)
     # ---- the camera stands still: depth only
     st_ldr(0, e["ST_HALF_WAS"]); b.ldrb_reg(0, 0, 25); b.tbnz(0, 4, "mo_zy")      # nothing moved in this tile in the last frame either: its motion is zero already
-    b.veor(29, 29, 29)
+    HALF.emit_unsettled(b, e); b.veor(29, 29, 29)
     b.label("mo_sy"); b.mov(0, 5); b.mov(1, 12); b.mov(2, 14); b.mov(3, 15); b.lsr_imm(9, 6, 2, w=True)
     b.label("mo_sx"); post("ldr", 0, 2); post("ldr", 1, 3); b.vfdiv(2, 30, 0); cmeqz(b, 3, 1); b.vbit(2, 31, 3); post("str", 2, 0); post("str", 29, 1); b.sub_imm(9, 9, 1, w=True); b.cbnz(9, "mo_sx", w=True)
     b.add_reg(5, 5, 13); b.add_reg(12, 12, 13); b.add_imm(14, 14, 256); b.add_imm(15, 15, 256); b.sub_imm(11, 11, 1, w=True); b.cbnz(11, "mo_sy", w=True); b.b("mo_off")
-    b.label("mo_zy"); b.mov(0, 5); b.mov(2, 14); b.mov(3, 15); b.lsr_imm(9, 6, 2, w=True)
-    b.label("mo_zx"); post("ldr", 0, 2); post("ldr", 1, 3); b.vfdiv(2, 30, 0); cmeqz(b, 3, 1); b.vbit(2, 31, 3); post("str", 2, 0); b.sub_imm(9, 9, 1, w=True); b.cbnz(9, "mo_zx", w=True)
-    b.add_reg(5, 5, 13); b.add_imm(14, 14, 256); b.add_imm(15, 15, 256); b.sub_imm(11, 11, 1, w=True); b.cbnz(11, "mo_zy", w=True); b.b("mo_off")
+    b.label("mo_zy"); b.emit(0x6F07E7E0 | 29, "movi v29.2d, #-1"); b.label("mo_zyl"); b.mov(0, 5); b.mov(2, 14); b.mov(3, 15); b.lsr_imm(9, 6, 2, w=True)
+    b.label("mo_zx"); post("ldr", 0, 2); post("ldr", 1, 3); b.vfdiv(2, 30, 0); cmeqz(b, 3, 1); b.vbit(2, 31, 3); post("str", 2, 0); cmltz(b, 1, 1); b.vorr(3, 3, 1); b.vand(29, 29, 3); b.sub_imm(9, 9, 1, w=True); b.cbnz(9, "mo_zx", w=True)
+    b.add_reg(5, 5, 13); b.add_imm(14, 14, 256); b.add_imm(15, 15, 256); b.sub_imm(11, 11, 1, w=True); b.cbnz(11, "mo_zyl", w=True); HALF.emit_calm_quarter(b, e, 29); b.b("mo_off")
     # ---- it moves: camera of this frame -> world -> camera of the last frame, applied to right, up, ahead and the way it went (the four lanes)
     b.label("mo_mv")
     for v, lane in ((0, 0), (1, 1), (2, 2)): b.veor(v, v, v); b.movz(0, 0x3F80, w=True); b.lsl_imm(0, 0, 16, w=True); b.ins_s_w(v, lane, 0)

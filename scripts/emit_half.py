@@ -7,6 +7,9 @@ frame, only textures and light are left out. At the end of a tile the holes take
 depth - so that everything after shading sees a full picture. The temporal resolve then keeps what it has for those pixels and lets the guess in only where its history
 does not fit.
 
+Where nothing has moved or changed for a while and the camera stands still, one run in four is enough: what the others show is in the history already, and it stays as it is until it is their turn. The
+fresh pixels tell when that is no longer true.
+
 In a fast turn motion blur smears the picture over many pixels. A tile in which everything moves with the camera alone, and far enough for QUARTER pixels of blur, leaves
 out every other one of the remaining runs as well. Those get their colour from two rows above and below or from eight pixels left and right, whichever pair agrees better.
 
@@ -15,12 +18,17 @@ every tile swaps, or not, by the way it moved in the last frame, and a group tha
 front of a moving hall). Its colour range also takes in what the
 pixels left and right of a hole have in common: a line one pixel high would be missing from it otherwise.
 """
+import struct
 SP_HALF, SP_SKIP = 400, 404                                                # stack of phase 4: 0 or 2 | colour that is left out in this tile; 1 = the group is a hole
 FRAME = 416
 SLOW = 3 * 16                                                              # up to this speed, 1/16 pixel per frame, no point may be a hole twice in a row
 SLACK, SLACK_S = 16, 32                                                           # how far a hole's history may lie outside of the colours around it: its own colour is not among them; moving, still
 QUARTER = 12                                                               # motion blur over so many pixels hides that only a quarter is shaded
 NEAR_S = 32                                                                # still: how far the last frame of the rows above and below may lie from the guess and yet count
+SETTLE = 48                                                                # so many frames nothing may have moved or changed in a tile before it is down to a quarter
+CALM_S, CALM_N = 48, 16                                                    # something has changed there: a history so far outside of the colours around, 0..255, in so many fresh pixels
+CALM_M, CALM_T = 9, 3                                                      # or 16 x 16 pixels brighter or darker by so much, three colours together, on average over 2^CALM_T frames
+CALM_W = 4                                                                 # share of a fresh pixel there: 1 / 2^CALM_W
 TOL = 12                                                                   # how far rows may differ and still agree, 0..255
 eorlsr = lambda b, d, n, m, s: b.emit(0x4A400000 | m << 16 | s << 10 | n << 5 | d, f"eor w{d}, w{n}, w{m}, lsr #{s}")
 orn = lambda b, d, n, m: b.emit(0x4EE01C00 | m << 16 | n << 5 | d, f"orn v{d}.16b, v{n}.16b, v{m}.16b")
@@ -57,6 +65,20 @@ def emit_quarter(b, e, v):
     b.cmp_imm(6, 64, w=True); b.bcc("ne", "hf_nq"); b.cmp_imm(8, 64, w=True); b.bcc("ne", "hf_nq"); st_ldr(0, e["ST_HALF_SLACK"], w=True); b.cbz(0, "hf_nq", w=True)
     b.ldr_u(0, 31, SP_HALF, w=True); b.cbz(0, "hf_nq", w=True); st_ldr(2, e["ST_TAA_FRAME"], w=True); b.lsr_imm(2, 2, 1, w=True); b.movz(3, 1, w=True); b.and_reg(2, 2, 3, w=True); b.add_reg(0, 0, 2, lsl=6, w=True); b.add_imm(0, 0, 32, w=True); b.str_u(0, 31, SP_HALF, w=True)
     b.label("hf_nq")
+
+
+def emit_calm_quarter(b, e, v):
+    """x25 = tile, w6, w8 = its size: the camera stands still and nothing moved here in the last frame; v(v) = all ones if every pixel shows something at rest. After SETTLE such frames only one run in four is shaded.
+    Its turn comes in an order that shows every run all 16 places the camera jitters to, left and right alternating"""
+    st_ldr = e["st_ldr"]; b.mov_imm64(1, e["OFF_HOLD"]); b.add_reg(1, 19, 1); b.ldrb_reg(2, 1, 25); st_ldr(0, e["ST_HALF_SLACK"], w=True); b.uminv_4s(v, v); b.fmov_w_s(3, v); b.and_reg(0, 0, 3, w=True); b.movz(3, SETTLE, w=True); b.cmp_imm(0, 0, w=True); b.csel(2, 3, 2, 0, w=True); b.veor(v, v, v)
+    b.cbz(2, "hf_cq", w=True); b.sub_imm(2, 2, 1, w=True); b.strb_reg(2, 1, 25); b.mov_imm64(1, e["OFF_CALM"]); b.add_reg(1, 19, 1); b.add_reg(1, 1, 25, lsl=6); b.stp_q(29, 29, 1, 0); b.stp_q(29, 29, 1, 32); b.b("hf_ncq"); b.label("hf_cq")
+    b.cmp_imm(6, 64, w=True); b.bcc("ne", "hf_ncq"); b.cmp_imm(8, 4, w=True); b.bcc("lo", "hf_ncq")
+    b.ldr_u(0, 31, SP_HALF, w=True); b.cbz(0, "hf_ncq", w=True); st_ldr(2, e["ST_TAA_FRAME"], w=True); eorlsr(b, 3, 2, 2, 2); eorlsr(b, 2, 3, 2, 4); b.lsr_imm(2, 2, 1, w=True); b.movz(3, 1, w=True); b.and_reg(2, 2, 3, w=True); b.add_reg(0, 0, 2, lsl=6, w=True); b.add_imm(0, 0, 32, w=True); b.str_u(0, 31, SP_HALF, w=True)
+    b.label("hf_ncq")
+
+
+def emit_unsettled(b, e):
+    b.mov_imm64(1, e["OFF_HOLD"]); b.add_reg(1, 19, 1); b.movz(2, SETTLE, w=True); b.strb_reg(2, 1, 25)
 
 
 def third_run(b, d, y, now, t, u):
@@ -118,7 +140,7 @@ def emit_fill(b, e, P):
     # a quarter: first the runs left out on top. Two rows above and below there are shaded pixels, eight to the left and right as well; the pair that agrees better is right. Then the others follow like in any tile
     b.emit(0x4F00E420 | 19, "movi v19.16b, #1")
     b.label("hf_qy"); third_run(b, 14, 7, 0, 15, 12); b.lsl_imm(14, 14, 4, w=True)
-    b.sub_reg(8, 3, 13, lsl=1); b.add_reg(9, 3, 13, lsl=1); b.sub_reg(11, 4, 13, lsl=1); b.add_reg(12, 4, 13, lsl=1); b.cmp_imm(7, 2, w=True); b.csel(8, 9, 8, 3); b.csel(11, 12, 11, 3); b.cmp_imm(7, 62, w=True); b.csel(9, 8, 9, 2); b.csel(12, 11, 12, 2)
+    b.sub_reg(8, 3, 13, lsl=1); b.add_reg(9, 3, 13, lsl=1); b.sub_reg(11, 4, 13, lsl=1); b.add_reg(12, 4, 13, lsl=1); b.cmp_imm(7, 2, w=True); b.csel(8, 9, 8, 3); b.csel(11, 12, 11, 3); b.add_imm(10, 7, 2, w=True); b.cmp_reg(10, 5, w=True); b.csel(9, 8, 9, 2); b.csel(12, 11, 12, 2)
     for k in range(4):
         b.ldr_q_reg(3, 4, 14); b.vfmul(6, 3, 30)
         for g, err in ((20, 21), (22, 23)):                                  # guess, how far its two sources are apart
@@ -133,9 +155,9 @@ def emit_fill(b, e, P):
             b.vfcmge(7, 7, 4); b.vfcmge(16, 16, 5); b.vurhadd_16b(g, 1, 2); b.vbif(g, 2, 7); b.vbif(g, 1, 16)
             b.veor(err, err, err); b.vuabd_16b(17, 1, 2); b.vudot_4s(err, 17, 19); b.vand(7, 7, 16); orn(b, err, err, 7)
         b.vcmhi_4s(21, 21, 23); b.vbit(20, 22, 21); b.str_q_reg(20, 3, 14); b.add_imm(14, 14, 64, w=True)
-    b.mul(10, 7, 13); b.add_reg(10, 16, 10)
+    b.ldr_u(10, 31, e["SP_MAX_VEL"], w=True); b.cbz(10, "hf_qc", w=True); b.mul(10, 7, 13); b.add_reg(10, 16, 10)
     for k in range(8): b.ldp_q(1, 2, 10, 32 * k); b.vbic(1, 1, 28); b.vbic(2, 2, 28); b.stp_q(1, 2, 10, 32 * k)
-    b.add_reg(3, 3, 13); b.add_reg(4, 4, 13); b.add_imm(7, 7, 1, w=True); b.cmp_imm(7, 64, w=True); b.bcc("lo", "hf_qy"); b.movz(7, 0, w=True); b.movz(10, 0, w=True)      # and no hole may use its guess like a shaded pixel
+    b.label("hf_qc"); b.add_reg(3, 3, 13); b.add_reg(4, 4, 13); b.add_imm(7, 7, 1, w=True); b.cmp_reg(7, 5, w=True); b.bcc("lo", "hf_qy"); b.movz(7, 0, w=True); b.movz(10, 0, w=True)      # and no hole may use its guess like a shaded pixel
     b.label("hf_y"); b.sub_reg(8, 1, 13); b.add_reg(9, 1, 13); b.sub_reg(11, 2, 13); b.add_reg(12, 2, 13)
     b.cmp_imm(7, 0, w=True); b.csel(8, 9, 8, 0); b.csel(11, 12, 11, 0); b.add_imm(7, 7, 1, w=True); b.cmp_reg(7, 5, w=True); b.csel(9, 8, 9, 0); b.csel(12, 11, 12, 0)       # rows of the tile only
     b.eor_reg(14, 0, 7, w=True); b.movz(15, 1, w=True); b.and_reg(14, 14, 15, w=True); b.lsl_imm(14, 14, 4, w=True)                                                         # (w7 is y + 1 by now)
@@ -159,7 +181,7 @@ def emit_fill(b, e, P):
     b.label("hf_nv"); b.add_imm(14, 14, 32, w=True); b.b("hf_x")
     b.label("hf_ny"); b.add_reg(1, 1, 13); b.add_reg(2, 2, 13); b.add_reg(16, 16, 13); b.cmp_reg(7, 5, w=True); b.bcc("lo", "hf_y")
     b.ldr_u(0, 31, e["SP_MAX_VEL"], w=True); b.cbz(0, "hf_calm", w=True); b.mul(3, 28, 13); b.add_reg(3, 3, 26, lsl=2); emit_vote(b, e); b.b("hf_none")
-    b.label("hf_calm"); st_ldr(1, e["ST_HALF_NOW"]); b.ldrb_reg(0, 1, 25); b.add_imm(0, 0, 16, w=True); b.strb_reg(0, 1, 25)               # bit 4: nothing in the tile moves
+    b.label("hf_calm"); st_ldr(1, e["ST_HALF_NOW"]); b.ldr_u(0, 31, SP_HALF, w=True); b.add_imm(0, 0, 16, w=True); b.strb_reg(0, 1, 25)               # bit 4: nothing in the tile moves
     b.label("hf_none")
 
 
@@ -173,6 +195,33 @@ def emit_lazy(b, e, skip):
 
 
 # ---- temporal resolve
+def emit_calm(b, e, P):
+    """w10 = tile in which nothing moved, w26, w28 = its corner, x20 = colours, x24, x25 = history to read, to write, w12 = rows, w13 = stride, w15 = height. If only a quarter is shaded, the rest keeps its history as it is. The fresh pixels
+    also tell if something has changed, a shadow or a bullet mark: then the tile goes back to half for a while"""
+    st_ldr = e["st_ldr"]; st_ldr(1, e["ST_HALF_NOW"]); b.ldrb_reg(6, 1, 10); b.tbz(6, 5, "hf_nc"); b.mov_imm64(5, e["OFF_HOLD"]); b.add_reg(5, 19, 5); b.add_reg(5, 5, 10); b.stp_pre(23, 24, 31, -16); b.mov_imm64(23, e["OFF_CALM"]); b.add_reg(23, 19, 23); b.add_reg(23, 23, 10, lsl=6)
+    b.veor(30, 30, 30); b.veor(22, 22, 22); [b.veor(v, v, v) for v in range(16, 20)]; b.emit(0x4F00E420 | 20, "movi v20.16b, #1"); b.emit(0x6F07E7E0 | 21, "movi v21.2d, #-1"); b.emit(0x4F00E400 | (CALM_S >> 5) << 16 | (CALM_S & 31) << 5 | 29, "movi v29.16b"); b.movz(7, 0, w=True); W = (1 << CALM_W) - 1; b.movz(0, (64 * CALM_M) << CALM_T, w=True); b.dup_4s(31, 0); usdot = lambda d, n, m: b.emit(0x4E809C00 | m << 16 | n << 5 | d, f"usdot v{d}.4s, v{n}.16b, v{m}.16b"); b.emit(0x4F00E400 | W << 5 | 26, f"movi v26.16b, #{W}"); st_ldr(4, e["ST_TAA_FRAME"], w=True); b.lsr_imm(4, 4, 2, w=True); b.movz(0, 7, w=True); b.mul(4, 4, 0, w=True)
+    b.adr(0, "hf_dith"); b.ldp_q(24, 25, 0, 0); b.emit(0x4F008400 | W << 5 | 23, f"movi v23.8h, #{W}")
+    b.label("hf_cy"); b.add_reg(0, 7, 7, lsl=2, w=True); b.add_reg(0, 0, 4, w=True); b.dup_8h(28, 0)      # the history has eight bits: what the blend rounds off would never arrive. So it rounds at another place each time
+    for d, t in ((27, 24), (28, 25)): b.vadd_8h(d, 28, t); b.vand(d, d, 23)
+    b.add_reg(8, 28, 7, w=True); b.mul(16, 8, 13); b.add_reg(16, 16, 26, lsl=2)
+    b.cmp_imm(8, 0, w=True); b.sub_reg(10, 16, 13); b.csel(10, 16, 10, 0); b.add_imm(0, 8, 1, w=True); b.cmp_reg(0, 15, w=True); b.add_reg(29, 16, 13); b.csel(29, 16, 29, 2)
+    b.add_reg(1, 24, 16); b.add_reg(2, P, 16); b.add_reg(3, 25, 16)
+    for k in range(4): b.ldp_q(0, 1, 1, 64 * k); b.ldp_q(2, 3, 1, 64 * k + 32); b.stp_q(0, 1, 2, 64 * k); b.stp_q(2, 3, 2, 64 * k + 32); b.stp_q(0, 1, 3, 64 * k); b.stp_q(2, 3, 3, 64 * k + 32)
+    third_run(b, 0, 7, 6, 8, 9); b.movz(8, 2, w=True); b.eor_reg(0, 0, 8, w=True); b.lsl_imm(0, 0, 4, w=True)      # the one that is shaded
+    for x in (1, 2, 3, 16, 10, 29): b.add_reg(x, x, 0)
+    for x in (16, 10, 29): b.add_reg(x, x, 20)
+    for k in range(4):
+        o = 64 * k; b.ldr_q(0, 16, o); b.vorr(10, 0, 0); b.vorr(11, 0, 0)
+        for v, (r, d) in enumerate(((16, -4), (16, 4), (10, -4), (10, 0), (10, 4), (29, -4), (29, 0), (29, 4)), 1): b.ldur_q(v, r, o + d); b.vumin_b(10, 10, v); b.vumax_b(11, 11, v)
+        b._v3(0x6E202C00, "uqsub.16b", 10, 10, 29); b._v3(0x6E200C00, "uqadd.16b", 11, 11, 29); b.ldr_q(9, 1, o); usdot(16 + k, 0, 20); usdot(16 + k, 9, 21); b.vumax_b(12, 9, 10); b.vumin_b(12, 12, 11); b.vuabd_16b(13, 9, 12); b.vcmtst_4s(13, 13, 13); b.vsub_4s(30, 30, 13)
+        b.emit(0x2E20C000 | 26 << 16 | 9 << 5 | 14, "umull v14.8h, v9.8b, v26.8b"); b.emit(0x6E20C000 | 26 << 16 | 9 << 5 | 15, "umull2 v15.8h, v9.16b, v26.16b"); b.emit(0x2E201000 | 0 << 16 | 14 << 5 | 14, "uaddw v14.8h, v14.8h, v0.8b"); b.emit(0x6E201000 | 0 << 16 | 15 << 5 | 15, "uaddw2 v15.8h, v15.8h, v0.16b")
+        b.vadd_8h(14, 14, 27); b.vadd_8h(15, 15, 28); b.emit(0x0F008400 | (16 - CALM_W) << 16 | 14 << 5 | 14, f"shrn v14.8b, v14.8h, #{CALM_W}"); b.emit(0x4F008400 | (16 - CALM_W) << 16 | 15 << 5 | 14, f"shrn2 v14.16b, v15.8h, #{CALM_W}"); b.str_q(14, 2, o); b.str_q(14, 3, o)
+    b.add_imm(7, 7, 1, w=True); b.movz(0, 15, w=True); b.emit(0x6A00001F | 0 << 16 | 7 << 5, "tst w7, w0"); b.bcc("ne", "hf_cr")                    # 16 x 16 pixels: brighter or darker as a whole? The jitter cancels out in the sum, a soft shadow or a reflection that wanders does not
+    addp = lambda d, n, m: b.emit(0x4EA0BC00 | m << 16 | n << 5 | d, f"addp v{d}.4s, v{n}.4s, v{m}.4s"); addp(16, 16, 17); addp(18, 18, 19); addp(16, 16, 18); b.sub_imm(0, 7, 1, w=True); b.lsr_imm(0, 0, 4, w=True); b.add_reg(0, 23, 0, lsl=4); b.ldr_q(17, 0, 0); b.emit(0x4F200400 | (32 - CALM_T) << 16 | 17 << 5 | 18, f"sshr v18.4s, v17.4s, #{CALM_T}"); b.vsub_4s(17, 17, 18); b.vadd_4s(17, 17, 16); b.str_q(17, 0, 0); b.vabs_4s(16, 17); b.vcmhi_4s(16, 16, 31); b.vorr(22, 22, 16); [b.veor(v, v, v) for v in range(16, 20)]; b.label("hf_cr")
+    b.cmp_reg(7, 12, w=True); b.bcc("lo", "hf_cy")
+    b.addv_4s(30, 30); b.fmov_w_s(0, 30); b.ldp_post(23, 24, 31, 16); b.umaxv_4s(22, 22); b.fmov_w_s(1, 22); b.cmp_imm(1, 0, w=True); b.movz(1, CALM_N, w=True); b.csel(0, 0, 1, 0, w=True); b.cmp_imm(0, CALM_N, w=True); b.bcc("lo", "p5_tile_done"); b.movz(0, SETTLE, w=True); b.strb_u(0, 5, 0); b.b("p5_tile_done"); b.align(16); b.label("hf_dith"); b.data(struct.pack("<16H", *[i * 11 & 15 for i in range(4) for _ in range(4)]), "rounding of four pixels"); b.label("hf_nc")
+
+
 def emit_static_row(b, e):
     """w8 = y, w26, w28 = corner of the tile -> v20, v21: all ones where the first / second four of eight pixels are holes in this row, v28 = ST_HALF_SLACK"""
     st_ldr = e["st_ldr"]; b.lsr_imm(0, 28, 6, w=True); st_ldr(1, e["ST_TILES_X"], w=True); b.mul(0, 0, 1, w=True); b.lsr_imm(1, 26, 6, w=True); b.add_reg(0, 0, 1, w=True); st_ldr(1, e["ST_HALF_WAS"]); b.ldrb_reg(3, 1, 0); st_ldr(1, e["ST_HALF_NOW"]); b.ldrb_reg(0, 1, 0)

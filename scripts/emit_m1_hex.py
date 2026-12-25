@@ -590,6 +590,8 @@ OFF_SKEL_FILE   = 0x0DC00000  #   4 MiB raw loaded .skl ("NSKL") binary skeletal
 OFF_TRI_SETUP   = 0x0E000000  #  32 MiB 64B-aligned per-triangle setup cache lines (524k tris!)
 OFF_WPOOL       = 0x10000000  #  18 * 64 KiB = 1.125 MiB per-worker L1d tile_z + tile_vbuf + tri_cache + stack!
 OFF_HALF        = 0x0D994000  #   2 x 4 KiB u8[4096] per tile: 0, or 2 | colour of the checkerboard left out in this and in the last frame
+OFF_HOLD        = 0x0D996000  #   4 KiB u8[4096] per tile: frames until it may be shaded at a quarter while the camera stands still
+OFF_CALM        = 0x0D997000  # 256 KiB s32[4096][4][4] per 16 x 16 pixels of a tile that stands still: how much brighter or darker its fresh pixels are than its history, over some frames
 OFF_TRICACHE    = 0x10120000  # 18 * 32 KiB per worker: 64 slots of 512 B, what shading needs to know about a triangle (Oryon; N1X keeps 16 slots in the pool)
 OFF_SM_BINS     = 0x10200000  #  16 MiB u32[SM_BANDS][1 << SM_CAP] per-band shadow triangle lists
 OFF_LIGHTS      = 0x11300000  #   4 KiB 20 x 64B Point/Spot Light structs, +1280: 5 x 192B SoA groups, +2240: has_spot (L1d hot!)
@@ -8565,6 +8567,7 @@ b.add_reg(4, 4, 13); b.add_imm(7, 7, 1, w=True); b.b("p5_cp_y")
 b.label("p5_chk_stat")
 b.mov_imm64(0, OFF_TILE_MAXVEL); b.add_reg(0, 19, 0); b.add_reg(0, 0, 10, lsl=2)
 b.ldr_u(0, 0, 0, w=True); b.cbnz(0, "p5_resolve")
+if not IS_N1X: HALF.emit_calm(b, globals(), _R_P5)
 
 # === 8-PIXEL STATIC-TILE FAST TAA (0 ST_VEL_PTR reads, 7.5 loads/8px, STNP Q history!) ===
 if IS_N1X:

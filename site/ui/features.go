@@ -60,6 +60,7 @@ var featureGroups = []featureGroup{
 		"Edge anti-aliasing in moving parts of the picture (range, Oryon)",
 		"Half of the picture shaded per frame, the other half from history (range, Oryon; off with --no-half)",
 		"A quarter of the picture shaded where motion blur hides the rest (range, Oryon)",
+		"A quarter of the picture shaded where nothing moves or changes (range, Oryon)",
 		"Temporal upscaling from a smaller frame (--upscale 1.35 to 3, off by default)",
 	}},
 	{"Post effects", []string{
