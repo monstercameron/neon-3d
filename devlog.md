@@ -2182,3 +2182,20 @@ Nothing in the engine changed here. Both are written down so that nobody builds 
 - Whole frame at 720p and 120 Hz `+0.2 %` still, `+0.4 %` slow turn; at 1080p and 60 Hz `-0.6` and `+0.5 %`. Same pictures. Dropped.
 
 **Calculated, not built:** the brightness plane of the temporal filter is worked out twice along tile edges (about 1 %), a slope in the fog march could be carried along instead of computed (about 0.4 %), and colour grading is already 16 pixels wide and waits for memory at 4K (0.7 % at best). All under the 2 % that a change has to promise.
+
+## 78. N1X Wave 13: Porting Sections 73, 75 & 76 to Windows 11 ARM64 + 4K Video & `/zerolang` Page
+
+Ported all three OS-agnostic Oryon improvements from Sections 73 (`emit_texture.py` row-ahead `below` prefetch), 75 (`emit_m1_hex.py` deterministic cut-triangle IDs and tile-list block sorting), and 76 (`emit_floor.py` half-ray chequered wet floor + early-exit secant while keeping N1X's hardware SVE2 `LD1W` gathers) to `--target n1x`. Section 74 (`cloth_rest`) remains Linux-only because it wakes workers via Linux `SYS_futex`, whereas Windows VSync idle sits in `emit_win32_pe.py`.
+
+| Interleaved ABBA on NVIDIA RTX Spark N1X (`-j 20 --fx-ultra`) | Wave 12 Base | Wave 13 Port | Delta | Pairs Won |
+| :--- | :---: | :---: | :---: | :---: |
+| Rebuilt Range `1280×720` still (3 ABBA rounds) | `7.88 ms` (`126 FPS`) | **`7.85 ms` (`127 FPS`)** | `-0.4 %` | 4 / 6 |
+| Rebuilt Range `1920×1080` still (3 ABBA rounds) | `9.79 ms` (`102 FPS`) | **`9.58 ms` (`104 FPS`)** | **`-2.2 %`** | **6 / 6** |
+| Rebuilt Range `1920×1080` slow turn `--cam-spin 2.0` (2 ABBA) | `9.63 ms` (`103 FPS`) | **`9.31 ms` (`107 FPS`)** | **`-3.3 %`** | **4 / 4** |
+| Rebuilt Range `3840×2160` 4K UHD still (2 ABBA rounds) | `25.53 ms` (`39 FPS`) | **`24.99 ms` (`40 FPS`)** | **`-2.1 %`** | **4 / 4** |
+
+- **Determinism & Purity (`build/neon3d_n1x.exe`):** Shoothouse `1280×720 --fx-ultra --ppm` matches bit-for-bit across `-j 1` and two consecutive `-j 20` runs (**`CRC32C=0xf4ccd365`** × 3); **`0`** writes to Windows's reserved `x18` TEB register across both `neon3d_n1x.hex` and `neon3d_n1x_pe.hex`.
+- **Secondary Scenes & Physics (all `exit=0`, `-j 20 --fx-ultra`):** Ferrari 458 **`185 FPS`** 720p (`5.38 ms`) / **`52 FPS`** 4K (`19.01 ms`), Soldier `--anim` **`470 FPS`** (`2.12 ms`), Camaro Fleet 10 **`367 FPS`** (`2.72 ms`), Lua JIT + Jolt Physics `--phys-sim 2.0 --ppm` **`1700 PTS x10`** (`CRC32C=0x31cb2871`).
+- **Binary Sizes:** Oryon Linux ELF64 `215,976 B` (`210.9 KiB`, **`0`-byte diff** vs `9125664`), N1X Linux `.hex` `218,936 B` (`213.8 KiB`), N1X Windows 11 ARM64 Pure-PE `build/neon3d_n1x.exe` **`237,056 B` (`231.5 KiB`)**.
+- **Showcase & GH Pages:** Featured the 4K YouTube showcase (`https://youtu.be/Lf5R0FY-6zA`) front and center on the Home Page (`site/ui/app.go`) and `README.md`, and added a dedicated **`#/zerolang`** page (`site/ui/zerolang_page.go`) documenting `vercel-labs/zerolang` as the inspiration and toolchain behind NEON-3D.
+

@@ -25,6 +25,10 @@ var (
 	figureStyle  = sheet("display: grid; gap: var(--fw-space-xs); margin: 0")
 	heroImgStyle = sheet("display: block; width: 100%; height: auto; border: var(--fw-line-subtle); border-radius: var(--fw-radius-md); box-shadow: var(--fw-shadow-md)")
 
+	videoCardStyle   = sheet("display: grid; gap: var(--fw-space-md); padding: var(--fw-space-lg); background: var(--fw-surface-elev); border: var(--fw-line-subtle); border-radius: var(--fw-radius-md); box-shadow: var(--fw-shadow-md)")
+	videoFrameStyle  = sheet("position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border: var(--fw-line-subtle); border-radius: var(--fw-radius-sm); background: var(--fw-surface)")
+	videoIframeStyle = sheet("display: block; width: 100%; height: 100%; border: 0")
+
 	dagDetailBarStyle = sheet("display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--fw-size-col-widget)), 1fr)); gap: var(--fw-space-lg); padding: var(--fw-space-md); background: var(--fw-surface-elev); border: var(--fw-line-subtle); border-radius: var(--fw-radius-md)")
 	dagDetailStyle    = sheet("display: grid; align-content: start; gap: var(--fw-space-md); min-width: 0")
 	dagLabelStyle     = sheet("margin: 0; font-size: var(--fw-text-sm); color: var(--fw-muted)")
@@ -50,8 +54,9 @@ func newBundle() *i18n.Bundle {
 	return b
 }
 
-// NewApp constructs the 7-page GoWebFrameWerks + GoWebFrameWidgets report:
-//   - /             Thesis, Live Flamegraph, C vs Bare-Metal Evidence, Precedence DAG & Gallery
+// NewApp constructs the 8-page GoWebFrameWerks + GoWebFrameWidgets report:
+//   - /             Thesis, 4K Video Showcase, Live Flamegraph, C vs Bare-Metal Evidence, Precedence DAG & Gallery
+//   - /zerolang     vercel-labs/zerolang: The Inspiration, Toolchain & Proof Receipts Behind NEON-3D
 //   - /journey      Research Journey & Devlog: "We Built 10 Clever Optimizations and Threw Out 7"
 //   - /uarch        Qualcomm Oryon 18-Core CPU Microarchitecture & PMU ISA Exploration
 //   - /n1x          NVIDIA RTX Spark N1X 20-Core CPU uArch, Flamegraph & ISA Matrix
@@ -61,6 +66,7 @@ func newBundle() *i18n.Bundle {
 func NewApp(opts ...router.MuxOption) *app.App {
 	mux := router.New(opts...)
 	mux.HandleIndex(reportPage)
+	mux.Handle("/zerolang", zerolangPage)
 	mux.Handle("/journey", journeyPage)
 	mux.Handle("/devlog", journeyPage)
 	mux.Handle("/uarch", uarchPage)
@@ -115,6 +121,7 @@ func pageShell(ctx context.Context, _ *router.Context, activePage, pageTitle str
 			Mark:       brandMark,
 			Links: []widgets.NavLink{
 				{ID: "nav-home", Label: kit.Lit("Thesis & Proof"), Href: "/", Current: isPage("home")},
+				{ID: "nav-zero", Label: kit.Lit("zerolang"), Href: "/zerolang", Current: isPage("zerolang")},
 				{ID: "nav-cloth", Label: kit.Lit("Cloth"), Href: "/cloth", Current: isPage("cloth")},
 				{ID: "nav-journey", Label: kit.Lit("Journey"), Href: "/journey", Current: isPage("journey")},
 				{ID: "nav-uarch", Label: kit.Lit("Oryon uArch"), Href: "/uarch", Current: isPage("uarch")},
@@ -153,6 +160,7 @@ func reportPage(ctx context.Context, rc *router.Context) h.Node {
 				Gap: widgets.GapNone,
 				Items: []func(context.Context) h.Node{
 					heroSection,
+					videoShowcaseSection,
 					statsStripSection,
 					featureSection,
 					func(ctx context.Context) h.Node {
@@ -185,7 +193,7 @@ func heroSection(ctx context.Context) h.Node {
 		widgets.Hero(ctx, widgets.HeroOpts{
 			Layout: widgets.HeroVisualEnd,
 			Title:  kit.Lit("Are We Ready to Ditch Programming Languages?"),
-			Lead:   kit.Lit("NEON-3D is a 215,976-byte (210.9 KiB) Linux AArch64 ELF64 & 235,520-byte (230.0 KiB) Windows 11 ARM64 PE32+ AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, live neural cloth, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, zero CRT, and zero GPU on BOTH Linux and Windows."),
+			Lead:   kit.Lit("NEON-3D is a 215,976-byte (210.9 KiB) Linux AArch64 ELF64 & 237,056-byte (231.5 KiB) Windows 11 ARM64 PE32+ AAA 3D engine — PBR, TAA, GTAO, Bloom, CAS, Jolt physics, skeletal skinning, live neural cloth, 16-voice audio mixer, and a 24-register Lua JIT — that rebuilds byte for byte from source with zero C compiler, zero linker, zero libc, zero CRT, and zero GPU on BOTH Linux and Windows."),
 			Copy: func(ctx context.Context) h.Node {
 				return widgets.Stack(ctx, widgets.StackOpts{
 					Row:  true,
@@ -211,13 +219,13 @@ func heroSection(ctx context.Context) h.Node {
 					Gap:  widgets.GapSM,
 					Items: []func(context.Context) h.Node{
 						func(ctx context.Context) h.Node {
-							return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{ID: "go-journey"}, Label: kit.Lit("Research Journey"), Href: "/journey", Variant: kit.Primary})
+							return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{ID: "go-video"}, Label: kit.Lit("Watch 4K Video ↗"), Href: "https://youtu.be/Lf5R0FY-6zA", Variant: kit.Primary})
 						},
 						func(ctx context.Context) h.Node {
-							return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{ID: "go-arch"}, Label: kit.Lit("Engine uArch"), Href: "/architecture", Variant: kit.Outline})
+							return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{ID: "go-zerolang"}, Label: kit.Lit("Why zerolang?"), Href: "/zerolang", Variant: kit.Outline})
 						},
 						func(ctx context.Context) h.Node {
-							return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{ID: "ext-zerolang"}, Label: kit.Lit("zerolang ↗"), Href: "https://github.com/vercel-labs/zerolang", Variant: kit.Outline})
+							return kit.Button(ctx, kit.ButtonOpts{Common: kit.Common{ID: "go-journey"}, Label: kit.Lit("Research Journey"), Href: "/journey", Variant: kit.Outline})
 						},
 					},
 				})
@@ -235,6 +243,69 @@ func heroSection(ctx context.Context) h.Node {
 					h.Figcaption(mutedNoteStyle.Sheet(), h.T("1920x1080 --fx-ultra, rendered live by the CPU on Qualcomm Oryon.")),
 					tileField(5),
 				)
+			},
+		}),
+	)
+}
+
+func videoShowcaseSection(ctx context.Context) h.Node {
+	return h.Section(
+		h.ID("showcase"),
+		sectionPadStyle.Sheet(),
+		widgets.Stack(ctx, widgets.StackOpts{
+			Gap: widgets.GapLG,
+			Items: []func(context.Context) h.Node{
+				func(ctx context.Context) h.Node {
+					return widgets.PageHeader(ctx, widgets.PageHeaderOpts{
+						Eyebrow:      kit.Lit("4K UHD Engine Walkthrough · Live CPU Proof"),
+						Title:        kit.Lit("Watch NEON-3D Run Live — Zero GPU, Zero Compiler, 20 Cores on Task Manager"),
+						Lead:         kit.Lit("Five minutes inside the 33-meter shoothouse: real Windows 11 Task Manager 20-core capture, Qualcomm Oryon vs. NVIDIA N1X silicon die breakdowns, NEON/SVE2/SME trade-offs, neural cloth physics, exotic ISA benchmarks, and moon-gravity blasts."),
+						HeadingLevel: 2,
+						Actions: []widgets.Action{
+							{ID: "vid-youtube", Label: kit.Lit("Open 4K Video on YouTube ↗"), Href: "https://youtu.be/Lf5R0FY-6zA", Variant: kit.Primary},
+							{ID: "vid-zerolang", Label: kit.Lit("Explore zerolang Inspiration"), Href: "/zerolang", Variant: kit.Outline},
+						},
+					})
+				},
+				func(ctx context.Context) h.Node {
+					return h.Div(
+						videoCardStyle.Sheet(),
+						h.Div(
+							videoFrameStyle.Sheet(),
+							h.Elem("iframe",
+								videoIframeStyle.Sheet(),
+								h.Attr("src", "https://www.youtube-nocookie.com/embed/Lf5R0FY-6zA?rel=0"),
+								h.Attr("title", "NEON-3D — Zero-GPU Bare-Metal 3D Engine 4K Showcase"),
+								h.Attr("allow", "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"),
+								h.Attr("allowfullscreen", ""),
+								h.Attr("referrerpolicy", "strict-origin-when-cross-origin"),
+								h.Attr("loading", "lazy"),
+							),
+						),
+						widgets.Stack(ctx, widgets.StackOpts{
+							Row:  true,
+							Wrap: true,
+							Gap:  widgets.GapXS,
+							Items: []func(context.Context) h.Node{
+								func(ctx context.Context) h.Node {
+									return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("0:00 Zero-GPU Thesis"), Tone: widgets.ToneInfo})
+								},
+								func(ctx context.Context) h.Node {
+									return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("1:10 Live 20-Core Task Manager"), Tone: widgets.ToneSuccess})
+								},
+								func(ctx context.Context) h.Node {
+									return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("1:56 Oryon vs N1X Silicon"), Tone: widgets.ToneInfo})
+								},
+								func(ctx context.Context) h.Node {
+									return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("3:00 Neural Cloth & Exotic ISA"), Tone: widgets.ToneInfo})
+								},
+								func(ctx context.Context) h.Node {
+									return widgets.Badge(ctx, widgets.BadgeOpts{Label: kit.Lit("4:05 Moon Gravity Blast"), Tone: widgets.ToneWarning})
+								},
+							},
+						}),
+					)
+				},
 			},
 		}),
 	)
@@ -704,6 +775,11 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 		h.Nav(
 			deepDiveGridStyle.Sheet(),
 			h.Aria("label", "Dedicated technical deep-dive pages"),
+			deepDiveCard(ctx, "zerolang", widgets.CardOpts{
+				Eyebrow: kit.Lit("Origin & toolchain"),
+				Title:   kit.Lit("Why zerolang?"),
+				Text:    kit.Lit("How vercel-labs/zerolang inspired NEON-3D, Day-1 222 B & 112.9 GB/s proofs, and our honest zero prove receipt ledger."),
+			}),
 			deepDiveCard(ctx, "cloth", widgets.CardOpts{
 				Eyebrow: kit.Lit("Physics on the CPU"),
 				Title:   kit.Lit("Neural Cloth Banners"),
@@ -727,7 +803,7 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 			deepDiveCard(ctx, "windowing", widgets.CardOpts{
 				Eyebrow: kit.Lit("OS hooks and audio"),
 				Title:   kit.Lit("Hyprland vs Win32"),
-				Text:    kit.Lit("Zero-libc Wayland IPC vs standalone 230.0 KiB pure-.hex Win32 PE32+ runtime (zero C/Clang), x18 TEB trampoline, and Windows waveOut audio."),
+				Text:    kit.Lit("Zero-libc Wayland IPC vs standalone 231.5 KiB pure-.hex Win32 PE32+ runtime (zero C/Clang), x18 TEB trampoline, and Windows waveOut audio."),
 			}),
 			deepDiveCard(ctx, "architecture", widgets.CardOpts{
 				Eyebrow: kit.Lit("Engine blueprints"),
@@ -834,7 +910,7 @@ func warStoriesSection(ctx context.Context) h.Node {
 
 func reproSection(ctx context.Context) h.Node {
 	cmds := strings.Join([]string{
-		"# 1. Rebuild Oryon .hex + Linux ELF64 (215,976 B), N1X .hex (217,784 B) & pure-.hex Windows PE32+ (235,520 B)",
+		"# 1. Rebuild Oryon .hex + Linux ELF64 (215,976 B), N1X .hex (218,936 B) & pure-.hex Windows PE32+ (237,056 B)",
 		"python3 scripts/emit_m1_hex.py --target oryon   # writes src/aarch64/neon3d_m1_obj.hex + build/neon3d_m1_obj",
 		"python3 scripts/emit_m1_hex.py --target n1x     # writes src/aarch64/neon3d_n1x.hex",
 		"python3 scripts/emit_win32_pe.py                # writes src/aarch64/neon3d_n1x_pe.hex + build/neon3d_n1x.exe (zero C!)",
@@ -869,11 +945,11 @@ func reproSection(ctx context.Context) h.Node {
 func footerSection(ctx context.Context) h.Node {
 	return widgets.Footer(ctx, widgets.FooterOpts{
 		Label: kit.Lit("NEON-3D Project Metadata"),
-		Note:  kit.Lit("Both Linux ELF64 (215,976 B) and Windows 11 ARM64 PE32+ (235,520 B) rebuild byte for byte from source with zero C compiler, zero assembler, and zero linker (3 leaf-kernel SMT-LIB2 VCs emitted via zero prove with solver: none, checked by zero verify-leaf + oracle tests; MIT code license, see ASSETS_LICENSES.md for third-party models/audio). Note: this interactive Go/Wasm report site itself is ~4.6 MiB gzipped — completely separate from the 208.2–230.0 KiB engine."),
+		Note:  kit.Lit("Both Linux ELF64 (215,976 B) and Windows 11 ARM64 PE32+ (237,056 B) rebuild byte for byte from source with zero C compiler, zero assembler, and zero linker (3 leaf-kernel SMT-LIB2 VCs emitted via zero prove with solver: none, checked by zero verify-leaf + oracle tests; MIT code license, see ASSETS_LICENSES.md for third-party models/audio). Note: this interactive Go/Wasm report site itself is ~4.6 MiB gzipped — completely separate from the 210.9–231.5 KiB engine."),
 		Cells: []widgets.FooterCell{
 			{
 				Label: kit.Lit("Pure-.hex binaries"),
-				Value: kit.Lit("215,976 B Linux ELF64 · 235,520 B Win64 PE32+"),
+				Value: kit.Lit("215,976 B Linux ELF64 · 237,056 B Win64 PE32+"),
 				Wide:  true,
 			},
 			{
@@ -889,6 +965,7 @@ func footerSection(ctx context.Context) h.Node {
 				Label: kit.Lit("Pages"),
 				Links: []widgets.FooterLink{
 					{Label: kit.Lit("Thesis & Proof"), Href: "/"},
+					{Label: kit.Lit("zerolang Inspiration"), Href: "/zerolang"},
 					{Label: kit.Lit("Research Journey"), Href: "/journey"},
 					{Label: kit.Lit("Oryon 18-Core uArch"), Href: "/uarch"},
 					{Label: kit.Lit("N1X 20-Core uArch"), Href: "/n1x"},

@@ -100,7 +100,7 @@ def emit_fetch(b, e):
     b.dup_4s_el(3, 0, 1); b.dup_4s_el(4, 1, 1); b.vtrn1_2d(3, 3, 4)                                                              # u u v v
     tc_q(2, T["TC_G"]); b.add_imm(1, 24, T["TC_G"] + 16); b.ldr_d(4, 1); b.vtrn1_2d(4, 4, 4)  # screen gradients of u/z, v/z; 1/z
     b.vfmls(2, 3, 4); b.vfmul_el(2, 2, 19, 1)                                                                                    # du/dx du/dy dv/dx dv/dy, texels of the 8192 level
-    if not e["IS_N1X"]: b.vtrn2_4s(3, 2, 2); b.vuzp1_4s(3, 3, 3); b.add_imm(1, 24, TC_BELOW); b.str_d(3, 1)                     # du/dy dv/dy
+    b.vtrn2_4s(3, 2, 2); b.vuzp1_4s(3, 3, 3); b.add_imm(1, 24, TC_BELOW); b.str_d(3, 1)                                          # du/dy dv/dy
     b.vfmul(3, 2, 2); b.vfaddp_4s(3, 3, 3); b.dup_s_el(10, 3, 1); b.fmov_s_s(8, 3)                                                # a, c
     b.vext_16b(4, 2, 2, 8); b.vfmul(5, 2, 4); b.faddp_2s(9, 5)                                                                   # b
     b.dup_s_el(5, 2, 3); b.dup_s_el(6, 2, 1); b.dup_s_el(7, 2, 2); b.fmul(11, 2, 5); b.fmsub(11, 6, 7, 11); b.fmul(11, 11, 11)    # area^2
@@ -122,11 +122,10 @@ def emit_fetch(b, e):
     b.str_u(1, 24, T["TC_MIP"], w=True)
     b.add_imm(5, 27, T["ST_MIPB"]); b.add_reg(5, 5, 1, lsl=3); b.ldr_u(5, 5, 0)                                                  # x5 = level
     b.adr(2, "tex_levels"); b.add_reg(2, 2, 1, lsl=4); b.ldr_q(6, 2, 0)                                                          # v6 = (texels f32, texels / 8192 f32, mask u32, CTY u32)
-    if not e["IS_N1X"]:
-        b.add_imm(0, 24, TC_BELOW); b.ldr_d(2, 0); b.vfmul_el(2, 2, 6, 1)
-        b.ldr_u(0, 31, HALF.SP_HALF, w=True); b.emit(0x53051400, "ubfx w0, w0, #5, #1"); b.movz(1, 0x4000, 16, w=True); b.add_reg(0, 1, 0, lsl=23, w=True); b.fmov_s_w(3, 0); b.vfmul_el(2, 2, 3, 0)      # 2.0, or 4.0 in a quarter tile
-        b.emit(0x4E21A842, "fcvtns v2.4s, v2.4s"); b.umov_d(0, 2, 0); b.lsr_imm(1, 0, 32)
-        b.lsl_imm(0, 0, 3, w=True); b.movz(2, ROW, w=True); b.madd(0, 1, 2, 0, w=True); b.sxtw(0, 0); b.str_u(0, 24, TC_BELOW)
+    b.add_imm(0, 24, TC_BELOW); b.ldr_d(2, 0); b.vfmul_el(2, 2, 6, 1)
+    b.ldr_u(0, 31, HALF.SP_HALF, w=True); b.emit(0x53051400, "ubfx w0, w0, #5, #1"); b.movz(1, 0x4000, 16, w=True); b.add_reg(0, 1, 0, lsl=23, w=True); b.fmov_s_w(3, 0); b.vfmul_el(2, 2, 3, 0)      # 2.0, or 4.0 in a quarter tile
+    b.emit(0x4E21A842, "fcvtns v2.4s, v2.4s"); b.umov_d(0, 2, 0); b.lsr_imm(1, 0, 32)
+    b.lsl_imm(0, 0, 3, w=True); b.movz(2, ROW, w=True); b.madd(0, 1, 2, 0, w=True); b.sxtw(0, 0); b.str_u(0, 24, TC_BELOW)
     b.fadd(9, 10, 9); b.dup_s_el(8, 6, 1); b.fmul(5, 5, 8); b.fmul(7, 7, 8)                                                      # axis in texels of this level
     b.fmul(11, 5, 10); b.fmul(12, 7, 10); b.fmul(13, 5, 9); b.fmul(14, 7, 9); [b.str_s(11 + i, 24, T["TC_AN"] + 4 * i) for i in range(4)]   # offsets of both taps
     b.vfmul_el(0, 0, 6, 0); b.vfmul_el(1, 1, 6, 0)                                                                                # texel coordinates
@@ -208,7 +207,7 @@ def emit_fetch(b, e):
         address(4, 2, 3); split(4, 0)
         if tap == 0: b.str_q(4, 31, T["SP_DALB_R"])
         for l, (p, q) in enumerate(L): b.ldr_q_uxtw(p, 5, l); b.ldr_q_uxtw(q, 14, l)
-        if not e["IS_N1X"]: b.ldr_u(15, 24, TC_BELOW); below(b, range(4), 5, 14)
+        b.ldr_u(15, 24, TC_BELOW); below(b, range(4), 5, 14)
         b.label(f"p4q_tap_join{tap}")
         if tap == 0: [b.emit(0x6F00E400 | v, f"movi v{v}.2d, #0") for v in range(8, 16)]
         for l, (p, q) in enumerate(L): b.vzip1_16b(4, p, q); b.vzip2_16b(p, p, q); b.vzip1_8h(q, 4, p); b.vzip2_8h(p, 4, p); b.udot_el(8 + l, q, 6, l); b.udot_el(12 + l, p, 6, l)

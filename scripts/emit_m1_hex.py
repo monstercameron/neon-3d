@@ -4805,9 +4805,9 @@ b.movz(0, 1, w=True); st_str(0, ST_SMAP_CACHED, w=True)
 b.label("rf_p2_go")
 # Reset atomic scratch allocators for 3D near-plane triangle clipping in Phase 2!
 st_str(22, ST_CLIP_V, w=True); st_str(23, ST_CLIP_T, w=True)
-if not IS_N1X:                     # room for two vertices and two triangles per triangle: then what a cut makes gets its number from the triangle, not from whoever comes first. Bit 31 = so
-    b.add_reg(0, 22, 23, lsl=1, w=True); b.mov_imm32(1, 420000); b.cmp_reg(0, 1, w=True); b.bcc("hi", "clip_few"); b.add_reg(0, 23, 23, lsl=1, w=True); b.mov_imm32(1, 524000); b.cmp_reg(0, 1, w=True); b.bcc("hi", "clip_few")
-    b.mov_imm32(1, 1 << 31); b.orr_reg(0, 22, 1, w=True); st_str(0, ST_CLIP_V, w=True); b.label("clip_few")
+# room for two vertices and two triangles per triangle: then what a cut makes gets its number from the triangle, not from whoever comes first. Bit 31 = so
+b.add_reg(0, 22, 23, lsl=1, w=True); b.mov_imm32(1, 420000); b.cmp_reg(0, 1, w=True); b.bcc("hi", "clip_few"); b.add_reg(0, 23, 23, lsl=1, w=True); b.mov_imm32(1, 524000); b.cmp_reg(0, 1, w=True); b.bcc("hi", "clip_few")
+b.mov_imm32(1, 1 << 31); b.orr_reg(0, 22, 1, w=True); st_str(0, ST_CLIP_V, w=True); b.label("clip_few")
 b.add_imm(1, 23, 511, w=True); b.lsr_imm(1, 1, 9, w=True)
 b.movz(0, 2, w=True); b.bl("dispatch_phase") # Phase 2: Shadow Binning + Triangle Setup + Tile Binning (512-tri chunks!)
 # Showroom: a model that is standing still casts the shadow it cast last frame (same triangles, same light), so the map stays as it is
@@ -5613,7 +5613,7 @@ st_ldr(4, ST_ECS_ON, w=True); b.cbz(4, "p2c_eid_ok")
 b.mov_imm64(4, OFF_VERT_EID); b.add_reg(4, 19, 4); b.add_reg(4, 4, 0, lsl=2); b.ldr_u(3, 4, 0, w=True)
 b.label("p2c_eid_ok")
 b.str_u(3, 31, 100, w=True) # orig_eid
-if not IS_N1X: b.str_u(31, 31, 116, w=True)   # vertices made so far
+b.str_u(31, 31, 116, w=True)   # vertices made so far
 # Store v0, v1, v2 and compute exact camera-space (xc, yc, zc) from OFF_WPOS!
 b.str_u(0, 31, 0, w=True); b.str_u(1, 31, 16, w=True); b.str_u(2, 31, 32, w=True)
 st_ldr_s(20, ST_PLR_X); st_ldr_s(21, ST_PLR_Y); st_ldr_s(22, ST_PLR_Z)
@@ -5654,11 +5654,10 @@ b.load_f32(14, 0.0, tmp_w=2); b.fmax(13, 13, 14)
 b.load_f32(14, 1.0, tmp_w=2); b.fmin(13, 13, 14)
 b.dup_4s_s(13, 13)
 # Atomically allocate 1 scratch vertex index v_new from ST_CLIP_V (guard < 420000!)
-if not IS_N1X:
-    st_ldr(9, ST_CLIP_V, w=True); b.lsr_imm(2, 9, 31, w=True); b.cbz(2, "p2c_vcnt", w=True); b.lsl_imm(9, 9, 1, w=True); b.lsr_imm(9, 9, 1, w=True)
-    b.ldr_u(2, 31, 72, w=True); b.add_reg(9, 9, 2, lsl=1, w=True); b.ldr_u(3, 31, 116, w=True); b.add_reg(9, 9, 3, w=True); b.add_imm(3, 3, 1, w=True); b.str_u(3, 31, 116, w=True); b.b("p2c_vgot"); b.label("p2c_vcnt")
+st_ldr(9, ST_CLIP_V, w=True); b.lsr_imm(2, 9, 31, w=True); b.cbz(2, "p2c_vcnt", w=True); b.lsl_imm(9, 9, 1, w=True); b.lsr_imm(9, 9, 1, w=True)
+b.ldr_u(2, 31, 72, w=True); b.add_reg(9, 9, 2, lsl=1, w=True); b.ldr_u(3, 31, 116, w=True); b.add_reg(9, 9, 3, w=True); b.add_imm(3, 3, 1, w=True); b.str_u(3, 31, 116, w=True); b.b("p2c_vgot"); b.label("p2c_vcnt")
 b.add_imm(2, 27, ST_CLIP_V); b.movz(3, 1, w=True); b.ldaddal(3, 9, 2, w=True) # w9 = v_new
-if not IS_N1X: b.label("p2c_vgot")
+b.label("p2c_vgot")
 b.mov_imm32(2, 420000); b.cmp_reg(9, 2, w=True); b.bcc("hs", "p2c_abort")
 st_ldr(2, ST_ECS_ON, w=True); b.cbz(2, "p2c_no_eid")
 b.ldr_u(2, 31, 100, w=True); b.mov_imm64(3, OFF_VERT_EID); b.add_reg(3, 19, 3); b.add_reg(3, 3, 9, lsl=2); b.str_u(2, 3, 0, w=True)
@@ -5729,9 +5728,9 @@ b.label("p2c_emit")
 b.cmp_imm(15, 3, w=True); b.bcc("lo", "p2c_abort")
 b.str_u(15, 31, 104, w=True)
 b.sub_imm(3, 15, 2, w=True)
-if not IS_N1X: st_ldr(9, ST_CLIP_V, w=True); b.lsr_imm(2, 9, 31, w=True); b.cbz(2, "p2c_tcnt", w=True); st_ldr(9, ST_CLIP_T, w=True); b.ldr_u(2, 31, 72, w=True); b.add_reg(9, 9, 2, lsl=1, w=True); b.b("p2c_tgot"); b.label("p2c_tcnt")
+st_ldr(9, ST_CLIP_V, w=True); b.lsr_imm(2, 9, 31, w=True); b.cbz(2, "p2c_tcnt", w=True); st_ldr(9, ST_CLIP_T, w=True); b.ldr_u(2, 31, 72, w=True); b.add_reg(9, 9, 2, lsl=1, w=True); b.b("p2c_tgot"); b.label("p2c_tcnt")
 b.add_imm(2, 27, ST_CLIP_T); b.ldaddal(3, 9, 2, w=True) # w9 = t1
-if not IS_N1X: b.label("p2c_tgot")
+b.label("p2c_tgot")
 b.mov_imm32(2, 524000); b.cmp_reg(9, 2, w=True); b.bcc("hs", "p2c_abort")
 b.str_u(9, 31, 112, w=True)
 b.ldr_u(0, 31, 48, w=True); b.ldr_u(1, 31, 52, w=True); b.ldr_u(2, 31, 56, w=True); b.ldr_u(3, 31, 96, w=True)
@@ -6074,27 +6073,25 @@ b.sub_imm(2, 2, 1, w=True); b.cbnz(2, "p4_clr_l1")
 # --- STEP 4C: 4-WIDE NEON VISIBILITY-BUFFER RASTERIZATION (Depth + TriID ONLY!) ---
 b.mov_imm64(11, OFF_TILE_BINS); b.add_reg(11, 19, 11)
 b.lsl_imm(0, 25, 16); b.add_reg(11, 11, 0, lsl=2) # x11 = &bins[tile_id][0] (stride 65,536!)
-if IS_N1X: b.movz(12, 0, w=True) # bi = 0..cnt-1
-else:
-    # A list is made of blocks, one per chunk of 512 triangles, in the order in which the workers came to it. Note where they start (key, start, end) and go through
-    # them by number: where two surfaces lie in the same plane the first one wins, and the same frame has to be the same picture
-    st_ldr(5, ST_CLIP_T, w=True); b.add_imm(6, 20, 9, shift12=1); b.mov(7, 6); b.movn(8, 0, w=True); b.movz(0, 0, w=True)
-    b.label("p4_bk_i"); b.ldr_w_lsl2(2, 11, 0); b.sub_reg(3, 2, 5, w=True); b.lsr_imm(3, 3, 1, w=True); b.cmp_reg(2, 5, w=True); b.csel(2, 3, 2, 2, w=True); b.lsr_imm(2, 2, 9, w=True); b.cmp_reg(2, 8, w=True); b.bcc("ne", "p4_bk_new")
-    b.label("p4_bk_n"); b.add_imm(0, 0, 1, w=True); b.cmp_reg(0, 10, w=True); b.bcc("lo", "p4_bk_i"); b.str_u(10, 7, 0, w=True); b.b("p4_bk_sort")
-    b.label("p4_bk_new"); b.mov(8, 2, w=True); b.str_u(0, 7, 0, w=True); b.str_u(2, 7, 8, w=True); b.str_u(0, 7, 12, w=True); b.add_imm(7, 7, 16); b.sub_reg(3, 7, 6); b.cmp_imm(3, 4080); b.bcc("lo", "p4_bk_n")
-    b.add_imm(7, 6, 16); b.str_u(31, 6, 12, w=True); b.str_u(10, 7, 0, w=True)                 # more than 255 blocks: as they are
-    # entry k: key at 16 k + 8, start at + 12, end at + 16 (the slot in front of the next entry); the end moves next to the start first
-    b.label("p4_bk_sort"); b.mov(1, 6)
-    b.label("p4_bk_e"); b.ldr_u(2, 1, 16, w=True); b.str_u(2, 1, 4, w=True); b.add_imm(1, 1, 16); b.cmp_reg(1, 7); b.bcc("lo", "p4_bk_e")
-    b.add_imm(0, 6, 16); b.b("p4_bk_c")
-    b.label("p4_bk_o"); b.ldr_q(0, 0, 0); b.ldr_u(2, 0, 8, w=True); b.mov(1, 0); b.add_imm(0, 0, 16)
-    b.label("p4_bk_j"); b.sub_imm(3, 1, 16); b.ldr_u(4, 3, 8, w=True); b.cmp_reg(4, 2, w=True); b.bcc("ls", "p4_bk_p"); b.ldr_q(1, 3, 0); b.str_q(1, 1, 0); b.mov(1, 3); b.cmp_reg(1, 6); b.bcc("hi", "p4_bk_j")
-    b.label("p4_bk_p"); b.str_q(0, 1, 0); b.label("p4_bk_c"); b.cmp_reg(0, 7); b.bcc("lo", "p4_bk_o")
-    b.stp_pre(6, 7, 6, -16); b.movz(12, 0, w=True); b.movz(10, 0, w=True)
+# A list is made of blocks, one per chunk of 512 triangles, in the order in which the workers came to it. Note where they start (key, start, end) and go through
+# them by number: where two surfaces lie in the same plane the first one wins, and the same frame has to be the same picture
+st_ldr(5, ST_CLIP_T, w=True); b.add_imm(6, 20, 9, shift12=1); b.mov(7, 6); b.movn(8, 0, w=True); b.movz(0, 0, w=True)
+b.label("p4_bk_i"); b.ldr_w_lsl2(2, 11, 0); b.sub_reg(3, 2, 5, w=True); b.lsr_imm(3, 3, 1, w=True); b.cmp_reg(2, 5, w=True); b.csel(2, 3, 2, 2, w=True); b.lsr_imm(2, 2, 9, w=True); b.cmp_reg(2, 8, w=True); b.bcc("ne", "p4_bk_new")
+b.label("p4_bk_n"); b.add_imm(0, 0, 1, w=True); b.cmp_reg(0, 10, w=True); b.bcc("lo", "p4_bk_i"); b.str_u(10, 7, 0, w=True); b.b("p4_bk_sort")
+b.label("p4_bk_new"); b.mov(8, 2, w=True); b.str_u(0, 7, 0, w=True); b.str_u(2, 7, 8, w=True); b.str_u(0, 7, 12, w=True); b.add_imm(7, 7, 16); b.sub_reg(3, 7, 6); b.cmp_imm(3, 4080); b.bcc("lo", "p4_bk_n")
+b.add_imm(7, 6, 16); b.str_u(31, 6, 12, w=True); b.str_u(10, 7, 0, w=True)                 # more than 255 blocks: as they are
+# entry k: key at 16 k + 8, start at + 12, end at + 16 (the slot in front of the next entry); the end moves next to the start first
+b.label("p4_bk_sort"); b.mov(1, 6)
+b.label("p4_bk_e"); b.ldr_u(2, 1, 16, w=True); b.str_u(2, 1, 4, w=True); b.add_imm(1, 1, 16); b.cmp_reg(1, 7); b.bcc("lo", "p4_bk_e")
+b.add_imm(0, 6, 16); b.b("p4_bk_c")
+b.label("p4_bk_o"); b.ldr_q(0, 0, 0); b.ldr_u(2, 0, 8, w=True); b.mov(1, 0); b.add_imm(0, 0, 16)
+b.label("p4_bk_j"); b.sub_imm(3, 1, 16); b.ldr_u(4, 3, 8, w=True); b.cmp_reg(4, 2, w=True); b.bcc("ls", "p4_bk_p"); b.ldr_q(1, 3, 0); b.str_q(1, 1, 0); b.mov(1, 3); b.cmp_reg(1, 6); b.bcc("hi", "p4_bk_j")
+b.label("p4_bk_p"); b.str_q(0, 1, 0); b.label("p4_bk_c"); b.cmp_reg(0, 7); b.bcc("lo", "p4_bk_o")
+b.stp_pre(6, 7, 6, -16); b.movz(12, 0, w=True); b.movz(10, 0, w=True)
 b.adr(0, "neon_0123"); b.ldr_q(29, 0, 0) # v29 = (0.0, 1.0, 2.0, 3.0)
 
 b.label("p4_vtri")
-b.cmp_reg(12, 10, w=True); b.bcc("hs", "p4_shade_tile" if IS_N1X else "p4_block")
+b.cmp_reg(12, 10, w=True); b.bcc("hs", "p4_block")
 b.ldr_u(13, 11, 0, w=True); b.add_imm(11, 11, 4) # w13 = tri_id
 b.mov_imm64(14, OFF_TRI_SETUP); b.add_reg(14, 19, 14)
 # Software PRFM PLDL1KEEP lookahead: prefetch OFF_TRI_SETUP[bin[k+2]] to hide L2/DRAM latency on high-poly scenes!
@@ -6206,9 +6203,8 @@ b.add_imm(4, 4, 256); b.add_imm(7, 7, 1, w=True); b.b("p4_vy")
 
 b.label("p4_vtnext")
 b.add_imm(12, 12, 1, w=True); b.b("p4_vtri")
-if not IS_N1X:
-    b.label("p4_block"); b.add_imm(0, 20, 9, shift12=1); b.sub_imm(0, 0, 16); b.ldr_u(1, 0, 0); b.ldr_u(2, 0, 8); b.cmp_reg(1, 2); b.bcc("hs", "p4_shade_tile"); b.ldr_u(12, 1, 12, w=True); b.ldr_u(10, 1, 4, w=True); b.add_imm(1, 1, 16); b.str_u(1, 0, 0)
-    b.mov_imm64(11, OFF_TILE_BINS); b.add_reg(11, 19, 11); b.lsl_imm(0, 25, 16); b.add_reg(11, 11, 0, lsl=2); b.add_reg(11, 11, 12, lsl=2); b.b("p4_vtri")
+b.label("p4_block"); b.add_imm(0, 20, 9, shift12=1); b.sub_imm(0, 0, 16); b.ldr_u(1, 0, 0); b.ldr_u(2, 0, 8); b.cmp_reg(1, 2); b.bcc("hs", "p4_shade_tile"); b.ldr_u(12, 1, 12, w=True); b.ldr_u(10, 1, 4, w=True); b.add_imm(1, 1, 16); b.str_u(1, 0, 0)
+b.mov_imm64(11, OFF_TILE_BINS); b.add_reg(11, 19, 11); b.lsl_imm(0, 25, 16); b.add_reg(11, 11, 0, lsl=2); b.add_reg(11, 11, 12, lsl=2); b.b("p4_vtri")
 
 # --- STEP 4D: ZERO-OVERDRAW NEON-ACCELERATED PBR + DIRECT-MAPPED TRI_CACHE! ---
 b.label("p4_shade_tile")
