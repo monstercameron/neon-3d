@@ -104,7 +104,8 @@ func clothScheduleSection(ctx context.Context) h.Node {
 		"Solving inside the frame would put a barrier in front of the renderer. Instead the main thread only writes down which ticks the next frame will need.",
 		plainTable("From one frame to the next", []string{"When", "Who", "What happens"}, [][]string{
 			{"Start of a frame", "Main thread", "Takes the last two ticks of each banner, builds the meshes (one work item per banner), then lists the ticks the next frame needs, at most 4 per banner."},
-			{"While the frame is drawn", "Workers", "A worker on its way into a render phase picks up a waiting tick: at most one per cluster, because a cluster has one SME unit."},
+			{"While the frame is drawn", "Workers", "Without a pause between frames, a worker on its way into a render phase picks up a waiting tick: at most one per cluster, because a cluster has one SME unit."},
+			{"After the picture is out", "Workers", "With a display clock and a long enough pause (Oryon), the ticks wait until here, so they take no core from the shading: a 720p frame at 60 Hz is ready 12 to 15% sooner. The engine times each pause to decide."},
 			{"Start of the next frame", "Main thread", "Normally the list is long done. If not, the main thread helps and waits."},
 		}),
 		para("The renderer draws a position between the last two ticks, so motion stays smooth at any frame rate. A banner that is out of sight and moving slowly gets no tick at all (Oryon). A banner gets 10 passes while anything on it moves faster than 1 m/s and 6 while it hangs quietly: 6 move as smoothly as 10, 4 come apart. Skipping work that nobody sees or needs took 0.3% off a still 720p frame and 5.4% off a moving one on Oryon (0.7% and 6.9% at 4K). Giving the banners a core of their own was tried and dropped: 7% to 11% slower still, 28% moving."),

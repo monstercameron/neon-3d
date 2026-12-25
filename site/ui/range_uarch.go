@@ -27,6 +27,7 @@ func archRangeSection(ctx context.Context) h.Node {
 			{"Reuse for still tiles", "Shadows, fog and reflections of a tile in which nothing moved for two frames are redone every other frame. Slowly moving tiles did the same at first (0.7% with a moving camera), but old shadows left black strips along moving edges.", "-3.6% still"},
 			{"Waiting cores rest", "After 300 tries a waiting core sleeps in WFE, which leaves more clock to the others.", "-2.3% / -2.4%"},
 			{"Cloth work list", "Solver ticks wait on a list that workers empty between phases; a banner gets all 10 passes only when it moves and none when out of sight.", "-0.3% / -5.4% (the skipping)"},
+			{"Cloth in the pause", "The solver runs 60 times a second, so at 60 Hz it falls into every frame and took 14% of it. If the last pause was long enough, workers now solve it after the picture is out. Same work, same picture.", "at 60 Hz -15.1% / -12.0%; at 120 Hz -3.3% / -4.0%; none uncapped"},
 			{"Texture streaming by workers", "The main thread only lists missing tiles; workers unpack them next to the screen tiles.", "stall 2.6 to 0.003 ms; moving -3.1%"},
 		}),
 		para("Three phases follow the ten above: phase 11 draws the world effects (bullet marks, floor reflections, light in the air, particles), phase 12 turns solver ticks into the cloth mesh, and phase 13 rebuilds a larger frame when --upscale is given. It saves 45% of a still 4K frame and 35% of a moving one against native, as measured before half shading, which it does not combine with."),

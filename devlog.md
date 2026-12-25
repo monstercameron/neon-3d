@@ -2085,3 +2085,39 @@ The shading of four pixels is one chain of about 1,800 instructions. The core lo
 
 - **Checks:** all 145 play-through checks pass. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K, three walks through the range at 1080p end without a crash, and the offsets check is clean.
 - **Sizes:** Oryon `214,824 B` (it was `214,760`), N1X byte for byte what it was after section 72. **Not verified:** nothing was run on N1X / Windows, none of this is in them.
+
+## 74. The Banners Are Solved After the Picture, Not During It
+
+With a display of 60 Hz the seven banners took 14 % of the frame, and nobody had noticed: the endurance test showed 3 %. Their solver runs 60 times a second, whatever the frame rate. At 230 frames per second a tick falls into one frame in four, at 60 it falls into every one, and there it kept two cores from shading.
+
+| Old and new in turns, 12 to 80 pairs | still | walk with fast turns | slow turn |
+| :-- | :-- | :-- | :-- |
+| 720p, a frame every 1/60 s | 3.87 → 3.29 ms, **`-15.1 %`** | | **`-12.0 %`**, earlier run `-12.8 %` |
+| 1080p, a frame every 1/60 s | | `-2.2 %` | 8.74 → 8.08 ms, **`-7.4 %`** |
+| 720p, a frame every 1/120 s | `-3.3 %` | `+0.2 %`, no gain | `-4.0 %`, earlier run `-4.2 %` |
+| 4K, a frame every 1/60 s | | | 29.72 → 29.74 ms, `-0.5 %` |
+| As fast as it goes | 720p `-1.6 %` | | 720p `-1.1 %`, 4K `-1.2 %` |
+
+Percentages are the median over the pairs. At 720p single fifths of a run went as far as `-56` and `+68 %`, because the memory clock changed between the two halves of a pair (below). The walk at 120 Hz first read `-15.0 %` for that reason; the table has the repeat with 80 pairs. The last two rows are noise around zero, as expected: without a pause nothing is put off.
+
+- **What changed:** the work is the same (`323 M` cycles per frame before and after), only its place is new. The ticks were always solved ahead for the next frame. Now the workers leave them alone during the frame and take them when the picture is out, where they would otherwise fall asleep. The chip does not save power by it, the frame is just ready earlier. The picture is the same.
+- **When:** the engine times the pause before every frame. Only if that was longer than `0.6 ms` per tick plus `0.5 ms` are the ticks put off. Without a display clock, or when a frame needs its whole time as at 4K, they are solved during the frame as before.
+- **If the guess was wrong,** and the next frame finds ticks unfinished, the main thread helps with them and the next 20 frames solve theirs the old way. Counted: at 60 Hz 94 % of the frames are allowed to put their ticks off, at 720p and 120 Hz 86 to 96 %, in a 1080p walk at 120 Hz only 45 %. Too late were 1 to 6 frames in 360 to 720, under 1 %.
+
+### What a rest between two frames costs
+
+The same 720p frame takes `3.12 ms` as fast as it goes and `3.87 ms` at 60 Hz. The core clock is not it, that stays at `4.4 GHz`.
+
+- **Where the 0.7 ms were:** shading `+0.46`, vertices `+0.10`, sorting `+0.09`, banners `+0.03` (their share hides in the shading, which has two cores fewer). The banners were 46 of 327 M cycles. Every other routine grows by 3 to 5 %.
+- **The memory clock steps down for seconds at a time:** with the same core clock the same frame then takes `317` instead of `255 M` cycles, 4.8 instead of 3.8 ms. Runs with pauses therefore need many short pairs, and one long run each proves nothing.
+
+### Tried and dropped
+
+- **Waking the workers with the display signal** instead of with the first phase: `+0.3 %` at 120 Hz in the slow turn, no gain.
+- **Workers that never sleep:** `-2.7 %` at 120 Hz and `-2.1 %` at 60 Hz. That is the upper limit for everything around waking up, and it would cost all cores at full power during every pause.
+- **Keeping a cluster awake** with a helper that stirs every 100 µs: `-1.3 / -0.4 %`.
+
+### Around it
+
+- **Checks:** all 145 play-through checks pass, the showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `215,080 B` (it was `214,824`), N1X byte for byte the same. Only Oryon has this. **Not verified:** nothing was run on N1X / Windows.

@@ -26,7 +26,7 @@ import emit_motion as MO, emit_trifill as FILL, emit_texture as TEX, emit_raster
 from emit_upscale import emit_upscale, UP_PHASE
 from emit_lod import emit_lod
 from emit_decals import emit_decal_load, emit_mark_prepare, emit_mark_pixels
-from emit_cloth import emit_cloth, emit_cloth_engine, OFF_CLOTH, OFF_CLOTH_CTL, OFF_CLOTH_PREV, CC_PEND, CC_V0, CLOTH_PHASE, CLOTH_OID, CL_STRIDE, H_HOLES, HDR as CL_HDR
+from emit_cloth import emit_cloth, emit_cloth_engine, OFF_CLOTH, OFF_CLOTH_CTL, OFF_CLOTH_PREV, CC_PEND, CC_DEFER, CC_V0, CLOTH_PHASE, CLOTH_OID, CL_STRIDE, H_HOLES, HDR as CL_HDR
 from emit_ecs_jolt import OFF_ECS_RAW
 from emit_lua_vm import (
     emit_lua_vm_subsystem, OFF_LUA_VM, LUA_LIGHT_OV, LUA_BEAMS, LUA_MAX_BEAMS, OFF_FX, FX_KIND, FX_P0, FX_P1, FX_RADIUS, FX_RGB, FX_ALPHA, FX_KIND_DECAL, FX_KIND_SHOCK, FX_KIND_MARK, FX_SOFT
@@ -1898,6 +1898,7 @@ b.movz(0, 0x40); b.bl("wl_recv_dispatch"); b.cbnz(0, "drain_nb")
 st_ldr(0, ST_VSYNC_ON, w=True); b.cbz(0, "main_loop")
 # Signal workers it is now safe to sleep in FUTEX_WAIT_PRIVATE (0% idle CPU between frames!)
 b.movz(0, 1, w=True); b.add_imm(1, 27, ST_IDLE_SLEEP); b.stlr(0, 1, w=True)
+if not IS_N1X: b.bl("cloth_rest")
 b.label("wait_vsync")
 st_ldr(0, ST_FRAME_PENDING, w=True); b.cbz(0, "vsync_wake")
 b.movz(0, 4); b.and_reg(0, 26, 0); b.cbnz(0, "clean_exit")
@@ -1905,6 +1906,7 @@ b.movz(0, 0); b.bl("wl_recv_dispatch")
 b.b("wait_vsync")
 b.label("vsync_wake")
 b.add_imm(1, 27, ST_IDLE_SLEEP); b.stlr(31, 1, w=True)
+if not IS_N1X: b.bl("cloth_rest_end")
 b.b("main_loop")
 
 b.label("clean_exit"); b.movz(0, 0); b.movz(8, 94); b.svc(0)
@@ -1974,12 +1976,13 @@ b.emit(0xC85FFC01, "ldaxr x1, [x0]")
 b.cmp_reg(1, 25, w=True); b.bcc("ne", "wl_wake")
 # Sleep immediately if main thread entered VSync idle wait (ST_IDLE_SLEEP != 0)!
 b.add_imm(2, 27, ST_IDLE_SLEEP); b.ldar(3, 2, w=True)
-b.cbnz(3, "wl_go_sleep")
+b.cbnz(3, "wl_go_sleep" if IS_N1X else "wl_idle")
 # Under load the chip runs cooler and boosts higher when idle cores rest in WFE instead of spinning hot:
 # look 300 times (about 1 us), then rest in WFE until STLR ST_EPOCH clears the exclusive monitor!
 WL_HOT = 300
 b.cmp_imm(6, WL_HOT, w=True); b.bcc("lo", "wl_hot"); b.emit(0xD503205F, "wfe"); b.label("wl_hot")
 b.add_imm(6, 6, 1, w=True); b.mov_imm32(3, WL_HOT + 40); b.cmp_reg(6, 3, w=True); b.bcc("lt", "wl_spin")
+if not IS_N1X: b.b("wl_go_sleep"); b.label("wl_idle"); b.mov(0, 25, w=True); b.movz(1, 0, w=True); b.movz(2, 0, w=True); b.bl("run_phase_work")    # the frame is out: phase 0 = only the banner ticks that were put off
 b.label("wl_go_sleep")
 # Register as sleeper BEFORE re-checking ST_EPOCH (proves zero lost wakeups!)
 b.add_imm(7, 27, ST_SLEEPERS)
@@ -2259,8 +2262,11 @@ b.ldp_post(29, 30, 31, 16); b.ret()
 # run_phase_work(w0=my_epoch, w1=total_items, w2=phase_id): dispatches to Phase 1..8
 b.label("run_phase_work")
 b.cbz(28, "rpw_go", w=True)         # a worker passing by takes a waiting cloth tick (scripts/emit_cloth.py); nobody waits for it
-b.mov_imm64(3, OFF_CLOTH_CTL); b.add_reg(3, 19, 3); b.ldr_u(4, 3, CC_PEND); b.cbnz(4, "cloth_worker")
+b.mov_imm64(3, OFF_CLOTH_CTL); b.add_reg(3, 19, 3); b.ldr_u(4, 3, CC_PEND)
+if IS_N1X: b.cbnz(4, "cloth_worker")
+else: b.cbz(4, "rpw_go"); b.cbz(2, "cloth_worker", w=True); b.ldr_u(4, 3, CC_DEFER, w=True); b.cbz(4, "cloth_worker", w=True)
 b.label("rpw_go")
+if not IS_N1X: b.cbnz(2, "rpw_phase", w=True); b.ret(); b.label("rpw_phase")
 b.cmp_imm(2, 1, w=True); b.bcc("eq", "phase1_vtx")
 b.cmp_imm(2, 2, w=True); b.bcc("eq", "phase2_bin")
 b.cmp_imm(2, 3, w=True); b.bcc("eq", "phase3_shadow")
@@ -12600,7 +12606,7 @@ b.data(bytes(byte for g in GLYPHS for byte in g), "5x7 HUD glyph table")
 # NeDO cloth: a learned solver for the banners (SME on Oryon X2, NEON FP16 elsewhere)
 b.align(16); emit_cloth(b, IS_N1X)
 emit_decal_load(b, dict(st_ldr=st_ldr, ST_ECS_ON=ST_ECS_ON, OFF_ECS_RAW=OFF_ECS_RAW))
-emit_cloth_engine(b, IS_N1X, dict(ST_PLR_X=ST_PLR_X, ST_PLR_Z=ST_PLR_Z, ST_COSY=ST_COSY, ST_SINY=ST_SINY, ST_RENDER_W=ST_RENDER_W, ST_FOCAL_X=ST_FOCAL_X, st_ldr=st_ldr, st_str=st_str, st_ldr_s=st_ldr_s, claim=emit_claim_item, item_done=emit_item_done, ST_ECS_ON=ST_ECS_ON, ST_NTHREADS=ST_NTHREADS, ST_ELAPSED_F32=ST_ELAPSED_F32,
+emit_cloth_engine(b, IS_N1X, dict(ST_EPOCH=ST_EPOCH, ST_PLR_X=ST_PLR_X, ST_PLR_Z=ST_PLR_Z, ST_COSY=ST_COSY, ST_SINY=ST_SINY, ST_RENDER_W=ST_RENDER_W, ST_FOCAL_X=ST_FOCAL_X, st_ldr=st_ldr, st_str=st_str, st_ldr_s=st_ldr_s, claim=emit_claim_item, item_done=emit_item_done, ST_ECS_ON=ST_ECS_ON, ST_NTHREADS=ST_NTHREADS, ST_ELAPSED_F32=ST_ELAPSED_F32,
     ST_NOODLE_VERTS=ST_NOODLE_VERTS, ST_NOODLE_TRIS=ST_NOODLE_TRIS, OFF_ECS_RAW=OFF_ECS_RAW, OFF_TRIS=OFF_TRIS, OFF_VERTS=OFF_VERTS, OFF_VNORMS=OFF_VNORMS, OFF_VERT_EID=OFF_VERT_EID))
 
 emit_lod(b, globals())

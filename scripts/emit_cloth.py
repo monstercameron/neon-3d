@@ -509,6 +509,7 @@ CHUNK_MAGIC = 0x48544C43                                  # "CLTH", at the file 
 REC_BYTES = 0x400 + 4 * NV * 4                            # header, mass, x, y, z
 # control block (OFF_CLOTH_CTL)
 CC_N, CC_V0, CC_SME, CC_LAST, CC_READY, CC_NKICK, CC_WX, CC_WZ, CC_DT = 0, 4, 8, 12, 16, 20, 24, 28, 32
+CC_DEFER, CC_T0, CC_IDLE, CC_HOLD, CC_LATE = 36, 40, 48, 56, 60      # u32 1 = these jobs wait for the end of the frame | u64 when the last pause between two frames began, how long it was (timer ticks) | u32 frames for which nothing is put off, how often the pause was too short
 CC_PEND, CC_LEFT, CC_BUSY, CC_LIST, CC_KICK = 64, 128, 192, 0x180, 0x200          # u64 jobs to hand out | u64 jobs unfinished | u64 per cluster, 64 B apart | u32[8] | impulses
 KICK_MAX = 24                                             # f32[8]: centre, 1 / radius^2 | velocity, radial velocity
 
@@ -585,6 +586,7 @@ def emit_cloth_engine(b, is_n1x, g):
 
     # cloth_worker: a worker on its way into a phase found jobs waiting. x3 = control block, w0..w2 = phase arguments, w28 = thread
     b.label("cloth_worker")
+    # Oryon: with a pause after the last frame that was long enough for these jobs they are left alone until the picture is out (cloth_rest): in a frame they cost the shading two cores
     if is_n1x:                  # leave the fast cluster to the renderer: threads 5..9 are the other X925 cores
         st_ldr(5, g["ST_NTHREADS"], w=True); b.cmp_imm(5, 5, w=True); b.bcc("ls", "clw_ok"); b.cmp_imm(28, 5, w=True); b.bcc("lo", "rpw_go"); b.cmp_imm(28, 10, w=True); b.bcc("hs", "rpw_go")
         b.label("clw_ok"); b.stp_pre(0, 1, 31, -16); b.stp_pre(2, 30, 31, -16)
@@ -600,10 +602,22 @@ def emit_cloth_engine(b, is_n1x, g):
         b.ldr_u(6, 3, CC_SME, w=True); b.cbz(6, "clw_nr", w=True); b.stlr(31, 5); b.label("clw_nr")
     b.ldp_post(0, 1, 31, 16); b.b("rpw_go")
 
+    def rest(begin):
+        """main thread, Oryon: the pause between two frames begins or ends. Whoever sleeps already is woken for the jobs that were put off. Clobbers x0..x9"""
+        arena(9, OFF_CLOTH_CTL); b.mrs_cntvct(0)
+        if not begin: b.ldr_u(1, 9, CC_T0); b.sub_reg(0, 0, 1); b.str_u(0, 9, CC_IDLE); return
+        b.str_u(0, 9, CC_T0); b.ldr_u(0, 9, CC_PEND); b.cbz(0, "clr_nowake"); b.add_imm(0, 27, g["ST_EPOCH"]); b.movz(1, 129, w=True); b.mov_imm32(2, 0x7FFFFFFF); b.movz(3, 0); b.movz(4, 0); b.movz(5, 0); b.movz(8, 98); b.svc(0); b.label("clr_nowake")
+    if not is_n1x:
+        for n in (1, 0): b.label("cloth_rest" if n else "cloth_rest_end"); rest(n); b.ret()
+
     # ------------------------------------------------------------ cloth_frame: once per frame on the main thread, before the vertex phase
     b.align(16); b.label("cloth_frame")
     arena(0, OFF_CLOTH_CTL); b.ldr_u(1, 0, CC_N, w=True); b.cbnz(1, "clf_go"); b.ret()
     b.label("clf_go"); save(); b.mov(20, 0)
+    if not is_n1x:                                                          # put off, and still not done: this thread has to solve them now. For the next 20 frames they go back into the frame
+        b.ldr_u(1, 20, CC_HOLD, w=True); b.cmp_imm(1, 0, w=True); b.sub_imm(2, 1, 1, w=True); b.csel(1, 2, 31, 1, w=True)
+        b.ldr_u(3, 20, CC_DEFER, w=True); b.cbz(3, "clf_hold", w=True); b.add_imm(9, 20, CC_LEFT); b.ldar(0, 9); b.cbz(0, "clf_hold"); b.movz(1, 20, w=True); b.ldr_u(3, 20, CC_LATE, w=True); b.add_imm(3, 3, 1, w=True); b.str_u(3, 20, CC_LATE, w=True)
+        b.label("clf_hold"); b.str_u(1, 20, CC_HOLD, w=True)
     b.label("clf_wait"); b.add_imm(9, 20, CC_LEFT); b.ldar(0, 9); b.cbz(0, "clf_idle"); b.bl("cloth_run"); b.yield_i(); b.b("clf_wait")     # normally long done
     b.label("clf_idle")
     st_ldr_s(0, g["ST_ELAPSED_F32"]); b.ldr_s(1, 20, CC_LAST); b.str_s(0, 20, CC_LAST); b.fsub(0, 0, 1)
@@ -615,6 +629,7 @@ def emit_cloth_engine(b, is_n1x, g):
     # the ticks the next frame will need, solved by the workers while this frame is drawn
     b.ldr_s(4, 20, CC_DT); b.fcmp_zero(4); b.bcc("le", "clf_ret")
     arena(21, OFF_CLOTH); b.movz(1, 0, w=True); b.movz(2, 0, w=True)
+    if not is_n1x: b.movz(22, 0, w=True)                                    # ticks of all jobs
     b.label("clf_s"); b.ldr_s(0, 21, HDR["phase"]); b.ldr_s(1, 21, HDR["idt"]); b.fadd(2, 0, 4); b.fmul(2, 2, 1); b.fcvtzs_w_s(3, 2); b.cmp_imm(3, 0, w=True); b.bcc("le", "clf_n")
     b.movz(5, 4, w=True); b.cmp_reg(3, 5, w=True); b.csel(3, 3, 5, 13, w=True); b.str_u(3, 21, HDR["tick"], w=True)
     b.ldr_s(2, 21, HDR["dt"]); b.scvtf_s_w(3, 3); b.fmsub(0, 2, 3, 0); b.str_s(0, 21, HDR["phase"])
@@ -625,7 +640,10 @@ def emit_cloth_engine(b, is_n1x, g):
     st_ldr(5, g["ST_RENDER_W"], w=True); b.scvtf_s_w(5, 5); st_ldr_s(6, g["ST_FOCAL_X"]); b.fadd(6, 6, 6); b.fdiv(5, 5, 6); b.fmsub(7, 16, 5, 7)              # s5 = tangent of half the view
     b.load_f32(6, 1.0, tmp_w=5); b.fmadd(6, 5, 5, 6); b.fsqrt(6, 6); b.load_f32(3, 2.0, tmp_w=5); b.fmul(6, 6, 3); b.fcmp(7, 6); b.bcc("le", "clf_see"); b.ldr_s(2, 21, HDR["dt"]); b.str_s(2, 21, HDR["phase"]); b.b("clf_n"); b.label("clf_see")
     b.add_reg(6, 20, 1, lsl=2); b.str_u(2, 6, CC_LIST, w=True); b.add_imm(1, 1, 1, w=True)
+    if not is_n1x: b.ldr_u(3, 21, HDR["tick"], w=True); b.add_reg(22, 22, 3, w=True)
     b.label("clf_n"); b.add_imm(21, 21, CL_STRIDE >> 12, shift12=1); b.add_imm(2, 2, 1, w=True); b.cmp_reg(2, 24, w=True); b.bcc("lo", "clf_s")
+    if not is_n1x:                                                          # two SME units, up to 1.2 ms a tick: does it fit into the pause? 0.6 ms a tick + 0.5 ms
+        b.emit(0xD53BE000, "mrs x0, cntfrq_el0"); b.lsr_imm(0, 0, 13); b.add_reg(3, 22, 22, lsl=2); b.add_imm(3, 3, 4); b.mul(3, 3, 0); b.ldr_u(4, 20, CC_IDLE); b.cmp_reg(4, 3); b.movz(3, 1, w=True); b.csel(3, 3, 31, 8, w=True); b.ldr_u(4, 20, CC_HOLD, w=True); b.cmp_imm(4, 0, w=True); b.csel(3, 3, 31, 0, w=True); b.str_u(3, 20, CC_DEFER, w=True)
     b.add_imm(9, 20, CC_LEFT); b.stlr(1, 9); b.add_imm(9, 20, CC_PEND); b.stlr(1, 9)
     b.label("clf_ret"); load(); b.ret()
 
