@@ -22,7 +22,7 @@ from emit_ecs_jolt import (
     emit_ecs_jolt_subsystem, OFF_ECS_HDR, OFF_ECS_COMP, OFF_VERT_EID,
     ECS_MASK, ECS_POS, ECS_PREV_POS, ECS_ROT_MAT, ECS_PREV_MAT, ECS_MOVED, ECS_VIS_MASK
 )
-import emit_motion as MO, emit_trifill as FILL, emit_texture as TEX, emit_raster as RAS, emit_shade8 as S8, emit_taa as TAA, emit_mblur as MB, emit_sched as SCH, emit_air as AIR, emit_contact as CON, emit_pack as PK, emit_floor as FLOOR, emit_half as HALF, emit_grade as GRD
+import emit_motion as MO, emit_trifill as FILL, emit_texture as TEX, emit_raster as RAS, emit_shade8 as S8, emit_taa as TAA, emit_mblur as MB, emit_sched as SCH, emit_air as AIR, emit_contact as CON, emit_pack as PK, emit_floor as FLOOR, emit_half as HALF, emit_grade as GRD, emit_rescue as RSC
 from emit_upscale import emit_upscale, UP_PHASE
 from emit_lod import emit_lod
 from emit_decals import emit_decal_load, emit_mark_prepare, emit_mark_pixels
@@ -1885,7 +1885,9 @@ b.mov(0, 12); b.mov(1, 13); b.bl("format_hud_str")
 b.mov(0, 12); b.bl("wl_set_fps_title")
 b.label("skip_fps_title")
 
+if not IS_N1X: RSC.emit_drawing(b, True)
 b.bl("render_frame")
+if not IS_N1X: RSC.emit_drawing(b, False)
 b.bl("wl_present_frame")
 
 b.add_imm(25, 25, 1); b.cmp_imm(25, 3); b.bcc("lo", "buf_ok"); b.movz(25, 0)
@@ -1895,6 +1897,8 @@ b.label("buf_ok"); b.add_imm(24, 24, 1)
 b.label("drain_nb")
 b.movz(0, 0x40); b.bl("wl_recv_dispatch"); b.cbnz(0, "drain_nb")
 
+if not IS_N1X:
+    b.mov_imm64(1, RSC.ANY); b.add_reg(1, 19, 1); b.ldr_u(0, 1, 0, w=True); b.cbz(0, "all_home", w=True); b.bl("rescue_home"); b.label("all_home")
 st_ldr(0, ST_VSYNC_ON, w=True); b.cbz(0, "main_loop")
 # Signal workers it is now safe to sleep in FUTEX_WAIT_PRIVATE (0% idle CPU between frames!)
 b.movz(0, 1, w=True); b.add_imm(1, 27, ST_IDLE_SLEEP); b.stlr(0, 1, w=True)
@@ -1920,7 +1924,8 @@ b.label("clean_exit"); b.movz(0, 0); b.movz(8, 94); b.svc(0)
 #   tid 12..17 -> Cluster 0 Perf  (0x0003F, CPUs 0..5, 3.61 GHz, 2x NEON, shared L2 #0)
 #   - Keeps -j 1..12 100% on fast Prime cores (never accidentally scheduled on slow 0.63x Perf cores!)
 #   - Keeps each thread inside its own 6-core L2 cluster (eliminates 170-200 ns cross-cluster migrations!)
-#   - Still lets EEVDF dodge preemption across all 6 sibling cores in the cluster!
+#   - N1X lets the scheduler move a thread among the cores of its cluster. Oryon does not: 6 threads woken on 6 cores often ended up two on one core with another
+#     one empty, and since waiting threads spin, a tile then lay still for about 3 ms in one of nine frames. One core each: mean -8 %, slowest 1 % -36 % (devlog 80).
 b.label("pin_thread_core")
 b.mrs_fpcr(4); b.mov_imm32(5, 0x01080002); b.orr_reg(4, 4, 5); b.msr_fpcr(4) # preserve x0=tid!
 if IS_N1X:
@@ -1931,11 +1936,8 @@ if IS_N1X:
     #   tid 15..19 -> C0 A725 (0x0001F, cpu0..4,    8 MiB L3, 2.80 GHz, 2-wide SIMD)
     b.movz(1, 5, w=True); b.udiv(1, 0, 1, w=True) # tier = tid / 5 (0..3)
     b.cmp_imm(1, 3, w=True); b.movz(2, 3, w=True); b.csel(1, 2, 1, 12, w=True)
-else:
-    b.movz(1, 6, w=True); b.udiv(1, 0, 1, w=True) # cl_idx = tid / 6 (0=Prime1, 1=Prime2, 2=Perf0)
-    b.cmp_imm(1, 2, w=True); b.movz(2, 2, w=True); b.csel(1, 2, 1, 12, w=True)
-b.adr(2, "cluster_masks")
-b.lsl_imm(1, 1, 3); b.ldr_reg(3, 2, 1)
+else: RSC.home_mask(b)
+if IS_N1X: b.adr(2, "cluster_masks"); b.lsl_imm(1, 1, 3); b.ldr_reg(3, 2, 1)
 b.sub_imm(31, 31, 16)
 b.str_u(3, 31, 0)
 b.movz(0, 0); b.movz(1, 8); b.mov(2, 31); b.movz(8, 122); b.svc(0)
@@ -1957,8 +1959,10 @@ b.mov(28, 11)               # pass tid in x28 to child!
 b.mov_imm32(0, 0x10F00)     # CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD
 b.movz(2, 0); b.movz(3, 0); b.movz(4, 0); b.movz(8, 220); b.svc(0)
 b.cbz(0, "worker_entry")    # child jumps straight to worker_entry!
+if not IS_N1X: RSC.tab(b, 1, 11); b.str_u(0, 1, 4, w=True)
 b.add_imm(11, 11, 1); b.b("sw_lp")
 b.label("sw_done")
+if not IS_N1X: b.movz(8, 178); b.svc(0); RSC.tab(b, 1); b.str_u(0, 1, 4, w=True)     # gettid
 b.movz(28, 0)               # main thread tid = 0
 b.ldp_post(29, 30, 31, 16); b.ret()
 
@@ -1980,6 +1984,7 @@ b.cbnz(3, "wl_go_sleep" if IS_N1X else "wl_idle")
 # Under load the chip runs cooler and boosts higher when idle cores rest in WFE instead of spinning hot:
 # look 300 times (about 1 us), then rest in WFE until STLR ST_EPOCH clears the exclusive monitor!
 WL_HOT = 300
+if not IS_N1X: RSC.emit_watch_main(b, globals())
 b.cmp_imm(6, WL_HOT, w=True); b.bcc("lo", "wl_hot"); b.emit(0xD503205F, "wfe"); b.label("wl_hot")
 b.add_imm(6, 6, 1, w=True); b.mov_imm32(3, WL_HOT + 40); b.cmp_reg(6, 3, w=True); b.bcc("lt", "wl_spin")
 if not IS_N1X: b.b("wl_go_sleep"); b.label("wl_idle"); b.mov(0, 25, w=True); b.movz(1, 0, w=True); b.movz(2, 0, w=True); b.bl("run_phase_work")    # the frame is out: phase 0 = only the banner ticks that were put off
@@ -2006,7 +2011,9 @@ b.mov(25, 1, w=True)        # w25 = my_epoch
 b.mov(0, 1, w=True)         # arg0: w0 = my_epoch
 b.lsr_imm(2, 1, 56)         # arg2: w2 = phase_id
 b.lsr_imm(1, 1, 32); b.lsl_imm(1, 1, 8, w=True); b.lsr_imm(1, 1, 8, w=True) # arg1: w1 = total_items (24-bit)
+if not IS_N1X: RSC.emit_busy(b, True)
 b.bl("run_phase_work")
+if not IS_N1X: RSC.emit_busy(b, False)
 b.movz(6, 0, w=True)
 b.b("wl_spin")
 
@@ -2213,10 +2220,13 @@ if PROF_PHASES and not IS_N1X: b.mrs_cntvct(3); st_str(3, ST_PROF_T1)
 st_ldr(4, ST_TOTAL_ITEMS, w=True)
 b.add_imm(5, 27, ST_ITEMS_DONE)
 b.movz(6, 0, w=True)
+if not IS_N1X: b.mrs_cntvct(9); b.movz(10, 0, w=True)
 b.label("dp_wait")
 b.emit(0x885FFC00 | 5 << 5 | 3, "ldaxr w3, [x5]")   # every finished item wakes us
 b.cmp_reg(3, 4, w=True); b.bcc("hs", "dp_done")
 b.emit(0xD503205F, "wfe")
+if not IS_N1X:   # a worker that lost its core to another program is moved (scripts/emit_rescue.py)
+    b.mrs_cntvct(11); b.sub_reg(12, 11, 9); b.cmp_imm(12, RSC.LOOK); b.bcc("lo", "dp_calm"); b.bl("rescue_scan"); b.mov(9, 11); b.movz(10, 1, w=True); b.label("dp_calm")
 b.add_imm(6, 6, 1, w=True); b.mov_imm32(7, 64); b.cmp_reg(6, 7, w=True); b.bcc("lt", "dp_wait")
 # Worker stalled >30 us: park main thread via FUTEX_WAIT_PRIVATE; last worker wakes us instantly!
 b.add_imm(7, 27, ST_MAIN_WAIT); b.movz(0, 1, w=True); b.stlr(0, 7, w=True)
@@ -2260,6 +2270,7 @@ elif PROF_PHASES:
 b.ldp_post(29, 30, 31, 16); b.ret()
 
 # run_phase_work(w0=my_epoch, w1=total_items, w2=phase_id): dispatches to Phase 1..8
+if not IS_N1X: RSC.emit(b, globals())
 b.label("run_phase_work")
 b.cbz(28, "rpw_go", w=True)         # a worker passing by takes a waiting cloth tick (scripts/emit_cloth.py); nobody waits for it
 b.mov_imm64(3, OFF_CLOTH_CTL); b.add_reg(3, 19, 3); b.ldr_u(4, 3, CC_PEND)
@@ -12530,13 +12541,9 @@ HALTON += [(_halton(i, 2) - 0.5, _halton(i, 3) - 0.5) for i in range(9, 17)] # p
 for jx, jy in HALTON:
     b.data(struct.pack("<2f", jx, jy), f"Halton ({jx:+.4f}, {jy:+.4f})")
 
-b.label("cluster_masks")
 if IS_N1X:
-    # N1X 4-tier 5-core affinity: C1 X925 (16M L3), C0 X925 (8M L3), C1 A725 (16M L3), C0 A725 (8M L3)
+    b.label("cluster_masks")   # N1X 4-tier 5-core affinity: C1 X925 (16M L3), C0 X925 (8M L3), C1 A725 (16M L3), C0 A725 (8M L3)
     b.data(struct.pack("<4Q", 0xF8000, 0x003E0, 0x07C00, 0x0001F), "N1X 4-tier affinity masks (C1-X925, C0-X925, C1-A725, C0-A725)")
-else:
-    # Per-L2-Cluster affinity masks: Cluster 1 Prime (0xFC0 = cpu6..11), Cluster 2 Prime (0x3F000 = cpu12..17), Cluster 0 Perf (0x3F = cpu0..5)!
-    b.data(struct.pack("<3Q", 0x00FC0, 0x3F000, 0x0003F), "Oryon 3-cluster L2 affinity masks (Prime1, Prime2, Perf0)")
 
 b.align(16)
 b.label("neon_pcf_w")

@@ -1,0 +1,670 @@
+(() => {
+  "use strict";
+  const isWorker = typeof window === "undefined" || (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope);
+  if (isWorker) {
+    self.onmessage = async (ev) => {
+      const msg = ev.data;
+      if (!msg || msg.type !== "fw-init") return;
+      try {
+        if (msg.wasmExecURL) importScripts(msg.wasmExecURL);
+        const go = new Go();
+        const inst = await WebAssembly.instantiate(msg.module, go.importObject);
+        go.run(inst);
+      } catch (err) {
+        self.postMessage({ ready: false, code: "FW-PARALLEL-WORKER-DIED", error: String(err) });
+      }
+    };
+    return;
+  }
+  function __fwSupportsSIMD(){try{return typeof WebAssembly==="object"&&typeof WebAssembly.validate==="function"&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));}catch(_){return false;}}
+  const meta = (n) => (document.querySelector('meta[name="' + n + '"]') || {}).content || "";
+  const preload = document.querySelector('link[rel="preload"][as="fetch"][href$=".wasm"]');
+  const wasmURL = meta("fw-wasm") || (preload ? preload.getAttribute("href") : "");
+  const wasmSRI = meta("fw-wasm-sri") || (preload ? preload.getAttribute("integrity") || "" : "");
+  const __fwManifest = (window.__FW_MANIFEST__ && typeof window.__FW_MANIFEST__ === "object") ? window.__FW_MANIFEST__ : {};
+  const __fwManifestAssets = (__fwManifest.assets && typeof __fwManifest.assets === "object") ? __fwManifest.assets : __fwManifest;
+  const __fwOpts = (window.__FW_LOADER_OPTS__ && typeof window.__FW_LOADER_OPTS__ === "object") ? window.__FW_LOADER_OPTS__ : {};
+  const simdWasmURL = __fwOpts.wasmSimdUrl || meta("fw-wasm-simd") || __fwManifestAssets.wasmSimd || "";
+  const simdWasmSRI = __fwOpts.wasmSimdIntegrity || __fwOpts.wasmSimdSri || meta("fw-wasm-simd-sri") || __fwManifestAssets.wasmSimdIntegrity || ((__fwManifest.sri && simdWasmURL && __fwManifest.sri[simdWasmURL]) || "");
+  const __fwUseSIMD = Boolean(simdWasmURL && __fwSupportsSIMD());
+  const selectedWasmURL = __fwUseSIMD ? simdWasmURL : wasmURL;
+  const selectedWasmSRI = __fwUseSIMD ? simdWasmSRI : wasmSRI;
+  const loaderScript = document.currentScript || document.querySelector('script[src*="loader."]');
+  const wasmExecScript = document.querySelector('script[src*="wasm_exec"]');
+  const loaderURL = loaderScript ? loaderScript.src : "";
+  const wasmExecURL = wasmExecScript ? wasmExecScript.src : "";
+  if (meta("fw-dev") === "1" && !document.querySelector('script[src="/_fw/dev/client.js"]')) {
+    const s = document.createElement("script");
+    s.src = "/_fw/dev/client.js";
+    s.defer = true;
+    document.head.appendChild(s);
+  }
+  let __fwExitShown = false;
+  // __fwCurrentGo is the Go instance most recently run by runAndWatchGo.
+  let __fwCurrentGo = null;
+  // __fwCurrentRun is the promise runAndWatchGo returned for that instance; it settles when the program exits.
+  let __fwCurrentRun = null;
+  let __fwExitHook = null;
+  const __fwRecentActions = [];
+  function __fwDescribeTarget(el) {
+    if (!el || !el.tagName) return "";
+    let desc = String(el.tagName).toLowerCase();
+    if (el.id) {
+      desc += "#" + String(el.id).slice(0, 64);
+    } else {
+      const ga = typeof el.getAttribute === "function" ? (n) => el.getAttribute(n) : () => "";
+      const testId = ga("data-testid");
+      const ariaLabel = ga("aria-label");
+      if (testId) desc += '[data-testid="' + String(testId).slice(0, 64) + '"]';
+      else if (ariaLabel) desc += '[aria-label="' + String(ariaLabel).slice(0, 64) + '"]';
+    }
+    return desc;
+  }
+  function __fwRecordAction(ev) {
+    try {
+      if (!ev || !ev.type) return;
+      __fwRecentActions.push({
+        kind: String(ev.type),
+        target: __fwDescribeTarget(ev.target),
+        ts: Date.now()
+      });
+      if (__fwRecentActions.length > 10) __fwRecentActions.shift();
+    } catch (_) {}
+  }
+  // Pre-ready interaction guard: while Wasm is downloading/hydrating and
+  // window.__FW_WASM_READY__ is not yet true, prevent native GET/POST reloads
+  // on framework-managed forms and queue those submits (plus non-submit
+  // [data-fw] button/link clicks inside managed forms) for synchronous replay
+  // once Wasm dispatches "fw:ready". Users can still type into inputs freely,
+  // and ModeAuto / ModeInteractiveServer / BoostScript / plain native forms
+  // remain untouched.
+  const __fwPreReadyQueue = [];
+  let __fwPreReadyAttached = false;
+  let __fwPreReadyTimer = 0;
+  function __fwHasAttr(el, name) {
+    if (!el) return false;
+    if (typeof el.hasAttribute === "function") return el.hasAttribute(name);
+    if (typeof el.getAttribute === "function") return el.getAttribute(name) !== null;
+    return false;
+  }
+  function __fwGetAttr(el, name) {
+    if (!el || typeof el.getAttribute !== "function") return "";
+    const v = el.getAttribute(name);
+    return v === null || v === undefined ? "" : String(v);
+  }
+  function __fwClosest(el, sel) {
+    return el && typeof el.closest === "function" ? el.closest(sel) : null;
+  }
+  function __fwIsManagedForm(form) {
+    if (!form || !form.tagName || String(form.tagName).toUpperCase() !== "FORM") return false;
+    if (__fwClosest(form, '[data-fw-mode="auto"],[data-fw-mode="server"]')) return false;
+    if (__fwHasAttr(form, "data-fw-boost") || __fwClosest(form, "[data-fw-boost]")) return false;
+    if (__fwHasAttr(form, "data-fw-action")) return false;
+    const boundary = __fwClosest(form, '[data-fw-island],[data-fw-static="1"]');
+    if (boundary && __fwGetAttr(boundary, "data-fw-static") === "1" && !__fwHasAttr(boundary, "data-fw-island")) {
+      return false;
+    }
+    if (__fwHasAttr(form, "data-fw")) return true;
+    if (!__fwClosest(form, "[data-fw-root],[data-fw-island]")) return false;
+    return __fwGetAttr(form, "action").trim() === "";
+  }
+  function __fwFindFormIndex(form) {
+    const root = __fwClosest(form, "[data-fw-root]");
+    if (!root || typeof root.querySelectorAll !== "function") return -1;
+    const forms = root.querySelectorAll("form");
+    if (!forms) return -1;
+    for (let i = 0; i < forms.length; i++) {
+      if (forms[i] === form) return i;
+    }
+    return -1;
+  }
+  function __fwIsSubmitControl(el) {
+    if (!el || !el.tagName) return false;
+    const tag = String(el.tagName).toUpperCase();
+    if (tag === "BUTTON") {
+      const ty = __fwGetAttr(el, "type").toLowerCase();
+      return ty === "" || ty === "submit";
+    }
+    if (tag === "INPUT") {
+      const ty = __fwGetAttr(el, "type").toLowerCase();
+      return ty === "submit" || ty === "image";
+    }
+    return false;
+  }
+  function __fwEscapeSel(v) {
+    return String(v).replace(/["\\]/g, "\\$&");
+  }
+  function __fwResolveEl(node, fw, id, testId, formIdx) {
+    if (node && node.isConnected !== false) return node;
+    if (typeof document === "undefined") return null;
+    if (fw && typeof document.querySelector === "function") {
+      const hit = document.querySelector('[data-fw="' + __fwEscapeSel(fw) + '"]');
+      if (hit) return hit;
+    }
+    if (id && typeof document.getElementById === "function") {
+      const hit = document.getElementById(id);
+      if (hit) return hit;
+    }
+    if (testId && typeof document.querySelector === "function") {
+      const hit = document.querySelector('[data-testid="' + __fwEscapeSel(testId) + '"]');
+      if (hit) return hit;
+    }
+    if (formIdx >= 0 && typeof document.querySelector === "function") {
+      const root = document.querySelector("[data-fw-root]");
+      if (root && typeof root.querySelectorAll === "function") {
+        const forms = root.querySelectorAll("form");
+        if (forms && formIdx < forms.length) return forms[formIdx];
+      }
+    }
+    return null;
+  }
+  function __fwReplayQueuedEvent(rec) {
+    const target = __fwResolveEl(rec.target, rec.fw, rec.id, rec.testId, rec.formIdx);
+    if (!target || typeof target.dispatchEvent !== "function") return;
+    try {
+      if (rec.type === "submit") {
+        let ev = null;
+        if (typeof SubmitEvent === "function") {
+          const sub = __fwResolveEl(rec.submitter, rec.submitterFw, rec.submitterId, rec.submitterTestId, -1);
+          try {
+            ev = sub
+              ? new SubmitEvent("submit", { bubbles: true, cancelable: true, submitter: sub })
+              : new SubmitEvent("submit", { bubbles: true, cancelable: true });
+          } catch (_) {
+            ev = null;
+          }
+        }
+        if (!ev && typeof Event === "function") {
+          ev = new Event("submit", { bubbles: true, cancelable: true });
+        }
+        if (ev) target.dispatchEvent(ev);
+        return;
+      }
+      if (rec.type === "click") {
+        let ev = null;
+        if (typeof MouseEvent === "function") {
+          ev = new MouseEvent("click", { bubbles: true, cancelable: true });
+        } else if (typeof Event === "function") {
+          ev = new Event("click", { bubbles: true, cancelable: true });
+        }
+        if (ev) target.dispatchEvent(ev);
+      }
+    } catch (_) {}
+  }
+  function __fwOnPreReadySubmit(ev) {
+    if (!ev || ev.defaultPrevented) return;
+    if (window.__FW_WASM_READY__) {
+      __fwDetachPreReady(false);
+      return;
+    }
+    if (typeof window.__FW_BOOT_DRAIN__ === "function") return;
+    const t = ev.target;
+    const form = t && t.nodeType === 1 ? t : (t && t.parentElement ? t.parentElement : null);
+    if (!__fwIsManagedForm(form)) return;
+    if (typeof ev.preventDefault === "function") ev.preventDefault();
+    if (__fwPreReadyQueue.length >= 32) return;
+    const submitter = ev.submitter && ev.submitter.nodeType === 1 ? ev.submitter : null;
+    __fwPreReadyQueue.push({
+      type: "submit",
+      target: form,
+      fw: __fwGetAttr(form, "data-fw"),
+      id: form.id ? String(form.id) : "",
+      testId: __fwGetAttr(form, "data-testid"),
+      formIdx: __fwFindFormIndex(form),
+      submitter: submitter,
+      submitterFw: submitter ? __fwGetAttr(submitter, "data-fw") : "",
+      submitterId: submitter && submitter.id ? String(submitter.id) : "",
+      submitterTestId: submitter ? __fwGetAttr(submitter, "data-testid") : ""
+    });
+  }
+  function __fwOnPreReadyClick(ev) {
+    if (!ev || ev.defaultPrevented) return;
+    if (typeof ev.button === "number" && ev.button !== 0) return;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    if (window.__FW_WASM_READY__) {
+      __fwDetachPreReady(false);
+      return;
+    }
+    if (typeof window.__FW_BOOT_DRAIN__ === "function") return;
+    const t = ev.target;
+    const el = t && t.nodeType === 1 ? t : (t && t.parentElement ? t.parentElement : null);
+    if (!el) return;
+    const form = __fwClosest(el, "form");
+    if (!__fwIsManagedForm(form)) return;
+    const ctrl = __fwClosest(el, 'button,a,[role="button"],input[type="button"],input[type="submit"],input[type="image"]');
+    if (!ctrl || (typeof form.contains === "function" && !form.contains(ctrl))) return;
+    if (__fwIsSubmitControl(ctrl)) {
+      // Allow native constraint validation and submit dispatch; __fwOnPreReadySubmit
+      // prevents the native reload and queues the submission once.
+      return;
+    }
+    if (!__fwHasAttr(ctrl, "data-fw")) return;
+    if (typeof ev.preventDefault === "function") ev.preventDefault();
+    if (__fwPreReadyQueue.length >= 32) return;
+    __fwPreReadyQueue.push({
+      type: "click",
+      target: ctrl,
+      fw: __fwGetAttr(ctrl, "data-fw"),
+      id: ctrl.id ? String(ctrl.id) : "",
+      testId: __fwGetAttr(ctrl, "data-testid"),
+      formIdx: -1
+    });
+  }
+  function __fwOnReadyFlush() {
+    __fwDetachPreReady(true);
+  }
+  function __fwDetachPreReady(replay) {
+    if (__fwPreReadyAttached) {
+      __fwPreReadyAttached = false;
+      if (__fwPreReadyTimer) {
+        if (typeof clearTimeout === "function") clearTimeout(__fwPreReadyTimer);
+        __fwPreReadyTimer = 0;
+      }
+      if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+        document.removeEventListener("submit", __fwOnPreReadySubmit, true);
+        document.removeEventListener("click", __fwOnPreReadyClick, true);
+      }
+      if (typeof window.removeEventListener === "function") {
+        window.removeEventListener("fw:ready", __fwOnReadyFlush);
+      }
+    }
+    const items = __fwPreReadyQueue.splice(0, __fwPreReadyQueue.length);
+    if (!replay || !items.length) return;
+    for (let i = 0; i < items.length; i++) {
+      __fwReplayQueuedEvent(items[i]);
+    }
+  }
+  if (!window.__FW_WASM_READY__ && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    __fwPreReadyAttached = true;
+    document.addEventListener("submit", __fwOnPreReadySubmit, true);
+    document.addEventListener("click", __fwOnPreReadyClick, true);
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("fw:ready", __fwOnReadyFlush, { once: true });
+    }
+    if (typeof setTimeout === "function" && typeof clearTimeout === "function") {
+      __fwPreReadyTimer = setTimeout(() => { __fwDetachPreReady(false); }, 15000);
+    }
+  }
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    const __fwListenerOpts = { capture: true, passive: true };
+    document.addEventListener("click", __fwRecordAction, __fwListenerOpts);
+    document.addEventListener("keydown", __fwRecordAction, __fwListenerOpts);
+    document.addEventListener("submit", __fwRecordAction, __fwListenerOpts);
+  }
+  function isOOMText(text) {
+    if (!text) return false;
+    const lower = String(text).toLowerCase();
+    return (
+      lower.includes("out of memory") ||
+      lower.includes("memory access out of bounds") ||
+      lower.includes("webassembly.memory") ||
+      lower.includes("memory.grow") ||
+      lower.includes("cannot allocate memory") ||
+      /\boom\b/i.test(lower) ||
+      (lower.includes("rangeerror") && (lower.includes("memory") || lower.includes("grow") || lower.includes("alloc")))
+    );
+  }
+  function showExitBanner(info) {
+    if (!document || !document.body) return;
+    if (document.getElementById("__fw_exit_banner")) return;
+    const banner = document.createElement("div");
+    banner.id = "__fw_exit_banner";
+    banner.setAttribute("role", "alert");
+    banner.setAttribute("aria-live", "assertive");
+    banner.style.position = "fixed";
+    banner.style.inset = "auto 16px 16px 16px";
+    banner.style.maxWidth = "460px";
+    banner.style.margin = "0 auto";
+    banner.style.padding = "14px 16px";
+    banner.style.borderRadius = "10px";
+    banner.style.backgroundColor = "#111827";
+    banner.style.color = "#f9fafb";
+    banner.style.boxShadow = "0 10px 30px rgba(0,0,0,0.35)";
+    banner.style.fontFamily = "system-ui,-apple-system,sans-serif";
+    banner.style.fontSize = "14px";
+    banner.style.lineHeight = "1.45";
+    banner.style.zIndex = "2147483647";
+    banner.style.display = "flex";
+    banner.style.alignItems = "center";
+    banner.style.justifyContent = "space-between";
+    banner.style.gap = "12px";
+
+    const errText = (info && info.error ? String(info.error) : "") + "\n" + (info && info.stack ? String(info.stack) : "");
+    const isOOM = !!(info && info.oom) || isOOMText(errText);
+    const customTitle = meta("fw-exit-message");
+    const textWrap = document.createElement("div");
+    const title = document.createElement("strong");
+    title.style.display = "block";
+    title.textContent = customTitle || (isOOM ? "Out of memory: the application stopped unexpectedly." : "The application stopped unexpectedly.");
+    const detail = document.createElement("div");
+    detail.style.fontSize = "12px";
+    detail.style.opacity = "0.85";
+    const fwCode = (info && info.fwCode) ? info.fwCode : "FW-RUNTIME-EXIT";
+    if (isOOM) {
+      detail.textContent = "[" + fwCode + "] Out of memory: the application ran out of memory (WebAssembly memory exhausted). Reload to recover.";
+    } else if (info && typeof info.code === "number" && info.code !== 0) {
+      detail.textContent = "[" + fwCode + "] Runtime exited with code " + info.code + ". Reload the page to continue.";
+    } else {
+      detail.textContent = "[" + fwCode + "] Reload the page to restart the application.";
+    }
+    textWrap.appendChild(title);
+    textWrap.appendChild(detail);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = "Reload";
+    btn.style.flexShrink = "0";
+    btn.style.padding = "6px 12px";
+    btn.style.borderRadius = "6px";
+    btn.style.border = "0";
+    btn.style.backgroundColor = "#3b82f6";
+    btn.style.color = "#ffffff";
+    btn.style.fontWeight = "600";
+    btn.style.cursor = "pointer";
+    btn.addEventListener("click", () => { window.location.reload(); });
+
+    banner.appendChild(textWrap);
+    banner.appendChild(btn);
+    document.body.appendChild(banner);
+  }
+  function handleWasmExit(code, err) {
+    __fwDetachPreReady(false);
+    if (__fwExitShown || window.__FW_HOTSWAPPING__) return;
+    __fwExitShown = true;
+    const errStr = err ? String(err) : "";
+    const stackStr = err && err.stack ? String(err.stack) : "";
+    const info = {
+      fwCode: "FW-RUNTIME-EXIT",
+      code: typeof code === "number" ? code : (err ? 1 : 0),
+      error: errStr,
+      stack: stackStr,
+      oom: isOOMText(errStr + "\n" + stackStr),
+      buildHash: (window.__FW_LOADER__ && window.__FW_LOADER__.buildHash) || "",
+      requestId: meta("fw-request-id") || "",
+      route: window.location ? (window.location.pathname + (window.location.search || "")) : "",
+      recentActions: __fwRecentActions.slice()
+    };
+    try {
+      const endpoint = meta("fw-telemetry") || window.__FW_TELEMETRY_ENDPOINT__ || "";
+      if (endpoint && typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+        const payload = JSON.stringify({
+          type: "crash",
+          fwCode: info.fwCode,
+          code: info.code,
+          error: info.error,
+          stack: info.stack,
+          oom: info.oom,
+          buildHash: info.buildHash,
+          requestId: info.requestId,
+          route: info.route,
+          url: window.location ? window.location.pathname : "",
+          recentActions: info.recentActions
+        });
+        navigator.sendBeacon(endpoint, new Blob([payload], { type: "application/json" }));
+      }
+    } catch (_) {}
+    try {
+      if (typeof CustomEvent === "function") {
+        const ev = new CustomEvent("fw:exit", { cancelable: true, detail: info });
+        if (!window.dispatchEvent(ev)) return;
+      }
+    } catch (_) {}
+    try {
+      if (typeof __fwExitHook === "function" && __fwExitHook(info) === false) return;
+      if (typeof window.__FW_ON_EXIT__ === "function" && window.__FW_ON_EXIT__(info) === false) return;
+    } catch (_) {}
+    if (typeof console !== "undefined" && typeof console.error === "function") {
+      console.error("[fw] " + info.fwCode + " Go WebAssembly runtime exited:", info.code, info.error || "");
+    }
+    showExitBanner(info);
+  }
+  function runAndWatchGo(go, inst) {
+    __fwExitShown = false;
+    // Dev hot swap reads this to clean up the old instance's timers after it exits.
+    if (go) __fwCurrentGo = go;
+    let capturedCode = null;
+    if (go && typeof go.exit === "function") {
+      const origExit = go.exit.bind(go);
+      go.exit = (code) => {
+        capturedCode = code;
+        try {
+          origExit(code);
+        } finally {
+          handleWasmExit(code, null);
+        }
+      };
+    }
+    let run;
+    try {
+      run = Promise.resolve(go.run(inst)).then(
+        () => {
+          handleWasmExit(capturedCode === null ? 0 : capturedCode, null);
+        },
+        (err) => {
+          handleWasmExit(capturedCode === null ? 1 : capturedCode, err);
+        }
+      );
+    } catch (err) {
+      handleWasmExit(capturedCode === null ? 1 : capturedCode, err);
+      run = Promise.reject(err);
+    }
+    // The settled-on-exit promise lets a hot swap wait for this program to exit.
+    __fwCurrentRun = run;
+    return run;
+  }
+  // Firefox reuses a preload only when the request's integrity matches the
+  // preload's, and Chrome ignores integrity on as="fetch" preloads, so the
+  // module is fetched without it and the digest is checked here instead.
+  const __fwSRIAlgs = { sha256: "SHA-256", sha384: "SHA-384", sha512: "SHA-512" };
+  function __fwB64(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/=+$/, "");
+  }
+  async function __fwVerifySRI(buf, sri) {
+    const toks = [];
+    String(sri).split(/\s+/).forEach((t) => {
+      const m = /^(sha256|sha384|sha512)-([^?\s]+)/.exec(t);
+      if (m) toks.push({ alg: m[1], b64: m[2].replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "") });
+    });
+    if (!toks.length) return true;
+    let best = toks[0].alg;
+    toks.forEach((t) => { if (t.alg > best) best = t.alg; });
+    const got = __fwB64(new Uint8Array(await crypto.subtle.digest(__fwSRIAlgs[best], buf)));
+    return toks.some((t) => t.alg === best && t.b64 === got);
+  }
+  async function bootWasm(url, sri) {
+    const go = new Go();
+    let mod, inst;
+    if (sri && typeof crypto !== "undefined" && crypto.subtle && typeof crypto.subtle.digest === "function") {
+      const resp = await fetch(url, { credentials: "same-origin" });
+      const buf = await resp.arrayBuffer();
+      if (!(await __fwVerifySRI(buf, sri))) {
+        throw new TypeError("Failed to find a valid digest in the 'integrity' attribute for resource '" + url + "' with computed SHA digest");
+      }
+      mod = await WebAssembly.compile(buf);
+      inst = await WebAssembly.instantiate(mod, go.importObject);
+    } else if (sri) {
+      const resp = await fetch(url, { integrity: sri, credentials: "same-origin" });
+      mod = await WebAssembly.compile(await resp.arrayBuffer());
+      inst = await WebAssembly.instantiate(mod, go.importObject);
+    } else if (WebAssembly.instantiateStreaming) {
+      const res = await WebAssembly.instantiateStreaming(fetch(url, { credentials: "same-origin" }), go.importObject);
+      mod = res.module;
+      inst = res.instance;
+    } else {
+      const resp = await fetch(url, { credentials: "same-origin" });
+      mod = await WebAssembly.compile(await resp.arrayBuffer());
+      inst = await WebAssembly.instantiate(mod, go.importObject);
+    }
+    const buildHashAttr = meta("fw-build") || (preload && preload.getAttribute("data-fw-build")) || (loaderScript && loaderScript.getAttribute("data-fw-build")) || "";
+    const hashMatch = /(?:^|\/)app\.([a-zA-Z0-9_-]+)(?:\.simd)?\.wasm(?:[?#]|$)/.exec(url || "");
+    const buildHash = buildHashAttr || (hashMatch ? hashMatch[1] : "");
+    const resolvedWorkerURL = loaderURL || (typeof Blob === "function" && typeof URL === "function" && typeof URL.createObjectURL === "function"
+      ? URL.createObjectURL(new Blob([
+          '"use strict";self.onmessage=async function(ev){const m=ev.data;if(!m||m.type!=="fw-init")return;try{if(m.wasmExecURL)importScripts(m.wasmExecURL);const g=new Go();const i=await WebAssembly.instantiate(m.module,g.importObject);g.run(i);}catch(e){self.postMessage({ready:false,code:"FW-PARALLEL-WORKER-DIED",error:String(e)});}};'
+        ], { type: "application/javascript" }))
+      : "");
+    window.__FW_LOADER__ = {
+      loaderURL: resolvedWorkerURL || loaderURL,
+      workerURL: resolvedWorkerURL || loaderURL,
+      wasmURL: url,
+      simd: __fwUseSIMD,
+      wasmExecURL,
+      buildHash,
+      module: mod,
+      wasmModule: mod,
+      onExit(fn) {
+        __fwExitHook = typeof fn === "function" ? fn : null;
+      },
+      flushPreReady() {
+        __fwDetachPreReady(true);
+      },
+      runGo: runAndWatchGo,
+      currentRun() {
+        return __fwCurrentRun;
+      },
+      currentGo() {
+        return __fwCurrentGo;
+      },
+      spawnWorker() {
+        if (!resolvedWorkerURL) throw new Error("Web Worker loader URL unavailable");
+        const worker = new Worker(resolvedWorkerURL);
+        worker.postMessage({ type: "fw-init", module: mod, wasmExecURL });
+        return worker;
+      }
+    };
+    window.__FW_WASM_MODULE__ = mod;
+    return runAndWatchGo(go, inst);
+  }
+  const __fwBatches = new Map();
+  let __fwNextBatchId = 1;
+  const __fwTpl = document.createElement("template");
+  let __fwHTMLPolicy;
+  let __fwHTMLPolicyInit = false;
+  function __fwSetTplHTML(tpl, html) {
+    if (!__fwHTMLPolicyInit) {
+      __fwHTMLPolicyInit = true;
+      // Share the page-wide "fw" policy slot so the policy is created at most once.
+      __fwHTMLPolicy = window.__FW_TT__;
+      try {
+        if (!__fwHTMLPolicy && window.trustedTypes && typeof window.trustedTypes.createPolicy === "function") {
+          __fwHTMLPolicy = window.__FW_TT__ = window.trustedTypes.createPolicy("fw", {
+            createHTML: function(s) { return s; }
+          });
+        }
+      } catch (_) {
+        __fwHTMLPolicy = window.__FW_TT__ || undefined;
+      }
+    }
+    tpl.innerHTML = __fwHTMLPolicy ? __fwHTMLPolicy.createHTML(html) : html;
+  }
+  window.__FW_DOM__ = {
+    mountHTML(parent, before, html, needEls, captureChildren) {
+      __fwSetTplHTML(__fwTpl, html);
+      const frag = __fwTpl.content;
+      let id = 0;
+      if (needEls || captureChildren) {
+        const arr = needEls ? Array.from(frag.querySelectorAll("*")) : Array.from(frag.children);
+        id = __fwNextBatchId++;
+        __fwBatches.set(id, arr);
+      }
+      if (parent) {
+        if (before) parent.insertBefore(frag, before);
+        else parent.appendChild(frag);
+      }
+      return id;
+    },
+    getEl(batchId, idx) {
+      const arr = __fwBatches.get(batchId);
+      return arr ? arr[idx] : undefined;
+    },
+    clearParent(parent, batchId) {
+      parent.textContent = "";
+      if (batchId) __fwBatches.delete(batchId);
+    },
+    freeBatch(batchId) {
+      if (batchId) __fwBatches.delete(batchId);
+    },
+    removeRow(batchId, idx, count) {
+      const arr = __fwBatches.get(batchId);
+      if (!arr) return;
+      const el = arr[idx];
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+      const end = idx + (count || 1);
+      for (let i = idx; i < end && i < arr.length; i++) arr[i] = null;
+    },
+    swapRows(batchIdA, idxA, batchIdB, idxB) {
+      const arrA = __fwBatches.get(batchIdA);
+      const arrB = __fwBatches.get(batchIdB);
+      if (!arrA || !arrB) return;
+      const a = arrA[idxA];
+      const b = arrB[idxB];
+      if (!a || !b || a === b) return;
+      const p = a.parentNode;
+      if (!p || b.parentNode !== p) return;
+      const aNext = a.nextSibling;
+      if (aNext === b) p.insertBefore(b, a);
+      else if (b.nextSibling === a) p.insertBefore(a, b);
+      else {
+        p.insertBefore(a, b.nextSibling);
+        p.insertBefore(b, aNext);
+      }
+    },
+    flushOps(opBytes, opCount, strData) {
+      if (!opCount) return;
+      const ops = new Int32Array(opBytes.buffer, opBytes.byteOffset, opCount * 5);
+      for (let i = 0, p = 0; i < opCount; i++, p += 5) {
+        const op = ops[p];
+        const bid = ops[p + 1];
+        if (op === 9) {
+          __fwBatches.delete(bid);
+          continue;
+        }
+        const arr = __fwBatches.get(bid);
+        if (!arr) continue;
+        const el = arr[ops[p + 2]];
+        if (!el) continue;
+        const off = ops[p + 3];
+        const len = ops[p + 4];
+        const s = len > 0 ? strData.slice(off, off + len) : "";
+        switch (op) {
+          case 1: {
+            const fc = el.firstChild;
+            if (fc && fc.nodeType === 3) fc.nodeValue = s;
+            else el.textContent = s;
+            break;
+          }
+          case 2:
+            if (typeof el.className === "string") el.className = s;
+            else el.setAttribute("class", s);
+            break;
+          case 3: {
+            const sep = s.indexOf("\0");
+            if (sep > 0) el.setAttribute(s.slice(0, sep), s.slice(sep + 1));
+            break;
+          }
+          case 4:
+            el.removeAttribute(s);
+            break;
+          case 5:
+            el.classList.add(s);
+            break;
+          case 6:
+            el.classList.remove(s);
+            break;
+          case 7: {
+            const sep = s.indexOf("\0");
+            if (sep > 0) el.style.setProperty(s.slice(0, sep), s.slice(sep + 1));
+            break;
+          }
+          case 8:
+            if (el.parentNode) el.parentNode.removeChild(el);
+            arr[ops[p + 2]] = null;
+            break;
+        }
+      }
+    }
+  };
+  if (selectedWasmURL) bootWasm(selectedWasmURL, selectedWasmSRI).catch((err) => handleWasmExit(1, err));
+})();

@@ -2227,3 +2227,50 @@ Two questions: do the other caches cost us something, and do the branches? The e
 - **Calculated, not built:** always 8 relief steps (5 M more instructions to save about 1 M cycles), and always all 8 lamps (11 M more instructions to save 1 to 1.5 M cycles).
 - **Lesson:** taking branches out one at a time cannot win here. The work a branch skips is worth more than the wrong guesses it causes. What might win is one branch for many triangles.
 - **Measuring at a real 60 or 120 Hz:** the memory clock flips between two levels for seconds at a time, and a build against itself differed by up to 11 %. Short alternating bursts of both builds fix that.
+
+## 80. One Core per Worker, and a Way Out When Another Program Takes It
+
+The best frame was no longer the problem. At 720p and 60 Hz the median was 4.0 ms, but the mean was 4.6 and the slowest 1 % took 10 to 13: in about one frame in nine a single tile lay still for some 3 ms while 16 cores waited for it.
+
+**It was mostly ourselves.** All other programs together used 8 % of one core, in runs of 20 to 100 µs. But the workers were only tied to their cluster of six cores. When six are woken at once, two of them often end up on the same core while another stands empty, and because waiting workers spin, one with nothing to do holds up one with a tile. The kernel's own count of how long threads waited for a core matches the lost time of a frame (correlation 0.97).
+
+| Section 79 and this in turns, 60 Hz unless noted | mean | slowest 1 % |
+| :-- | :-- | :-- |
+| 720p, slow turn | 5.25 → 4.18 ms, **`-20 %`** | 11.9 → 7.0 ms |
+| 720p, standing still | 3.90 → 3.20 ms, **`-18 %`** | 10.3 → 4.9 ms |
+| 720p, walk with fast turns | 3.66 → 3.31 ms, **`-9 %`** | 8.0 → 5.5 ms |
+| 720p, slow turn, 12 threads | 5.93 → 5.01 ms, **`-16 %`** | 12.8 → 11.0 ms |
+| 1080p, walk with fast turns | 6.81 → 6.37 ms, `-6 %` | 17.2 → 9.4 ms |
+| 1080p, slow turn / still | `-1.5 %` / `-1.9 %` | 17.3 → 14.8 / 10.9 → 9.0 ms |
+| 720p at 120 Hz, slow turn | `-0.2 %` | 5.8 → 5.9 ms |
+| as fast as it goes, 720p / 1080p | `+1.4 %` / `-1.0 %` | no clear change |
+| 4K, slow turn | `+0.6 %` | 43 → 48 ms, 14 rounds, noise |
+
+The median frame gains 0 to 4 %. The rest is stalls that no longer happen, so the gain depends on what else the machine is doing: the old build's mean at 720p was anywhere from 4.6 to 5.3 ms in the same hour.
+
+| With other programs running, 720p slow turn | mean | slowest 1 % |
+| :-- | :-- | :-- |
+| 2 / 6 / 17 programs that never pause | **`-33`** / **`-60`** / **`-47 %`** | `-33` / `-60` / `-56 %` |
+| 1 program busy in bursts of 30 to 120 ms | `-15 %` | `-24 %` |
+| 2 / 5 such programs | `-13` / `-10 %` | **`+29` / `+62 %`**, worse |
+
+### Three steps, and why the first was not enough
+
+1. **One core each.** Early on that had been given up because of background load (section 20). It holds up far better under steady load, not worse.
+2. **Not core 0.** The first version was 4 % slower at 1080p. The kernel ties two threads for the temperature sensors to core 0, and they take 6 % of it. The five workers on the slower cluster now sit on cores 1 to 5.
+3. **A way out** (`scripts/emit_rescue.py`). With one core each, the slowest frames at 1080p got *worse*, up to 99 ms. A Chrome tab that is busy for 100 ms got nearly the whole core, and the worker waited up to 70 ms. The likely reason: the kernel shares time per program, and the game's share is spread over 17 cores, so on any single one it counts for about 1/17.
+   - Whoever waits longer than 50 µs reads the processor time of the workers still at work. If it stands still three times in a row, about 0.3 ms, the worker is moved to core 0, which `-j 17` leaves free, and goes home after 6 frames.
+   - A second one only finishes its tile there and then sits out, at most 5 at a time. Letting it use its whole cluster instead brought the old problem back.
+   - Worker 1 watches the main thread in the same way while a picture is being drawn.
+
+### What did not work
+
+- **Reacting faster.** With one look instead of three, a thread was moved in 8 to 24 of 100 frames, mostly for visitors that stay 0.1 ms. That cost 4 to 5 % at 1080p, at 4K and at full speed. Now it is 0.3 to 2 of 100.
+- **Staying away longer:** 16 frames instead of 6 cost 5 % in the median at 1080p.
+- **Leaving it to the kernel:** a shorter time slice for the workers `-1.3 %`, within the noise. All cores allowed for all workers: `+60 %`. Own core or core 0, as the kernel likes: better than the old build, but the slowest 1 % stayed 60 % above it.
+
+**Lessons:** look at the mean and the slow frames, not only at the median of pairs; that is how this stayed hidden. And a change that helps on a quiet machine has to be tried next to a busy one.
+
+- **Known gap:** nobody watches the main thread during the game logic, when all workers sleep. That is probably why several bursty programs at once still make the slowest frames slower.
+- **Checks:** 144 of 145 play-through checks pass. The one that failed wants an empty case to bounce, and that is luck: the build before fails it in 4 of 10 tries, this one in 3 of 10. 80 pictures are the same to the bit as before and 60 the same as in a second run, the showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `217,192 B` (it was `215,976`), N1X byte for byte the same. Only Oryon has this. **Not verified:** nothing was run on N1X / Windows.
