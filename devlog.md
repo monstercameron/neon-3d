@@ -2142,3 +2142,24 @@ That is noise or a little better, no gain is claimed. Two runs now match in all 
 - **Lesson:** "same picture" gets checked against the build before *and* against itself.
 - **Checks:** all 145 play-through checks pass, the showroom keeps its `CRC32C` at 720p and 4K, two walks at 1080p end without a crash, and the offsets check is clean.
 - **Sizes:** Oryon `215,528 B` (it was `215,080`), N1X byte for byte the same. The N1X build still has both races; there they were not looked at.
+
+## 76. Half the Rays for the Wet Floor
+
+The reflections in the floor were 3.5 % of the cycles at 720p, 4.4 at 1080p and 3.0 at 4K, nearly all of it the rays, one per cell of 2 x 2 pixels (4 x 4 from 1440p up).
+
+| Section 75 and this in turns, 10 to 40 pairs | still | walk with fast turns | slow turn |
+| :-- | :-- | :-- | :-- |
+| 720p, as fast as it goes | `-2.8 %` | **`-4.2 %`**, builds swapped `-2.7 %` | `-2.6 %` |
+| 1080p, as fast as it goes | `-1.2 %` | `-2.4 %` | **`-2.9 %`** |
+| 4K, as fast as it goes | `-0.5 %` | | `-1.4 %` |
+| 1080p, a frame every 1/60 s | | | 8.33 → 7.98 ms, **`-4.7 %`** |
+
+The first walk at 720p said `+5.3 %`, in all five parts of the run. It did not come back in two runs of twice the length, and a build against itself gives `-0.8 %`: how two processes happen to lie in memory can weigh that much, so one start proves nothing.
+
+- **Same picture, less work:** every step of a ray worked out where exactly it would have hit, which only the step that does hit has to know. And rays that had left the screen were followed to the end, although a straight line does not come back. 4 M cycles of 590 at 1080p; 140 pictures at 720p and 1440p are the same to the bit.
+- **Every other ray:** the 5 x 9 blur that follows divides by the number of cells that have a ray, so half of them can simply stay empty. The pattern is chequered and changes sides every second frame.
+- **The jitter had to learn to count again.** It went by the number of the frame. A cell that has its turn only in some frames then gets offsets that lie in two heaps (0, 0.53, 0.06, 0.58), and the cone's reflection was visibly off in the difference picture. It now goes by the turns of a cell, which took a third off the pixels that differ by more than 4 of 255 (3,417 to 2,403 of 921,600).
+- **The picture:** 53 dB for single frames, 55 to 57 dB for the average of 32. Standing still it flickers as before (0.839 of 255 from frame to frame, both). The largest differences left are whole tiles in which the quarter or half shading of a still picture switched a frame earlier or later.
+- **Calculated, not built:** the blur takes 45 samples per cell, but its weights are a row times a column, 14 would give the same to the bit. The whole pass, with laying the light on the floor, is 0.9 % of the frame, so that is half a percent at best.
+- **Checks:** all 145 play-through checks pass, the showroom keeps its `CRC32C` at 720p and 4K, two walks at 1080p end without a crash, the offsets check is clean, and two runs of this build give the same 60 pictures.
+- **Sizes:** Oryon `215,976 B` (it was `215,528`), N1X byte for byte the same, it keeps all its rays.

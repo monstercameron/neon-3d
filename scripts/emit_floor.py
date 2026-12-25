@@ -49,10 +49,24 @@ def emit_rays(b, e, c):
     b.dup_4s_s(27, 27)
     b.mul(14, 10, 22, w=True); b.lsl_imm(14, 14, 2); b.lsl_imm(15, 22, 2)       # x14 = row byte offset, x15 = stride
     b.mov(11, 26, w=True)
+    if not e["IS_N1X"]: st_ldr(5, e["ST_TAA_FRAME"], w=True); b.lsr_imm(5, 5, 1, w=True); b.lsr_imm(0, 10, c, w=True); b.add_reg(5, 5, 0, w=True); b.movz(0, 1, w=True); b.and_reg(5, 5, 0, w=True)
     b.label(f"p11f{T}_x")
     b.cmp_reg(11, 24, w=True); b.bcc("gt", f"p11f{T}_ny")
     b.add_reg(12, 14, 11, lsl=2); b.add_reg(13, 21, 12)
-    if N == 2:
+    if not e["IS_N1X"]:                                                     # every other cell of eight, a chequered pattern that changes sides every second frame: the blur averages the cells that have a ray
+        KI(6, 0)
+        for h in (0, 1):
+            if N == 2:
+                b.ldp_q(0, 1, 13, 32 * h); b.add_reg(12, 13, 15); b.ldp_q(2, 3, 12, 32 * h)
+                for v, zf in ((0, 28), (1, 28), (2, 29), (3, 29)): b.vfsub(v, v, zf); b.vfabs(v, v); b.vfcmge(v, 30, v)
+                b.vorr(0, 0, 2); b.vorr(1, 1, 3); umaxp(4 + h, 0, 1)
+            else:
+                b.add_reg(12, 13, 15); b.ldp_q(0, 1, 12, 64 * h); b.ldp_q(2, 3, 12, 64 * h + 32); b.add_reg(12, 12, 15); b.ldp_q(16, 17 + 8, 12, 64 * h); b.ldp_q(22, 23, 12, 64 * h + 32)
+                for v, zf in ((0, 28), (1, 28), (2, 28), (3, 28), (16, 29), (25, 29), (22, 29), (23, 29)): b.vfsub(v, v, zf); b.vfabs(v, v); b.vfcmge(v, 30, v)
+                for v, w in ((0, 16), (1, 25), (2, 22), (3, 23)): b.vorr(v, v, w)
+                umaxp(0, 0, 1); umaxp(2, 2, 3); umaxp(4 + h, 0, 2)
+        b.vuzp1_4s(0, 4, 5); b.vuzp2_4s(1, 4, 5); b.dup_4s(2, 5); b.vcmtst_4s(2, 2, 2); b.vorr(25, 2, 2); b.vbsl(25, 1, 0)       # w5 = side of this row
+    elif N == 2:
         b.ldp_q(0, 1, 13, 0); b.add_reg(13, 13, 15); b.ldp_q(2, 3, 13, 0)
         for v, zf in ((0, 28), (1, 28), (2, 29), (3, 29)): b.vfsub(v, v, zf); b.vfabs(v, v); b.vfcmge(v, 30, v)
         b.vuzp1_4s(4, 0, 1); b.vuzp2_4s(5, 0, 1); b.vorr(4, 4, 5); b.vuzp1_4s(5, 2, 3); b.vorr(4, 4, 5); b.vuzp2_4s(5, 2, 3); b.vorr(25, 4, 5)
@@ -62,11 +76,15 @@ def emit_rays(b, e, c):
         for v in range(4): b.vorr(v, v, v + 4)
         umaxp(0, 0, 1); umaxp(2, 2, 3); umaxp(25, 0, 2)
     b.umaxv_4s(0, 25); b.fmov_w_s(0, 0); b.cbz(0, f"p11f{T}_nx")
-    b.dup_4s(0, 11); b.vscvtf_4s(0, 0); KV(1, *[(i + 0.5) * N for i in range(4)]); b.vfadd(31, 0, 1) # v31 = px
+    b.dup_4s(0, 11); b.vscvtf_4s(0, 0); KV(1, *[(i * (1 if e["IS_N1X"] else 2) + 0.5) * N for i in range(4)]); b.vfadd(31, 0, 1) # v31 = px
+    if not e["IS_N1X"]: b.lsl_imm(0, 5, c, w=True); b.dup_4s(1, 0); b.vscvtf_4s(1, 1); b.vfadd(31, 31, 1)
     b.dup_4s_el(1, 26, 2); b.vfsub(16, 31, 1); st_ldr_s(2, e["ST_FOCAL_X"]); b.load_f32(3, 1.0, tmp_w=0); b.fdiv(2, 3, 2); b.vfmul_el(16, 16, 2, 0) # Xd
     # interleaved-gradient noise, rotated every TAA frame
     b.scvtf_s_w(1, 10); b.load_f32(2, 0.00583715, tmp_w=0); b.fmul(1, 1, 2)
-    st_ldr(0, e["ST_TAA_FRAME"], w=True); b.movz(1, 15, w=True); b.and_reg(0, 0, 1, w=True); b.scvtf_s_w(2, 0); b.load_f32(3, 0.38196, tmp_w=0); b.fmadd(1, 2, 3, 1)
+    st_ldr(0, e["ST_TAA_FRAME"], w=True)
+    if e["IS_N1X"]: b.movz(1, 15, w=True); b.and_reg(0, 0, 1, w=True)
+    else: b.movz(1, 1, w=True); b.and_reg(1, 0, 1, w=True); b.lsr_imm(0, 0, 2, w=True); b.movz(2, 15, w=True); b.and_reg(0, 0, 2, w=True); b.add_reg(0, 1, 0, lsl=1, w=True)    # a cell has its turn in two frames of four: count its turns, or its jitter falls into two heaps
+    b.scvtf_s_w(2, 0); b.load_f32(3, 0.38196, tmp_w=0); b.fmadd(1, 2, 3, 1)
     b.dup_4s_s(1, 1); K(2, 0.06711056); b.vfmla(1, 31, 2); b.vfcvtms_4s(2, 1); b.vscvtf_4s(2, 2); b.vfsub(1, 1, 2)
     K(2, 52.9829189); b.vfmul(1, 1, 2); b.vfcvtms_4s(2, 1); b.vscvtf_4s(2, 2); b.vfsub(1, 1, 2)                 # v1 = u [0..1)
     K(2, 0.014); K(3, 0.0030); b.vorr(21, 2, 2); b.vfmla(21, 1, 3)                                              # v21 = first step
@@ -88,13 +106,19 @@ def emit_rays(b, e, c):
     b.vfmul(11, 20, 2); b.vfsub(11, 11, 10)                                     # delta = ray z - scene z
     b.vfcmgt_z(12, 11); b.vand(12, 12, 8); K(0, 0.98); b.vfcmgt(0, 10, 0); b.vand(12, 12, 0); b.vbic(12, 12, 22)
     K(0, 0.50); K(3, 0.02); b.vfmla(3, 21, 0); b.vfmul(3, 3, 20); b.vfcmgt(3, 3, 11); b.vand(12, 12, 3)         # thickness
-    # secant between the previous sample (s / 1.5, delta v24) and this one
+    if not e["IS_N1X"]:                                                         # most steps hit nothing: only those that do need the secant. A ray that left the screen never comes back
+        b.vbic(0, 8, 22); umaxp(0, 12, 0); b.umov_d(0, 0, 0); b.umov_d(2, 0, 1); b.cbnz(0, f"p11f{T}_sec"); b.label(f"p11f{T}_go"); b.vorr(24, 11, 11); b.cbz(2, f"p11f{T}_hit")
+        K(0, 1.3); b.vfmul(21, 21, 0); b.sub_imm(1, 1, 1, w=True); b.cbnz(1, f"p11f{T}_step"); b.b(f"p11f{T}_hit"); b.label(f"p11f{T}_sec")
+    # secant between the previous sample (s / 1.3, delta v24) and this one
     K(0, 1.0 / 1.3); b.vfmul(3, 21, 0); b.vfsub(4, 21, 3); b.vfsub(5, 24, 11); K(0, -1e-4); b.vfmin(5, 5, 0)
     b.vfrecpe(6, 5); b.vfmul(6, 6, 24); K(0, 1.0); b.vfmin(6, 6, 0); KI(7, 0); b.vfmax(6, 6, 7); b.vfmla(3, 4, 6)
-    b.vbit(23, 3, 12); b.vorr(22, 22, 12); b.vorr(24, 11, 11)
-    b.vbic(0, 25, 22); b.umaxv_4s(0, 0); b.fmov_w_s(0, 0); b.cbz(0, f"p11f{T}_hit")
-    K(0, 1.3); b.vfmul(21, 21, 0)
-    b.sub_imm(1, 1, 1, w=True); b.cbnz(1, f"p11f{T}_step")
+    b.vbit(23, 3, 12); b.vorr(22, 22, 12)
+    if not e["IS_N1X"]: b.vbic(0, 8, 22); b.umaxv_4s(0, 0); b.fmov_w_s(2, 0); b.b(f"p11f{T}_go")
+    else: b.vorr(24, 11, 11)
+    if e["IS_N1X"]:
+        b.vbic(0, 25, 22); b.umaxv_4s(0, 0); b.fmov_w_s(0, 0); b.cbz(0, f"p11f{T}_hit")
+        K(0, 1.3); b.vfmul(21, 21, 0)
+        b.sub_imm(1, 1, 1, w=True); b.cbnz(1, f"p11f{T}_step")
     b.label(f"p11f{T}_hit")
     # Fresnel + puddle mask at the floor point
     K(0, 1.0); b.vorr(1, 0, 0); b.vfmla(1, 16, 16); b.vfmla(1, 17, 17); b.vfrsqrte(1, 1); b.vfmla(0, 27, 1); KI(2, 0); b.vfmax(0, 0, 2)
@@ -138,9 +162,11 @@ def emit_rays(b, e, c):
         b.vfmul(c, c, 2); b.vfmax(c, c, 1); b.vfrsqrte(4, c); b.vfmul(0, 4, 4); b.vfrsqrts(0, 0, c); b.vfmul(4, 4, 0); b.vfmul(c, c, 4); b.vfmin(c, c, 3)
         b.vfcvtzs(c, c); (b.vshl_4s(c, c, 16 - 8 * i) if i < 2 else None); b.vorr(8, 8, c)
     K(2, 255.0 / 1.1); b.vfmul(2, 13, 2); b.vfmin(2, 2, 3); b.vfcvtzs(2, 2); b.vshl_4s(2, 2, 24); b.vorr(8, 8, 2); b.vand(8, 8, 25)
-    b.sub_reg(0, 11, 26, w=True); b.add_reg(0, 8, 0, lsl=sh); b.str_q(8, 0, 0)
+    b.sub_reg(0, 11, 26, w=True); b.add_reg(0, 8, 0, lsl=sh)
+    if e["IS_N1X"]: b.str_q(8, 0, 0)
+    else: b.dup_4s(2, 5); b.vcmtst_4s(2, 2, 2); b.vbic(0, 8, 2); b.vand(1, 8, 2); b.vzip1_4s(2, 0, 1); b.vzip2_4s(3, 0, 1); b.stp_q(2, 3, 0, 0)
     b.label(f"p11f{T}_nx")
-    b.add_imm(11, 11, 4 * N, w=True); b.b(f"p11f{T}_x")
+    b.add_imm(11, 11, (4 if e["IS_N1X"] else 8) * N, w=True); b.b(f"p11f{T}_x")
     b.label(f"p11f{T}_ny")
     b.add_reg(8, 8, 9)
     b.add_imm(10, 10, N, w=True); b.b(f"p11f{T}_y")
