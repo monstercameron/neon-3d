@@ -1747,6 +1747,7 @@ Changes below are against the build right before each step, still / moving camer
 | | Coarser dither, or none | up to `-9 %`, visible edges between texture levels | Drop |
 | | Skipping parallax where it moves less than a texel | nothing | Drop |
 | | Four triangles set up at once | bit for bit the same picture, `-0.3 / +0.2 %` | Drop |
+| | Skip a triangle whose edges miss the tile (18-46 % of the raster work, but raster is only 5 % of the frame) | same picture, 720p `-0.9 / -0.4 %`, 4K `-1.3 / +0.6 %` | Drop |
 | | Banners on a core of their own | `+7 to +11 / +28 %` | Drop |
 | | 12, 14, 16 or 18 threads instead of 17 | `+20`, `+12`, `+3`, `+15 %` | Drop |
 | | Longer or shorter time slices from the kernel | two copies of one build differ as much | Drop |
