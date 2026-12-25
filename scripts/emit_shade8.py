@@ -88,7 +88,7 @@ def emit_record(b, e):
     for i, (n0, n1, n2) in enumerate((("TC_NX0", "TC_NX1", "TC_NX2"), ("TC_NZ0", "TC_NZ1", "TC_NZ2"))):
         b.ldr_s(4, 24, T[n0]); b.ldr_s(5, 24, T[n1]); b.ldr_s(6, 24, T[n2]); b.fsub(5, 5, 4); b.fsub(6, 6, 4); b.fabs(5, 5); b.fabs(6, 6); b.fmax(5, 5, 6)
         b.fmov_s_s(7, 5) if i == 0 else b.fadd(7, 7, 5)
-    b.load_f32(4, 0.2, tmp_w=0); b.fcmp(7, 4); b.bcc("lt", "s8r_bias"); K(4, 0.30); b.vfcmgt(4, 4, 3); K(5, 0.8); b.vand(4, 4, 5); b.vfmax(13, 13, 4); b.label("s8r_bias")
+    K(4, 0.2); b.fcmp(7, 4); b.bcc("lt", "s8r_bias"); K(4, 0.30); b.vfcmgt(4, 4, 3); K(5, 0.8); b.vand(4, 4, 5); b.vfmax(13, 13, 4); b.label("s8r_bias")
     b.bl("p4q_shadow"); b.vfcmgt_z(0, 14); b.vand(15, 15, 0); b.vfmul(14, 14, 15); KI(8, 0)
     b.fmaxv_4s(0, 14); b.fcmp_zero(0); b.bcc("le", "s8r_store")
     b.label("s8r_lit"); b.vorr(4, 29, 29); b.vorr(5, 30, 30); b.vorr(6, 31, 31); nrm(4, 5, 6)      # highlight of the key light (GGX)

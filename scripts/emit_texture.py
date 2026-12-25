@@ -93,14 +93,14 @@ def emit_fetch(b, e):
     b.vext_16b(4, 2, 2, 8); b.vfmul(5, 2, 4); b.faddp_2s(9, 5)                                                                   # b
     b.dup_s_el(5, 2, 3); b.dup_s_el(6, 2, 1); b.dup_s_el(7, 2, 2); b.fmul(11, 2, 5); b.fmsub(11, 6, 7, 11); b.fmul(11, 11, 11)    # area^2
     b.load_f32(12, 0.5, tmp_w=0); b.fsub(13, 8, 10); b.fmul(13, 13, 12); b.fmul(2, 13, 13); b.fmadd(2, 9, 9, 2); b.fsqrt(2, 2); b.fadd(3, 8, 10); b.fmadd(3, 3, 12, 2)  # s3 = long^2
-    b.load_f32(4, 1e-9, tmp_w=0); b.fadd(3, 3, 4); b.fdiv(4, 11, 3)                                                              # s4 = short^2
+    K(4, 1e-9); b.fadd(3, 3, 4); b.fdiv(4, 11, 3)                                                              # s4 = short^2
     b.fsub(5, 3, 10); b.fsub(7, 3, 8); b.fcmp(8, 10); b.fcsel(5, 5, 9, 10); b.fcsel(7, 9, 7, 10)                                 # long axis: (l - c, b) or (b, l - a)
-    b.fmul(12, 5, 5); b.fmadd(12, 7, 7, 12); b.load_f32(13, 1e-20, tmp_w=0); b.fadd(12, 12, 13); b.fdiv(12, 3, 12); b.fsqrt(12, 12); b.fmul(5, 5, 12); b.fmul(7, 7, 12)
+    b.fmul(12, 5, 5); b.fmadd(12, 7, 7, 12); K(13, 1e-20); b.fadd(12, 12, 13); b.fdiv(12, 3, 12); b.fsqrt(12, 12); b.fmul(5, 5, 12); b.fmul(7, 7, 12)
     st_ldr(0, T["ST_TAA_FRAME"], w=True); b.lsr_imm(2, 16, 4, w=True); b.eor_reg(2, 2, 7, w=True); b.lsr_imm(1, 0, 1, w=True); b.eor_reg(1, 1, 2, w=True); b.eor_reg(0, 0, 2, w=True)
     b.movz(2, 1, w=True); b.and_reg(1, 1, 2, w=True); b.and_reg(0, 0, 2, w=True); b.add_reg(5, 1, 0, lsl=1, w=True); b.scvtf_s_w(14, 5)        # s14: phase 0..3 over four frames
-    b.load_f32(8, 2.6, tmp_w=5); b.fmul(8, 8, 4); b.fcmp(3, 8); b.csel(2, 2, 31, 12, w=True)                                     # w2 = 0: one tap up to 1.6 : 1, else 1: two
+    K(8, 2.6); b.fmul(8, 8, 4); b.fcmp(3, 8); b.csel(2, 2, 31, 12, w=True)                                     # w2 = 0: one tap up to 1.6 : 1, else 1: two
     b.str_u(2, 24, T["TC_AN"] + 20, w=True); b.load_f32(9, 1.0, tmp_w=5); b.load_f32(8, 0.5, tmp_w=5); b.cmp_imm(2, 0, w=True); b.fcsel(9, 9, 8, 0)   # s9 = step 1 / n
-    b.load_f32(13, 1.0 / 36.0, tmp_w=5); b.fmul(13, 13, 3); b.fmax(4, 4, 13)               # up to 6 : 1 stays as sharp as the short axis allows
+    K(13, 1.0 / 36.0); b.fmul(13, 13, 3); b.fmax(4, 4, 13)               # up to 6 : 1 stays as sharp as the short axis allows
     b.load_f32(11, 0.125, tmp_w=5); b.load_f32(10, 0.25, tmp_w=5); b.fmadd(10, 14, 10, 11); b.fmul(10, 10, 9); b.fsub(10, 10, 8)              # first tap at (phase + .5) / 4n - .5
     b.label("p4q_an_n")
     # level 0..6 = 8192..128 texels: floor(log2 rho - 0.44 (- 0.12)); neighbouring groups and frames alternate, TAA turns that into a band of half and half between two levels.
@@ -135,7 +135,7 @@ def emit_fetch(b, e):
     b.add_imm(12, 5, 7); b.movz(14, ROW); b.add_reg(14, 5, 14)                                                                      # heights; the row below
     # ---- parallax: march through the height field. Heights and ray are in units of the 8-bit height, 255 = surface
     st_ldr(1, T["ST_NRM_ON"], w=True); b.cbz(1, "p4q_pom_done"); b.ldr_u(1, 24, T["TC_MIP"], w=True); b.cmp_imm(1, 4, w=True); b.bcc("hi", "p4q_pom_done")
-    height(14, 0, 1); b.fminv_4s(2, 14); b.load_f32(3, 245.0, tmp_w=0); b.fcmp(2, 3); b.bcc("ge", "p4q_pom_done")                # less than 1.4 mm deep counts as flat: at 0.1 mm the grain of the texture tossed a coin here (23 % mispredicted)
+    height(14, 0, 1); b.fminv_4s(2, 14); K(3, 245.0); b.fcmp(2, 3); b.bcc("ge", "p4q_pom_done")                # less than 1.4 mm deep counts as flat: at 0.1 mm the grain of the texture tossed a coin here (23 % mispredicted)
     b.str_q(26, 31, T["SP_ODEL_G"])
     for v, st_f, slot in ((7, "ST_PLR_X", "SP_PWX"), (8, "ST_PLR_Y", "SP_PWY"), (9, "ST_PLR_Z", "SP_PWZ")): st_ldr_s(v, T[st_f]); b.dup_4s_s(v, v); b.ldr_q(2, 31, T[slot]); b.vfsub(v, v, 2)   # V = eye - P
     tri_interp(10, T["TC_NX0"]); tri_interp(11, T["TC_NY0"]); tri_interp(12, T["TC_NZ0"])
@@ -144,8 +144,8 @@ def emit_fetch(b, e):
     tc_q(3, T["TC_BX"]); b.vfmul_el(12, 7, 3, 0); b.vfmla_el(12, 8, 3, 1); b.vfmla_el(12, 9, 3, 2)
     K(2, 1e-3); b.vfmax(10, 10, 2); v_rcp(13, 10, 2); K(2, 2.4); b.vfneg(3, 2)                                                   # limit the slide on grazing surfaces
     for v, tc in ((11, "TC_PU"), (12, "TC_PV")):
-        b.vfmul(v, v, 13); b.vfmin(v, v, 2); b.vfmax(v, v, 3); b.ldr_s(4, 24, T[tc]); b.load_f32(5, DEPTH, tmp_w=0); b.fmul(4, 4, 5); b.fmul(4, 4, 26); b.vfmul_el(v, v, 4, 0)   # texels for the full depth
-    b.vfmul(2, 7, 7); b.vfmla(2, 8, 8); b.vfmla(2, 9, 9); b.fminv_4s(2, 2); b.load_f32(3, 2.2, tmp_w=0); b.fcmp(2, 3); b.bcc("lt", "p4q_pom_near")               # closer than 1.5 m
+        b.vfmul(v, v, 13); b.vfmin(v, v, 2); b.vfmax(v, v, 3); b.ldr_s(4, 24, T[tc]); K(5, DEPTH); b.fmul(4, 4, 5); b.fmul(4, 4, 26); b.vfmul_el(v, v, 4, 0)   # texels for the full depth
+    b.vfmul(2, 7, 7); b.vfmla(2, 8, 8); b.vfmla(2, 9, 9); b.fminv_4s(2, 2); K(3, 2.2); b.fcmp(2, 3); b.bcc("lt", "p4q_pom_near")               # closer than 1.5 m
     for tag, get in (("p4q_pom", height), ("p4q_pomn", height_bl)):
         if tag == "p4q_pomn": b.label("p4q_pom_near"); get(14, 0, 1)
         K(2, 253.98); b.vfcmge(15, 14, 2); K(21, 255.0); b.vfsub(13, 21, 14); KI(20, 0); K(22, 1.0 / STEPS); KI(26, 0)            # v15 = finished lanes, v13 = previous gap, v20 = hit depth, v21 = ray height, v26 = layer
@@ -160,13 +160,13 @@ def emit_fetch(b, e):
         if tag == "p4q_pom": b.b("p4q_pom_slide")
     b.label("p4q_pom_slide")
     b.ldr_q(26, 31, T["SP_ODEL_G"]); b.vfmls(0, 11, 20); b.vfmls(1, 12, 20)
-    b.fmaxv_4s(2, 20); b.load_f32(3, 0.012, tmp_w=0); b.fcmp(2, 3); b.bcc("lt", "p4q_pom_done")                                  # nearly at the surface: nothing stands higher
+    b.fmaxv_4s(2, 20); K(3, 0.012); b.fcmp(2, 3); b.bcc("lt", "p4q_pom_done")                                  # nearly at the surface: nothing stands higher
     # towards the light: anything between the point and the open surface that stands higher than the ray throws a shadow
     tri_interp(10, T["TC_NX0"]); tri_interp(11, T["TC_NY0"]); tri_interp(12, T["TC_NZ0"])
     v_dot_k(13, 10, 11, 12, 0.16032, 0.96193, -0.22044, 2); K(2, 0.24); b.vfmax(13, 13, 2); v_rcp(14, 13, 2); KV(2, 0.16032, 0.96193, -0.22044, 0.0)
     for vt, tcb, tcp in ((11, "TC_TX", "TC_PU"), (12, "TC_BX", "TC_PV")):
         tc_q(3, T[tcb]); b.vfmul(3, 3, 2); b.dup_s_el(4, 3, 1); b.dup_s_el(5, 3, 2); b.fadd(3, 3, 4); b.fadd(3, 3, 5)
-        b.ldr_s(4, 24, T[tcp]); b.load_f32(5, DEPTH * 0.2, tmp_w=0); b.fmul(4, 4, 5); b.fmul(3, 3, 4); b.fmul(3, 3, 26); b.vfmul_el(vt, 14, 3, 0); b.vfmul(vt, vt, 20)      # texels per step
+        b.ldr_s(4, 24, T[tcp]); K(5, DEPTH * 0.2); b.fmul(4, 4, 5); b.fmul(3, 3, 4); b.fmul(3, 3, 26); b.vfmul_el(vt, 14, 3, 0); b.vfmul(vt, vt, 20)      # texels per step
     K(21, 255.0); K(22, 51.0); b.vfmls(21, 20, 21); b.vfmul(22, 22, 20); KI(15, 0); b.vorr(7, 0, 0); b.vorr(8, 1, 1)             # v21 = ray height, v22 = climb per step
     for k in range(4): b.vfadd(21, 21, 22); b.vfadd(7, 7, 11); b.vfadd(8, 8, 12); height(9, 7, 8); b.vfsub(9, 9, 21); b.vfmax(15, 15, 9)
     K(2, 9.0 / 255); b.vfmul(28, 15, 2); K(2, 1.0); b.vfmin(28, 28, 2)
@@ -218,16 +218,17 @@ def emit_fetch(b, e):
     # ---- detail layer: a second tile at 4x density (grain, fibre, scratches, weave) for surfaces within arm's reach. Its number sits in the low three bits
     # of the metal channel, texels are (tone, normal x, normal y), 128 = neutral.
     b.ldr_u(1, 24, T["TC_MIP"], w=True); b.cmp_imm(1, 2, w=True); b.bcc("hi", "p4q_det_done")
+    b.fminv_4s(2, 19); b.ldr_s(3, 24, T["TC_PU"]); b.fmul(2, 2, 3); K(3, 2048.0 * e["DETAIL_X"] * 0.62 / 2.02); b.fmul(2, 2, 3); st_ldr_s(3, T["ST_FOCAL_Y"]); b.fcmp(2, 3); b.bcc("gt", "p4q_det_done")      # the fade below is 2 - d / cos * k: gone for sure if z * k > 2
     KI(2, 7); b.vand(6, 25, 2); b.vcmeq_4s(7, 6, 2); KI(3, 3); b.vand(7, 7, 3); b.vsub_4s(6, 6, 7); KI(3, 5); b.vcmhi_4s(7, 3, 6); b.vand(6, 6, 7)   # v6 = tile 1..4 (0 = none)
     b.umaxv_4s(2, 6); b.fmov_w_s(0, 2); b.cbz(0, "p4q_det_done")
     for v, st_f, slot in ((7, "ST_PLR_X", "SP_PWX"), (14, "ST_PLR_Y", "SP_PWY"), (15, "ST_PLR_Z", "SP_PWZ")): st_ldr_s(v, T[st_f]); b.dup_4s_s(v, v); b.ldr_q(2, 31, T[slot]); b.vfsub(v, v, 2)
     tri_interp(10, T["TC_NX0"]); tri_interp(11, T["TC_NY0"]); tri_interp(12, T["TC_NZ0"])
     b.vfmul(10, 10, 7); b.vfmla(10, 11, 14); b.vfmla(10, 12, 15); b.vfabs(10, 10); K(2, 0.02); b.vfmax(10, 10, 2)                  # V.N
     b.vfmul(11, 7, 7); b.vfmla(11, 14, 14); b.vfmla(11, 15, 15); v_rcp(12, 10, 2); b.vfmul(11, 11, 12)                            # d / cos
-    b.ldr_s(2, 24, T["TC_PU"]); b.load_f32(3, 2048.0 * e["DETAIL_X"] * 0.62, tmp_w=0); b.fmul(2, 2, 3); st_ldr_s(3, T["ST_FOCAL_Y"]); b.fdiv(2, 2, 3) # detail texels per pixel
+    b.ldr_s(2, 24, T["TC_PU"]); K(3, 2048.0 * e["DETAIL_X"] * 0.62); b.fmul(2, 2, 3); st_ldr_s(3, T["ST_FOCAL_Y"]); b.fdiv(2, 2, 3) # detail texels per pixel
     b.vfmul_el(11, 11, 2, 0); K(12, 2.0); b.vfsub(12, 12, 11); K(2, 1.0); b.vfmin(12, 12, 2); KI(2, 0); b.vfmax(12, 12, 2)        # v12 = fade: full below 1, gone at 2
     b.fmaxv_4s(2, 12); b.fcmp_zero(2); b.bcc("le", "p4q_det_done")
-    b.adr(2, "tex_levels"); b.add_reg(2, 2, 1, lsl=4); b.ldr_s(2, 2, 0); b.load_f32(3, 2048.0 * e["DETAIL_X"], tmp_w=0); b.fdiv(2, 3, 2)
+    b.adr(2, "tex_levels"); b.add_reg(2, 2, 1, lsl=4); b.ldr_s(2, 2, 0); K(3, 2048.0 * e["DETAIL_X"]); b.fdiv(2, 3, 2)
     b.vfmul_el(0, 0, 2, 0); b.vfmul_el(1, 1, 2, 0); b.vfcvtms_4s(0, 0); b.vfcvtms_4s(1, 1); KI(2, 255); b.vand(0, 0, 2); b.vand(1, 1, 2)
     KI(2, 1); b.vsub_4s(3, 6, 2); KI(4, 0); b.vsmax_4s(3, 3, 4); b.vand(4, 3, 2); b.vushr_4s(5, 3, 1); b.vshl_4s(5, 5, 3); b.vadd_4s(4, 4, 5); KI(5, 36); b.vadd_4s(4, 4, 5)   # tiles 36, 37, 44, 45 of the 2048 level
     KI(5, TILE); b.vmul_4s(4, 4, 5); KI(5, ROW); b.vmla_4s(4, 1, 5); b.vshl_4s(0, 0, 3); b.vadd_4s(4, 4, 0); split(4, 0); st_ldr(12, T["ST_MIPB"] + 16)

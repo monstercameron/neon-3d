@@ -448,6 +448,10 @@ class A64HexBuilder:
 
     def load_f32(self, sd, val, tmp_w=15):
         bits, = struct.unpack("<I", struct.pack("<f", float(val)))
+        if not IS_N1X:                       # one instruction where the constant fits into it: 0 and +-(16 .. 31) / 16 * 2^(-3 .. 4)
+            e = bits >> 23 & 255
+            if bits == 0: self.emit(0x2F00E400 | sd, f"movi d{sd}, #0"); return
+            if not bits & 0x7FFFF and 124 <= e <= 131: self.emit(0x1E201000 | (bits >> 31 << 7 | (0 if e >= 128 else 1) << 6 | (e & 3) << 4 | bits >> 19 & 15) << 13 | sd, f"fmov s{sd}, #{float(val)}"); return
         self.mov_imm32(tmp_w, bits)
         self.fmov_s_w(sd, tmp_w)
 

@@ -1936,3 +1936,22 @@ Medians, 85 to 92 °C. While moving, every fifth of every run is faster. Memory 
 
 - **Checks:** 144 of 145 play-through checks pass in the full run. The one that failed is the traffic cone of section 65, which has to move 0.4 cm when hit and moved 0.1. Repeated five times each, old and new build both move it 0.5 cm every time, so it is the check that sits on its limit. Odd window sizes, `--no-half`, `--no-taa`, `--shutter 0` and `--upscale` were compared with the old build. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K.
 - **Sizes:** Oryon `216,344 B`, N1X byte for byte what it was. **Not verified:** nothing was run on N1X / Windows, none of this is in them.
+
+## 70. Fewer Instructions, Hardly Less Time, and What Did Not Pay
+
+A round of searching with little to show for it. What is in changes no pixel: 150 pictures at 720p, 1080p and 4K, still and turning, are the same to the bit.
+
+- **Grain that cannot be seen is not calculated.** Close surfaces get a fine grain that fades out with distance. The shader worked it out for every group and multiplied it by zero further away. The nearest pixel of a group and its texel size now decide first. Alone: 1080p `-1.4 %` still, `-0.6 %` moving.
+- **Constants in one instruction.** Numbers like 0, 1 or 0.5 took two instructions and a general register, in 448 places. `movi` and `fmov` do it in one. Together with eleven constants of the detail layer that now come from the pool, this takes 3 KB off the program.
+- **Together:** 720p `-0.5 / -0.4 %`, 1080p `-0.2 / -0.3 %` (still / turning). That is not more than the same build differs from itself. Instructions per frame went from `1003` to `986 M` (`-1.7 %`). The chip fills only a quarter of its slots with useful work, so taking away instructions nobody waits for buys almost nothing. It stays because it is smaller and does no harm, not because it is faster.
+
+### Measured and not built
+
+- **A quarter of the pixels on plain surfaces too,** not only in fast turns (section 69): only 2 to 7 % of the tiles are so smooth that filling them in would be off by less than one step of 255 on average, 18 % in front of a wall. At best 1 to 3 %, for a visible risk.
+- **Holding tiles that do not change** and shading only a quarter of them: about `-20 %` standing still by calculation. But the picture that stands still is the one people look at closely, moving shadows would drag behind, and a held gun always moves the camera a little. Not built.
+- **Skipping surfaces that lie completely in shadow.** The sun's shadow costs 4 % of the cycles. The test for "nothing in the way" already answers two thirds of all groups. An equal one for "wholly in shadow" could save about 1 %, below the limit of 2 %.
+
+### Around it
+
+- **Checks:** all 145 play-through checks pass, the traffic cone of section 69 among them. Ferrari, soldier and torus knot keep their `CRC32C` at 720p and 4K, four walks through the range at 1080p end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `213,224 B` (it was `216,344`), N1X byte for byte what it was. **Not verified:** nothing was run on N1X / Windows, none of this is in them.
