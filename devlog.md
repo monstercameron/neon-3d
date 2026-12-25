@@ -2100,7 +2100,7 @@ With a display of 60 Hz the seven banners took 14 % of the frame, and nobody had
 
 Percentages are the median over the pairs. At 720p single fifths of a run went as far as `-56` and `+68 %`, because the memory clock changed between the two halves of a pair (below). The walk at 120 Hz first read `-15.0 %` for that reason; the table has the repeat with 80 pairs. The last two rows are noise around zero, as expected: without a pause nothing is put off.
 
-- **What changed:** the work is the same (`323 M` cycles per frame before and after), only its place is new. The ticks were always solved ahead for the next frame. Now the workers leave them alone during the frame and take them when the picture is out, where they would otherwise fall asleep. The chip does not save power by it, the frame is just ready earlier. The picture is the same.
+- **What changed:** the work is the same (`323 M` cycles per frame before and after), only its place is new. The ticks were always solved ahead for the next frame. Now the workers leave them alone during the frame and take them when the picture is out, where they would otherwise fall asleep. The chip does not save power by it, the frame is just ready earlier. The picture is the same since section 75; as first committed (`5daa5cb`) it was not quite.
 - **When:** the engine times the pause before every frame. Only if that was longer than `0.6 ms` per tick plus `0.5 ms` are the ticks put off. Without a display clock, or when a frame needs its whole time as at 4K, they are solved during the frame as before.
 - **If the guess was wrong,** and the next frame finds ticks unfinished, the main thread helps with them and the next 20 frames solve theirs the old way. Counted: at 60 Hz 94 % of the frames are allowed to put their ticks off, at 720p and 120 Hz 86 to 96 %, in a 1080p walk at 120 Hz only 45 %. Too late were 1 to 6 frames in 360 to 720, under 1 %.
 
@@ -2121,3 +2121,24 @@ The same 720p frame takes `3.12 ms` as fast as it goes and `3.87 ms` at 60 Hz. T
 
 - **Checks:** all 145 play-through checks pass, the showroom keeps its `CRC32C` at 720p and 4K, three walks at 1080p end without a crash, and the offsets check is clean.
 - **Sizes:** Oryon `215,080 B` (it was `214,824`), N1X byte for byte the same. Only Oryon has this. **Not verified:** nothing was run on N1X / Windows.
+
+## 75. The Same Frame Is the Same Picture Again
+
+Section 74 said "same picture" and was wrong. Two runs of that build with the same input differed in 25 to 38 of 60 pictures, by up to 20 of 255 (75 dB in the worst one). Against the build before it was 43 of 60, up to 3,700 pixels, 67 dB. Nobody would see it, but every picture comparison in this log rests on the build repeating itself, and the one before did, in five runs out of five.
+
+- **It was not the banners.** Their state was the same to the last word. A comparison of the whole memory of two running games, frame by frame, showed what was not: the numbers of the triangles that are cut at the near plane (the sleeve), and the order of the triangles in the list of each screen tile.
+- **Both had always hung on which core comes first.** While two cores were busy with the banners at the start of a frame the order nearly always came out the same. Now all of them start at once. So the old build was repeatable by luck: its cut numbers already differed in 3 of 50 frames.
+- **Why the order shows:** where two surfaces lie in the same plane, as on the ceiling beams, the first triangle in the list wins the pixel.
+- **Cut triangles** now get their numbers from the triangle they come from (two vertices and two triangles are the most a cut can make) instead of from a shared counter. Scenes too large for that keep the counter.
+- **Lists in order:** sorting every list cost `+1.6 %` (5.7 M cycles). But a list is made of blocks, one per chunk of 512 triangles, that are in order already: 3 to 5 per tile, 46 at most. The rasterizer now notes where they start and goes through them by number. That costs 0.45 M cycles.
+
+| Section 74 and this in turns, 14 to 22 pairs | still | walk with fast turns | slow turn |
+| :-- | :-- | :-- | :-- |
+| 720p, as fast as it goes | `-1.3 %` | | `-0.7 %` |
+| 1080p, as fast as it goes | | `-1.5 %` | `-0.9 %` |
+
+That is noise or a little better, no gain is claimed. Two runs now match in all 60 pictures, three times out of three, and 100 pictures of a walk are the same to the bit as before section 74. The price is memory: 12 MB more at 720p, 12 to 32 at 1080p, because the numbers of cut triangles are spread out.
+
+- **Lesson:** "same picture" gets checked against the build before *and* against itself.
+- **Checks:** all 145 play-through checks pass, the showroom keeps its `CRC32C` at 720p and 4K, two walks at 1080p end without a crash, and the offsets check is clean.
+- **Sizes:** Oryon `215,528 B` (it was `215,080`), N1X byte for byte the same. The N1X build still has both races; there they were not looked at.

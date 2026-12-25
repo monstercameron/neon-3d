@@ -29,7 +29,7 @@ import (
 
 const (
 	pageTitle = "NEON-3D · Are We Ready to Ditch Programming Languages?"
-	pageDesc  = "NEON-3D is a 210.0 KiB AArch64 3D engine that draws every frame on the CPU, emitted as machine code with no compiler and no GPU. This report shows how it works and what was measured."
+	pageDesc  = "NEON-3D is a 210.5 KiB AArch64 3D engine that draws every frame on the CPU, emitted as machine code with no compiler and no GPU. This report shows how it works and what was measured."
 
 	begin = "<!-- n3d-splash -->"
 	end   = "<!-- /n3d-splash -->"
