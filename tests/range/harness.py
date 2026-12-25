@@ -109,7 +109,7 @@ class PulseSink:
         with wave.open(path, "wb") as w: w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(self.pcm().tobytes())
         return path
 
-    def close(self): self.stop = True; self.th.join(2); self.srv.close(); self.c and self.c.close()
+    def close(self): self.stop = True; self.th.join(2); self.srv.close(); self.c and self.c.close(); os.unlink(self.path)      # only ever the socket it made itself
 
 
 class Game:
@@ -311,7 +311,7 @@ class Game:
             try: self.key("ESC", 1); self.p.wait(3)
             except Exception: self.p.kill(); self.p.wait()
         self.exit = self.p.returncode
-        if self.sink: self.sink.close(); os.unlink(self.sink.path)
+        if self.sink: self.sink.close()
         try: os.unlink(self.sock_path); os.rmdir(self.dir)
         except OSError: pass
         return self.exit
