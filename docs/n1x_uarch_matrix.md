@@ -303,23 +303,23 @@ Following the exact same empirical philosophy ("use the most optimal ISA instruc
 
 ---
 
-## 8. Cross-Domain Exotic Instruction-Abuse Study (`win32/n1x_exotic_isa_probe.c`) & Wave 10 Pure-`.hex` PE32+
+## 8. Cross-Domain Exotic Instruction-Abuse Study (v2, Plain-C Verified + Load/Store) & Pure-`.hex` PE32+
 
-Measured directly on pinned **Cortex-X925 (`cpu15`, `3.35 GHz`)** and **Cortex-A725 (`cpu0`, `2.62 GHz`)**:
+Measured directly on pinned **Cortex-X925 (`cpu15`, `3.79 GHz`)** and **Cortex-A725 (`cpu0`, `2.62 GHz`)** with **7 repeated trials (median)**, equal unrolling, real L1d load→compute→store buffers, `USMMLA` (replacing sign-wrapping `SMMLA`), and full verification against plain C ([`win32/n1x_exotic_isa_probe.c`](../win32/n1x_exotic_isa_probe.c)):
 
-| Cross-Domain Trick | Original Domain | Repurposed Role | X925 | A725 | Verdict |
+| Cross-Domain Trick | Original Domain | Plain-C Verify | X925 (load+store) | A725 (load+store) | Honest Verdict |
 |---|---|---|---:|---:|---|
-| **`PMULL.1Q(x, ~0)`** | AES-GCM GHASH | 64-bit Prefix-XOR / Gray-code decode | **`0.95c`** (`6.59×`) | **`0.98c`** (`6.60×`) | 100% bit-exact 1-insn win |
-| **`PMULL.8H(x, x)`** | AES-GCM GHASH | 2D Morton Z-order interleave | **`0.30c/px`** (`1.58×` vs `BDEP`) | **`0.33c/px`** (`1.52×` vs `BDEP`) | Beats N1X-only `SVE2-BitPerm BDEP` |
-| **`AESE+AESMC` (1r/2r)** | AES-128 crypto | PRNG / film grain / blast noise | **`122.7 / 55.7 GB/s`** | **`84.9 / 38.6 GB/s`** | Adopted (chained 1r zero-`INS` in Wave 10!) |
-| **`SM4E`** | Chinese SM4 | 4-round/insn PRNG (`50.1%` aval.) | **`50.9 GB/s`** (`5.77×`) | **`42.1 GB/s`** (`7.68×`) | Beats 2-round AES on A725! |
-| **`SHA3 XAR+RAX1`** | Keccak / SHA-3 | 128-bit XOR-rotate bit-mix | **`62.0 GB/s`** (`7.02×`) | **`37.5 GB/s`** (`6.84×`) | Fast 128b mixer |
-| **Int `SQDMULH+ADD`** | Q31 DSP | True sRGB `x^(1/2.2)` gamma bit-hack | **`0.44c`** (`2.11×` vs `FSQRT`) | **`0.43c`** (`2.28×` vs `FSQRT`) | Faster AND better (`36.6` vs `32.5 dB`) than `FSQRT` |
-| **Int `(bits>>1)+C`** | Int shift+add | Fast `sqrt(x)` (`38.7 dB` / CAS weight) | **`0.21c`** (`4.33×` vs `FSQRT`) | **`0.25c`** (`3.97×` vs `FSQRT`) | Adopted in Wave 10 `p7_cas` (FP16 `USHR #1 + 0x1DE4`) |
-| **Int `0x7EF311C3-bits`** | Int subtract | Fast `1/x` + 1-NR | `0.65c` vs `FRECPE` `0.25c` | `0.80c` vs `FRECPE` `0.49c` | **Trap:** hardware `FRECPE` wins by `2.6×` |
-| **`USDOT.4S` / `SMMLA`** | INT8 AI | AoS `RGBA8` bilinear / 3×3 matrix | **`0.61c/px`** / **`0.11c/px`** | **`0.74c/px`** / **`0.24c/px`** | Adopted (`UDOT.4S` 2×2 bilinear in Wave 10 `p4q_tx_bil`) |
-| **`BFMMLA`** | BF16 AI | `Mat4 × Vec4` projection | **`48 FMA/c`** (`2×` FP32) | **`0.73c/vtx`** | Ideal for shadow verts / frustum cull |
-| **`2-Reg TBL.16B`** | Byte permute | 32-entry parallel math curve LUT | **`0.064c/px` (`15.7 px/c`)** | **`0.077c/px` (`13.0 px/c`)** | All 6 X925 pipes (`96 B/c`) |
-| **`SHA3 EOR3/BCAX`** | SHA-3 Keccak | Fused 3-input bitwise logic | `1.98×` / `0.99×` | `2.40×` / `2.04×` | Clean drop-in win |
+| **`PMULL.1Q(x, ~0)`** | AES-GCM GHASH | **EXACT** | **`0.52c`** (`4.18×` vs C / `2.89×` vs NEON) | **`1.01c`** (`3.71×` vs C / `3.67×` vs NEON) | Real bit-exact 1-insn win |
+| **`PMULL.8H(x, x)`** | AES-GCM GHASH | **EXACT** | **`0.159c/px`** (`3.43×` vs ShMask / `3.07×` vs `BDEP`) | **`0.317c/px`** (`4.29×` vs ShMask / `1.91×` vs `BDEP`) | Real win; beats `SVE2 BDEP` |
+| **`USDOT.4S` (AoS 3×3 Mat)** | INT8 AI | **EXACT (`max=0`)** | **`0.713c/px`** (`2.56×` vs C / `1.92×` vs FP16) | **`1.991c/px`** (`2.18×` vs C / `1.82×` vs FP16) | Real AoS color-matrix winner |
+| **`USMMLA` (`u8 × s8` Mat)** | INT8 AI (`I8MM`) | **EXACT (`max=0`)** | **`1.177c/px`** (`1.55×` vs C / `1.16×` vs FP16) | **`3.032c/px`** (`1.43×` vs C / `1.19×` vs FP16) | Safe `u8` fix for `SMMLA`; `USDOT` faster at 4 px/iter |
+| **`UDOT.4S` (2×2 Bilinear)** | INT8 AI | **EXACT (`0.0`)** | **`1.767c/px`** (`1.21×` vs engine `MUL+MLA`) | **`4.011c/px`** (`1.24×` vs engine `MUL+MLA`) | `0.00%` on real frame (only ~6% viewmodel px) → reverted |
+| **`2-Reg TBL.16B` (32-LUT)** | Byte permute | **EXACT** | **`0.078c/px` (`12.7 px/c`)** | **`0.102c/px` (`9.8 px/c`)** | Genuine parallel 5-bit curve LUT |
+| **FP16 Int `(bits>>1)+0x1DE4`** | Int shift+add | `max=0.0292` (10× worse) | `0.135c` (`1.11×` vs engine `FRSQRTE+FMUL`, `7.21×` vs `FSQRT`) | `0.316c` (`1.58×` vs `FRSQRTE+FMUL`, `3.15×` vs `FSQRT`) | **Reverted:** 10× error for `0.00%` frame gain |
+| **FP32 `SQDMULH+ADD` sRGB** | Q31 DSP | **`36.7 dB`** vs `32.5 dB` | `0.270c` (`0.95×` vs engine `FRSQRTE+FMUL`, `3.61×` vs `FSQRT`) | `0.408c` (`1.45×` vs `FRSQRTE+FMUL`, `2.44×` vs `FSQRT`) | Better sRGB curve, slight X925 loss vs `FRSQRTE+FMUL` |
+| **Chained 1r `AESE+AESMC`** | AES-128 crypto | 128b PRNG | `1.91c` (**`0.85×` SLOWER** vs engine `4×INS+2r AES` `1.63c`) | `1.96c` (`1.75×` vs `3.42c`) | **Reverted:** loop-carried chain hurts X925 (`-1.2%` frame) |
+| **`BFMMLA` (`Mat4 × Vec4`)** | BF16 AI | `max=0.0099` | `1.056c/vtx` (**`0.86×` SLOWER** vs FP32 `FMLA` `0.910c`) | `2.644c/vtx` (**`0.85×` SLOWER** vs FP32 `2.243c`) | **Trap:** `BFCVTN` + `TRN` overhead loses with real load/store |
+| **`SHA3 EOR3 / BCAX`** | SHA-3 Keccak | **EXACT** | `1.05×` / `1.01×` | `1.00×` / `0.98×` | **No win** once real 3-input loads + store are included |
+| **Int `0x7EF311C3-bits` `1/x`** | Int subtract | `rel=0.0017` | `0.255c` (`0.99×` vs `FRECPE` `0.253c`) | `0.518c` (`0.96×` vs `FRECPE` `0.498c`) | **No win** vs hardware `FRECPE` |
 
-- **Pure-`.hex` Windows 11 ARM64 PE32+ Executable (`scripts/emit_win32_pe.py` → `build/neon3d_n1x.exe` & `src/aarch64/neon3d_n1x_pe.hex`, `118,784 B` / `116.0 KiB`):** Eliminates Clang/C on Windows completely (static 6-DLL Import Table + pure emitted AArch64 Win32/DPI/RawInput/`waveOut` runtime). With Wave 10 (`UDOT.4S` bilinear, zero-`INS` chained `AESE+AESMC` grain, FP16 bit-shift CAS `sqrt`, single-transfer Bloom zero-skip), pure-`.hex` N1X Shoothouse jumped **`327 → 353–355 FPS` (`+8.0%`)** at 720p, **`173 → 187–189 FPS` (`+8.1%`)** at 1080p, and Soldier 720p reached **`529 FPS` (`1.88 ms`)**.
+- **Pure-`.hex` Windows 11 ARM64 PE32+ Executable (`scripts/emit_win32_pe.py` → `build/neon3d_n1x.exe` & `src/aarch64/neon3d_n1x_pe.hex`, `119,808 B` / `117.0 KiB`):** Eliminates Clang/C on Windows completely (`0` instructions writing GPR `x18` TEB verified automatically across `.text`, worker `TEB.StackBase`/`StackLimit` sync, pure-AArch64 VEH crash logger, Per-Monitor V2 DPI, Raw Input, and `winmm waveOut` audio). Interleaved & ABBA-alternated real-frame tests (`600` frames/cfg) confirmed all 4 Wave 10 exotic candidates were neutral or slightly slower (`0.00%` at 4K `16.43 ms`, `-0.4%` to `-3.5%` at 720p/1080p) vs the already-optimized engine, so all 4 were reverted — shipping **`372–382 FPS` (`2.61–2.68 ms`)** @ 720p, **`197 FPS` (`5.05 ms`)** @ 1080p, and **`60–61 FPS` (`16.43 ms`)** @ 4K UHD.

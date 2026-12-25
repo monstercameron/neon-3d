@@ -6,7 +6,7 @@
 
 > **Linux AArch64 ELF64 (`build/neon3d_m1_obj`, `103,864 B` / `101.4 KiB`):** Zero C compiler · Zero LLVM · Zero assembler · Zero linker · Zero libc · Zero `libpthread` · Zero `libwayland` · Zero GPU
 >
-> **Windows 11 ARM64 PE32+ (`build/neon3d_n1x.exe`, `118,784 B` / `116.0 KiB`, [`src/aarch64/neon3d_n1x_pe.hex`](src/aarch64/neon3d_n1x_pe.hex)):** Also **zero C compiler, zero Clang, zero assembler, zero linker, zero CRT** — emitted directly as a standalone Windows ARM64 PE32+ binary via [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) with a static 6-DLL Import Table, pure AArch64 Per-Monitor V2 DPI window/Raw Input bridge, and live `winmm waveOut` audio (the legacy Clang-compiled diagnostic/probe host remains in [`win32/`](win32/)).
+> **Windows 11 ARM64 PE32+ (`build/neon3d_n1x.exe`, `119,808 B` / `117.0 KiB`, [`src/aarch64/neon3d_n1x_pe.hex`](src/aarch64/neon3d_n1x_pe.hex)):** Also **zero C compiler, zero Clang, zero assembler, zero linker, zero CRT** — emitted directly as a standalone `x18`-TEB-pure Windows ARM64 PE32+ binary via [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) with a static 6-DLL Import Table, pure AArch64 Per-Monitor V2 DPI window/Raw Input bridge, VEH crash logger, and live `winmm waveOut` audio (the legacy Clang-compiled diagnostic/probe tools remain in [`win32/`](win32/)).
 >
 > **Core Toolchain:** Emitted with [vercel-labs/zerolang](https://github.com/vercel-labs/zerolang) (`zero verify-leaf` + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md) SMT-LIB2 VC generation; shipped receipts have `solver: none`) · Interactive report powered by [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) + [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets) · Code licensed under [MIT](LICENSE) (third-party assets documented in [`ASSETS_LICENSES.md`](ASSETS_LICENSES.md))
 
@@ -59,7 +59,7 @@ NEON-3D is an empirical systems experiment designed to test what happens when yo
 ### 1. Where Direct-to-Silicon Wins — and Where It Ties Hardware-Aware C
 - **Zero abstraction tax:** An entire AAA-featured 3D engine, rigid-body physics engine, skeletal animation system, 16-voice hybrid polyphonic audio mixer, Wayland compositor client, and native Lua JIT fits in **`103,864 bytes`** (`101.4 KiB`, Linux ELF64) — smaller than a single JPEG thumbnail.
 - **Exact microarchitecture co-design (honest attribution):** Direct instruction emission made it trivial to pin `24` live floating-point Lua variables across `s8..s31`, pack `64 B` column-major bones onto single L1 cache lines, flip `FPCR.AH=1` on Oryon (`FEAT_RPRES`, `22.5-bit` `FRECPE`/`FRSQRTE`), and emit a second `--target n1x` (`103,736 B`) profile tuned for Cortex-X925/A725 SVE2 gather and 4-cluster DSU scheduling. However, head-to-head testing against Clang `-O3` C running the **exact same algorithm** ([`win32/bench_c_vs_asm.c`](win32/bench_c_vs_asm.c)) shows a **3% tie** (`6.22 µs` actual `.hex` binary vs `6.04 µs` `<arm_neon.h>` C). The `4.6×–4.7×` kernel speedups come from **knowing the chip and algorithm**, not from avoiding C.
-- **Zero external runtime libraries on BOTH OSes:** On Linux, `build/neon3d_m1_obj` (`101.4 KiB` ELF64) speaks raw Linux syscalls (`mmap`, `clone`, `futex`, `socket`/`sendmsg` for Wayland `wl_shm`, `clock_gettime`). On Windows 11 ARM64, [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) emits a standalone **`118,784 B` (`116.0 KiB`) pure-`.hex` PE32+ `.exe`** ([`src/aarch64/neon3d_n1x_pe.hex`](src/aarch64/neon3d_n1x_pe.hex)) with zero C compiler, zero assembler, and zero linker — statically importing `KERNEL32`, `USER32`, `GDI32`, `DWMAPI`, `WINMM`, and `API-MS-WIN-CORE-SYNCH-L1-2-0` straight into emitted AArch64 machine code (live speaker playback is wired on Windows `waveOut`; Linux ALSA/PipeWire output is not yet wired).
+- **Zero external runtime libraries on BOTH OSes:** On Linux, `build/neon3d_m1_obj` (`101.4 KiB` ELF64) speaks raw Linux syscalls (`mmap`, `clone`, `futex`, `socket`/`sendmsg` for Wayland `wl_shm`, `clock_gettime`). On Windows 11 ARM64, [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) emits a standalone **`119,808 B` (`117.0 KiB`) pure-`.hex` PE32+ `.exe`** ([`src/aarch64/neon3d_n1x_pe.hex`](src/aarch64/neon3d_n1x_pe.hex)) with zero C compiler, zero assembler, zero linker, and `0` writes to Windows's reserved `x18` TEB register — statically importing `KERNEL32`, `USER32`, `GDI32`, `DWMAPI`, `WINMM`, and `API-MS-WIN-CORE-SYNCH-L1-2-0` straight into emitted AArch64 machine code (live speaker playback is wired on Windows `waveOut`; Linux ALSA/PipeWire output is not yet wired).
 
 ### 2. Where Programming Languages Still Earn Their Keep
 - **No ABI or ISA safety net:** One mistyped encoding — such as AArch64 `ADD Xd, Xn, Xm, LSL #k` interpreting register `31` as `XZR` instead of `SP` — silently corrupts pointers unless the emitter enforces explicit assertions (now guarded in `add_reg`/`sub_reg`).
@@ -149,13 +149,13 @@ Optimizations did not happen independently — each architectural tier strictly 
 
 > Requires **Linux AArch64** (NEON required; Wayland compositor for interactive window mode, or `--bench` / `--ppm` for headless operation) or **Windows 11 ARM64** via [`win32/`](win32/). Core engine emitted & checked with [`vercel-labs/zerolang`](https://github.com/vercel-labs/zerolang) + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md); Windows host compiled with Clang (`win32/neon3d_win32.c` + `win32/syscall_tramp.S`).
 
-### 1. Emit the `103,864 B` Linux ELF64 Binary & `118,784 B` Pure-`.hex` Windows ARM64 PE32+ Binary
+### 1. Emit the `103,864 B` Linux ELF64 Binary & `119,808 B` Pure-`.hex` Windows ARM64 PE32+ Binary
 ```bash
-# Re-emit Oryon .hex + byte-identical Linux ELF64 binary (build/neon3d_m1_obj) & N1X .hex (103,768 B)
+# Re-emit Oryon .hex + byte-identical Linux ELF64 binary (build/neon3d_m1_obj) & N1X .hex (103,816 B)
 python3 scripts/emit_m1_hex.py --target oryon   # writes src/aarch64/neon3d_m1_obj.hex + build/neon3d_m1_obj
 python3 scripts/emit_m1_hex.py --target n1x     # writes src/aarch64/neon3d_n1x.hex
 
-# Emit 100% pure-.hex standalone Windows 11 ARM64 PE32+ .exe (118,784 B — ZERO C compiler, ZERO Clang!)
+# Emit 100% pure-.hex standalone Windows 11 ARM64 PE32+ .exe (119,808 B — ZERO C compiler, ZERO Clang!)
 python3 scripts/emit_win32_pe.py                # writes src/aarch64/neon3d_n1x_pe.hex + build/neon3d_n1x.exe
 
 # Optional: rebuild Lua gameplay bytecode after editing scripts/range_game.lua
@@ -217,8 +217,8 @@ touch ../docs/.nojekyll
 | Path | Description |
 | :--- | :--- |
 | [`build/neon3d_m1_obj`](build/neon3d_m1_obj) | Reproducible `103,864 B` (`101.4 KiB`, `sha256:0c6a4937e38b...`) pure-[`zerolang`](https://github.com/vercel-labs/zerolang) Linux AArch64 ELF64 engine binary |
-| [`scripts/emit_m1_hex.py`](scripts/emit_m1_hex.py) | Dual-target AArch64 machine-code emitter (`--target oryon` writes `.hex` + `build/neon3d_m1_obj`; `--target n1x` writes `neon3d_n1x.hex`, `103,768 B`, incl. Wave 10 `UDOT.4S` bilinear & zero-`INS` chained AES grain) |
-| [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) | Pure-`.hex` Windows 11 ARM64 PE32+ emitter (`src/aarch64/neon3d_n1x_pe.hex` + standalone `118,784 B` `build/neon3d_n1x.exe` — zero C compiler, zero Clang, zero linker!) |
+| [`scripts/emit_m1_hex.py`](scripts/emit_m1_hex.py) | Dual-target AArch64 machine-code emitter (`--target oryon` writes `.hex` + `build/neon3d_m1_obj`; `--target n1x` writes `neon3d_n1x.hex`, `103,816 B`, `x18`-TEB pure) |
+| [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) | Pure-`.hex` Windows 11 ARM64 PE32+ emitter (`src/aarch64/neon3d_n1x_pe.hex` + standalone `119,808 B` `build/neon3d_n1x.exe` — zero C compiler, zero Clang, zero linker, automated `0`-write `x18` verifier!) |
 | [`scripts/emit_ecs_jolt.py`](scripts/emit_ecs_jolt.py) | `64 B` SoA ECS + `46×–71×` NEON Jolt rigid-body physics emitter |
 | [`scripts/emit_lua_vm.py`](scripts/emit_lua_vm.py) | NLUA bytecode VM + `1.1 KiB` `24-reg` zero-spill native AArch64 Lua JIT emitter (with lock-free `audio.play` / `audio.play_3d` syscalls) |
 | [`scripts/emit_audio_engine.py`](scripts/emit_audio_engine.py) | `~4.5 KiB` pure-zerolang 16-voice hybrid polyphonic AArch64 sound engine: looping stereo tactical BG music (`--bgm <wav>`), looping warehouse ambience + periodic spatialized room accents, and 10 interactive shoothouse WAV action clips ([`assets/audio/`](assets/audio/), `LD2.8H` + `FMLA.8H` + `48.16` pitch resampler) + zero-asset procedural fallback (`AESE+AESMC` blast noise, `FCMLA` modal synth, `FRECPE.8H` limiter; **`1.46 µs`** / `10.67 ms` block = **`7,306×`** realtime; live playback currently wired on Windows `winmm waveOut` only) |
