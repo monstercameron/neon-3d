@@ -113,7 +113,7 @@ class PulseSink:
 
 
 class Game:
-    def __init__(self, binary="build/neon3d_m1_obj", res=(1280, 720), hz=60.0, scene=None, extra=(), threads=17, audio=True, cpus=None):
+    def __init__(self, binary=os.environ.get("NEON3D_BIN", "build/neon3d_m1_obj"), res=(1280, 720), hz=60.0, scene=None, extra=(), threads=17, audio=True, cpus=None):
         self.res, self.hz = res, hz; self.ecs = "--ecs" in (scene or SCENE)
         self.dir = tempfile.mkdtemp(prefix="wl_")
         self.sock_path = os.path.join(self.dir, "wl")

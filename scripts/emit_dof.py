@@ -63,7 +63,10 @@ def emit_tile(b, e):
     b.movz(0, ROW, w=True); b.mul(10, 9, 0); b.add_imm(0, 31, PLANES + 2 * PAD_X); b.add_reg(10, 10, 0)                                                 # x10 = first pixel of the row in the planes
     b.label("dof_have"); b.cbz(6, "dof_skip", w=True)
     # ==== a row
-    b.mul(0, 7, 13); b.add_reg(0, 0, 26, lsl=2); b.add_reg(3, 20, 0); b.add_reg(5, 18, 0); b.mov(4, 10); b.mov(8, 26, w=True); KH(16, 0.45); KH(17, 0.80 * VM); KH(18, -0.04); KH(19, 1.0); movi0(24)
+    b.mul(0, 7, 13); b.add_reg(0, 0, 26, lsl=2); b.add_reg(3, 20, 0)
+    if e.get("NO_X18"): e["st_ldr"](5, e["ST_DOF_TMP"]); b.add_reg(5, 5, 0)
+    else: b.add_reg(5, 18, 0)
+    b.mov(4, 10); b.mov(8, 26, w=True); KH(16, 0.45); KH(17, 0.80 * VM); KH(18, -0.04); KH(19, 1.0); movi0(24)
     b.label("dof_x"); b.add_imm(0, 8, 8, w=True); b.cmp_reg(0, 25, w=True); b.bcc("hi", "dof_x4"); b.ldp_q_post(0, 1, 3, 32)
     b.cmp_imm(8, 16, w=True); b.bcc("lo", "dof_st"); b.sub_imm(0, 14, 24, w=True); b.cmp_reg(8, 0, w=True); b.bcc("hi", "dof_st")
     b.ldr_q(2, 4, 0); b.ldr_q(3, 4, P)                                     # circle, depth
@@ -85,7 +88,10 @@ def emit_tile(b, e):
     b.label("dof_st"); b.stp_q(0, 1, 5, 0); b.add_imm(5, 5, 32); b.add_imm(4, 4, 16); b.add_imm(8, 8, 8, w=True); b.b("dof_x")
     b.label("dof_x4"); b.cmp_reg(8, 25, w=True); b.bcc("hs", "dof_ny"); b.ldr_q(0, 3, 0); b.str_q(0, 5, 0); b.b("dof_ny")                              # four columns left at the right end
     # ==== rows in focus
-    b.label("dof_skip"); b.label("dof_copy"); b.mul(0, 7, 13); b.add_reg(0, 0, 26, lsl=2); b.add_reg(3, 20, 0); b.add_reg(5, 18, 0); b.mov(8, 26, w=True)
+    b.label("dof_skip"); b.label("dof_copy"); b.mul(0, 7, 13); b.add_reg(0, 0, 26, lsl=2); b.add_reg(3, 20, 0)
+    if e.get("NO_X18"): e["st_ldr"](5, e["ST_DOF_TMP"]); b.add_reg(5, 5, 0)
+    else: b.add_reg(5, 18, 0)
+    b.mov(8, 26, w=True)
     b.label("dof_cx"); b.ldr_q(0, 3, 0); b.str_q(0, 5, 0); b.add_imm(3, 3, 16); b.add_imm(5, 5, 16); b.add_imm(8, 8, 4, w=True); b.cmp_reg(8, 25, w=True); b.bcc("lo", "dof_cx"); b.b("dof_ny")
     b.label("dof_ny"); b.movz(0, ROW, w=True); b.add_reg(10, 10, 0); b.add_imm(7, 7, 1, w=True); b.b("dof_y")
     b.label("dof_done"); b.mov_imm32(0, FRAME); u(0x8B2063FF, "add sp, sp, x0")

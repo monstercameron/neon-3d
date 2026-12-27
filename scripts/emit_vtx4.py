@@ -86,8 +86,9 @@ def loop(b, e, kind, still, base):
         else: o = (3, 5, 6)
         b.vfsub(4, o[0], 11); b.vfsub(7, o[1], 12); b.vfsub(15, o[2], 13); view(4, 7, 15, 27, 0, 1, 2, 3, (16, 17, 18, 19)); b.vfmax(18, 18, 22)
         b.vfmul_el(16, 16, 28, 0); b.vfmul(16, 16, 23); b.vfmul_el(17, 17, 29, 0); b.vfmul(17, 17, 23); b.vfmul(18, 18, 23); b.vsub_4s(19, 19, 19)
-        turn(b, (16, 17, 18, 19), (4, 7, 15, 16), (0, 1, 2, 20)); b.stp_q(4, 7, 18, 0); b.stp_q(15, 16, 18, 32); b.add_imm(18, 18, 64)
-    else: b.add_imm(18, 18, 64)
+        P1 = e["_R_P1"]
+        turn(b, (16, 17, 18, 19), (4, 7, 15, 16), (0, 1, 2, 20)); b.stp_q(4, 7, P1, 0); b.stp_q(15, 16, P1, 32); b.add_imm(P1, P1, 64)
+    else: P1 = e["_R_P1"]; b.add_imm(P1, P1, 64)
     # light space and normal. Hall and bodies at rest: what is there from before is still right
     if full:
         x = 2

@@ -54,12 +54,14 @@ func newBundle() *i18n.Bundle {
 	return b
 }
 
-// NewApp constructs the 8-page GoWebFrameWerks + GoWebFrameWidgets report:
+// NewApp constructs the 10-page GoWebFrameWerks + GoWebFrameWidgets report:
 //   - /             Thesis, 4K Video Showcase, Live Flamegraph, C vs Bare-Metal Evidence, Precedence DAG & Gallery
 //   - /zerolang     vercel-labs/zerolang: The Inspiration, Toolchain & Proof Receipts Behind NEON-3D
 //   - /journey      Research Journey & Devlog: "We Built 10 Clever Optimizations and Threw Out 7"
 //   - /uarch        Qualcomm Oryon 18-Core CPU Microarchitecture & PMU ISA Exploration
 //   - /n1x          NVIDIA RTX Spark N1X 20-Core CPU uArch, Flamegraph & ISA Matrix
+//   - /m4           Apple M4 and macOS: the chip as measured, the port, its faults and its speed
+//   - /compare      Oryon, N1X and Apple M4 side by side
 //   - /cloth        Cloth banners: the neural solver, mesh, shading and bullets on the CPU
 //   - /windowing    Hyprland Wayland vs Windows 11 Win32 Windowing & Input Hooks
 //   - /architecture NEON-3D Core Engine Microarchitecture Infographic Walkthrough
@@ -71,6 +73,8 @@ func NewApp(opts ...router.MuxOption) *app.App {
 	mux.Handle("/devlog", journeyPage)
 	mux.Handle("/uarch", uarchPage)
 	mux.Handle("/n1x", n1xUarchPage)
+	mux.Handle("/m4", m4Page)
+	mux.Handle("/compare", comparePage)
 	mux.Handle("/windowing", windowingPage)
 	mux.Handle("/architecture", engineArchPage)
 	mux.Handle("/cloth", clothPage)
@@ -126,6 +130,8 @@ func pageShell(ctx context.Context, _ *router.Context, activePage, pageTitle str
 				{ID: "nav-journey", Label: kit.Lit("Journey"), Href: "/journey", Current: isPage("journey")},
 				{ID: "nav-uarch", Label: kit.Lit("Oryon uArch"), Href: "/uarch", Current: isPage("uarch")},
 				{ID: "nav-n1x", Label: kit.Lit("N1X uArch"), Href: "/n1x", Current: isPage("n1x")},
+				{ID: "nav-m4", Label: kit.Lit("Apple M4"), Href: "/m4", Current: isPage("m4")},
+				{ID: "nav-compare", Label: kit.Lit("Compare"), Href: "/compare", Current: isPage("compare")},
 				{ID: "nav-win", Label: kit.Lit("Hyprland vs Win32"), Href: "/windowing", Current: isPage("windowing")},
 				{ID: "nav-arch", Label: kit.Lit("Engine uArch"), Href: "/architecture", Current: isPage("architecture")},
 			},
@@ -793,6 +799,21 @@ func deepDiveNavSection(ctx context.Context) h.Node {
 				Title:   kit.Lit("NVIDIA N1X 20-Core"),
 				Text:    kit.Lit("Interactive 20-core DSU topology, 220 ns cluster-bounce heatmap, 102-instruction ISA matrix, and Waves 1–11."),
 			}),
+			deepDiveCard(ctx, "m4", widgets.CardOpts{
+				Eyebrow: kit.Lit("CPU, macOS"),
+				Title:   kit.Lit("Apple M4 10-Core"),
+				Text:    kit.Lit("The engine as a signed Mac program written by the emitter: caches, instructions and matrix unit as measured, the port and its faults."),
+			}),
+			deepDiveCard(ctx, "compare", widgets.CardOpts{
+				Eyebrow: kit.Lit("Three chips"),
+				Title:   kit.Lit("Oryon, N1X and M4"),
+				Text:    kit.Lit("One scene, three processors: speed, memory, instructions, and what the emitter does differently on each."),
+			}),
+			deepDiveCard(ctx, "cloth", widgets.CardOpts{
+				Eyebrow: kit.Lit("Physics"),
+				Title:   kit.Lit("Cloth on the CPU"),
+				Text:    kit.Lit("Seven banners moved by a small neural network in machine code: how a tick works, what bullets do, and what it costs."),
+			}),
 			deepDiveCard(ctx, "windowing", widgets.CardOpts{
 				Eyebrow: kit.Lit("OS hooks and audio"),
 				Title:   kit.Lit("Hyprland vs Win32"),
@@ -907,6 +928,8 @@ func reproSection(ctx context.Context) h.Node {
 		"python3 scripts/emit_m1_hex.py --target oryon   # writes src/aarch64/neon3d_m1_obj.hex + build/neon3d_m1_obj",
 		"python3 scripts/emit_m1_hex.py --target n1x     # writes src/aarch64/neon3d_n1x.hex",
 		"python3 scripts/emit_win32_pe.py                # writes src/aarch64/neon3d_n1x_pe.hex + build/neon3d_n1x.exe (zero C!)",
+		"python3 scripts/emit_m1_hex.py --target m4      # writes src/aarch64/neon3d_m4.hex",
+		"python3 scripts/emit_macos_macho.py             # writes build/neon3d_m4, a signed Mac program (265,520 B)",
 		"",
 		"# 2. Launch the Triple-A Shoothouse live on Linux Wayland (zero C/LLVM/libc)",
 		"./build/neon3d_m1_obj assets/pistol_fps.obj --fps \\",
@@ -962,6 +985,8 @@ func footerSection(ctx context.Context) h.Node {
 					{Label: kit.Lit("Research Journey"), Href: "/journey"},
 					{Label: kit.Lit("Oryon 18-Core uArch"), Href: "/uarch"},
 					{Label: kit.Lit("N1X 20-Core uArch"), Href: "/n1x"},
+					{Label: kit.Lit("Apple M4 and macOS"), Href: "/m4"},
+					{Label: kit.Lit("Three Chips Compared"), Href: "/compare"},
 					{Label: kit.Lit("Hyprland vs Win32"), Href: "/windowing"},
 					{Label: kit.Lit("Core Engine uArch"), Href: "/architecture"},
 					{Label: kit.Lit("Cloth Physics"), Href: "/cloth"},

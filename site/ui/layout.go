@@ -151,6 +151,8 @@ var (
 		"windowing":    "--n3d-core-big-alt",
 		"architecture": "--n3d-phase-postfx",
 		"cloth":        "--n3d-phase-raster",
+		"m4":           "--n3d-mem-fabric",
+		"compare":      "--n3d-core-os",
 	}
 	// Every page has one colour from the pipeline palette. It fills the band behind
 	// the title and marks the current link, the main button and the section rules.
@@ -162,13 +164,13 @@ var (
 		return m
 	}()
 	statHues       = []*ds.Lazy{statHue("--n3d-phase-shading"), statHue("--n3d-core-big"), statHue("--n3d-phase-postfx"), statHue("--n3d-phase-geom")}
-	hueRuleStyle   = sheet("block-size: var(--fw-space-xs); margin-block-end: var(--fw-space-lg); background: linear-gradient(to right, var(--n3d-core-small) 0 13%, var(--n3d-mem-cache) 0 25%, var(--n3d-phase-shading) 0 38%, var(--n3d-core-big) 0 50%, var(--n3d-phase-geom) 0 63%, var(--n3d-core-big-alt) 0 75%, var(--n3d-phase-postfx) 0 88%, var(--n3d-phase-raster) 0)")
+	hueRuleStyle   = sheet("block-size: var(--fw-space-xs); margin-block-end: var(--fw-space-lg); background: linear-gradient(to right, var(--n3d-core-small) 0 10%, var(--n3d-mem-cache) 0 20%, var(--n3d-phase-shading) 0 30%, var(--n3d-core-big) 0 40%, var(--n3d-phase-geom) 0 50%, var(--n3d-mem-fabric) 0 60%, var(--n3d-core-os) 0 70%, var(--n3d-core-big-alt) 0 80%, var(--n3d-phase-postfx) 0 90%, var(--n3d-phase-raster) 0)")
 	tileFieldStyle = ds.Lazy{Build: func() css.Sheet {
 		return css.Style(css.Decls("display: none; align-self: end; width: 100%; height: auto"),
 			css.Media(ds.AtLG, css.Decls("display: block")))
 	}}
 
-	// Six cards: two rows of three on laptops, pairs on tablets, a list on phones.
+	// The cards: rows of three on laptops, pairs on tablets, a list on phones.
 	deepDiveGridStyle = ds.Lazy{Build: func() css.Sheet {
 		return css.Style(css.Decls("display: grid; grid-template-columns: var(--fw-cols-one); gap: var(--fw-space-sm)"),
 			css.Media(ds.AtMD, css.Decls("grid-template-columns: repeat(2, minmax(0, 1fr))")),

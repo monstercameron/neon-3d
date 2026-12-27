@@ -949,10 +949,108 @@ func renderInteractiveTopologySection(ctx context.Context, spec topoChipSpec, de
 	)
 }
 
+func buildM4TopologySpec() topoChipSpec {
+	// Two asymmetric clusters inside 1160x436 viewBox:
+	// Cluster 0 (left: x=24..544, 4x P-cores @ 4.413 GHz + 16 MiB Shared L2 + 1x Shared 512-bit SME2)
+	// Cluster 1 (right: x=576..1136, 6x E-cores @ 2.730 GHz + 4 MiB Shared L2)
+	c0 := topoClusterSpec{
+		ID: "m4_p", Name: "PERFORMANCE CLUSTER · 4× P-CORE (4.413 GHz)", Badge: "16 MiB Shared L2 · 1× Shared 512b SME",
+		X: 24, Y: 44, W: 520, H: 256,
+		SharedID: "m4_l2_p", SharedName: "P-CLUSTER SHARED L2 · 16 MiB + SINGLE 512-BIT SME UNIT",
+		SharedSub:  "4.87–6.72 ns L2 · 277.7 GB/s DC ZVA · 992 GFLOP/s FMOPA (14.2× cloth!)",
+		SharedLat:  "4.87 ns L2 · 31.4 ns P↔P · 1× SME",
+		SharedNote: "16 MiB shared L2 serving 4× 4.413 GHz P-cores (192K L1i + 128K L1d each, 1.30–1.44 ns hit). Holds the entire 720p/1080p V-Buffer, shadow map, and hot textures with 48 MiB L2 STLB reach (3,072 × 16 KiB pages). One shared 512-bit SME unit runs neural cloth 14.2× faster than NEON (serialized to 1 P-core at a time via CC_BUSY).",
+		SharedY:    236, SharedH: 52,
+	}
+	c1 := topoClusterSpec{
+		ID: "m4_e", Name: "EFFICIENCY CLUSTER · 6× E-CORE (2.730 GHz)", Badge: "4 MiB Shared L2 · 90.4 GB/s Read BW",
+		X: 576, Y: 44, W: 560, H: 256,
+		SharedID: "m4_l2_e", SharedName: "E-CLUSTER SHARED L2 · 4 MiB",
+		SharedSub:  "5.82–6.80 ns L2 · 90.4 GB/s 6E DRAM read · 8.0× slower SME (P-only guard!)",
+		SharedLat:  "5.82 ns L2 · 267 ns DRAM (3.2× P)",
+		SharedNote: "6× 2.730 GHz E-cores (128K L1i + 64K L1d, 1.13 ns hit) sharing a 4 MiB L2. Delivers 90.4 GB/s aggregate DRAM read bandwidth (helping push 10-core total to 104.8 GB/s), but suffers 267–289 ns DRAM pointer-chase latency and 269.1 ns P↔E coherency hops — so M4's scheduler isolates its queue 128 B apart (+0x80) and guards SME cloth to P-cores only.",
+		SharedY:    236, SharedH: 52,
+	}
+
+	var cores []topoCoreSpec
+	// 4 P-cores in a 2x2 grid inside left cluster (x=40..528)
+	for i := 0; i < 4; i++ {
+		col, row := i%2, i/2
+		role := fmt.Sprintf("P-core worker tid %d (QOS_CLASS_USER_INTERACTIVE): runs 128B-isolated cl0 queue, 100%% of 512-bit SME neural cloth (14.2× vs NEON), 1.0/c IEEE FDIV.4S/8H, and 3.25c CASAL.", i)
+		if i == 0 {
+			role = "Main P-core thread tid 0 (QOS_CLASS_USER_INTERACTIVE): runs game logic, 24-reg MAP_JIT Lua JIT, Jolt Physics, dispatches cl0/cl1 queues, and participates directly in every parallel phase."
+		}
+		cores = append(cores, topoCoreSpec{
+			ID: fmt.Sprintf("m4_p%d", i), CPUIndex: i,
+			Label: fmt.Sprintf("P-Core #%d", i), SubLabel: fmt.Sprintf("t%d · 128K L1d · 4× SIMD", i),
+			Tier: "big", ClusterIdx: 0,
+			X: 48 + float64(col)*242, Y: 82 + float64(row)*76, W: 228, H: 66,
+			Clock: "4.413 GHz", Pipes: "6 ALU · 4×128b SIMD · 4× FCVT · 2× UMOV",
+			Caches:     "192K L1i + 128K L1d (1.30–1.44 ns, 128B line) + 16 MiB Shared L2 + 48 MiB STLB",
+			EngineRole: role,
+			ActiveGeom: true, ActiveP4: true, ActiveP720: true, ActiveP4K: true,
+		})
+	}
+	// 6 E-cores in a 2x3 grid inside right cluster (x=592..1120)
+	for i := 0; i < 6; i++ {
+		col, row := i%3, i/3
+		tid := 4 + i
+		cores = append(cores, topoCoreSpec{
+			ID: fmt.Sprintf("m4_e%d", i), CPUIndex: tid,
+			Label: fmt.Sprintf("E-Core #%d", i), SubLabel: fmt.Sprintf("t%d · 64K L1d · 2–3× SIMD", tid),
+			Tier: "small", ClusterIdx: 1,
+			X: 594 + float64(col)*178, Y: 82 + float64(row)*76, W: 166, H: 66,
+			Clock: "2.730 GHz", Pipes: "4 ALU · 2×128b SIMD · 40% P-core speed",
+			Caches:     "128K L1i + 64K L1d (1.13 ns, 128B line) + 4 MiB Shared L2 (5.82 ns)",
+			EngineRole: fmt.Sprintf("E-core worker tid %d (QOS_CLASS_USER_INITIATED): pulls 128B-isolated cl1 queue (+0x80, 40:24 weight split) for P4 shading & 4K post-FX; explicitly barred from SME neural cloth (8.0× slower on E-cores).", tid),
+			ActiveGeom: false, ActiveP4: true, ActiveP720: false, ActiveP4K: true,
+		})
+	}
+
+	return topoChipSpec{
+		Key:        "m4",
+		Title:      "Explore Apple M4 (10-Core): 4× P-Core (16M L2 + SME) + 6× E-Core & 269 ns P↔E Cliff",
+		Lead:       "Click any P-core, E-core, shared L2, coherent fabric, or unified memory bus to inspect bare-silicon measurements — switch to 'Measure Core-to-Core Hop' to compare 31.4 ns P↔P against the 269.1 ns P↔E cliff (8.57×!), or toggle 'Engine Phase Overlay'.",
+		Caption:    "APPLE M4 (T8132 · MAC16,10) DIE MAP · 4× P (4.41 GHz, 16M L2) + 6× E (2.73 GHz, 4M L2) + 512b SME · CLICK ANY ELEMENT",
+		AriaLabel:  "Interactive Apple M4 10-Core CPU, Cache, SME, and Unified Memory Topology Graph",
+		Clusters:   []topoClusterSpec{c0, c1},
+		Cores:      cores,
+		FabricName: "APPLE SILICON COHERENT FABRIC (P-CLUSTER <-> E-CLUSTER · 128 B LINES)",
+		FabricSub:  "P↔P Bounce: 31.4 ns (2.3× faster than N1X!) · P↔E Bounce: 269.1 ns (8.57× cliff!) · CASAL: 3.25c · DMB ISH: 1.59c",
+		FabricNote: "Measured 31.4 ns atomic ping-pong inside the 4-core P-cluster vs 269.1 ns across P↔E (8.57× cliff). Placing cl0 and cl1 queues 128 bytes apart (+0x00 and +0x80) eliminates false sharing across M4's 128 B cache lines.",
+		DramName:   "UNIFIED LPDDR5X MEMORY FABRIC (16 GiB · 120 GB/s PEAK)",
+		DramSub:    "1P Read: 69.2 GB/s · 6E Read: 90.4 GB/s · 10T Read: 104.8 GB/s · 1P DRAM Lat: 72–90 ns (2× lower than Oryon/N1X!) · 1P DC ZVA: 147 GB/s",
+		DramNote:   "P-core DRAM latency (72.0–89.9 ns) is nearly 2× lower than Qualcomm Oryon (153 ns) and NVIDIA N1X (142 ns), and 16 KiB OS pages yield 48 MiB L2 STLB reach (6× N1X). E-cores see 267–289 ns DRAM latency.",
+		BigLegend:  "Apple M4 P-Core (4.413 GHz · 4× SIMD · 128K L1d · 16M L2)",
+		SmLegend:   "Apple M4 E-Core (2.730 GHz · 2× SIMD · 64K L1d · 4M L2)",
+		CacheLeg:   "Cluster Shared L2 (16 MiB P + 512b SME · 4 MiB E)",
+		HopLookup: func(a, b topoCoreSpec) (string, string, bool) {
+			cross := a.ClusterIdx != b.ClusterIdx
+			if cross {
+				return "269.1 ns / hop (8.57×)",
+					fmt.Sprintf("%s <-> %s: measured 269.1 ns cross-cluster P↔E atomic cache-line bounce (8.57× slower than P↔P).", a.Label, b.Label),
+					true
+			}
+			if a.ClusterIdx == 0 {
+				return "31.4 ns / hop (P↔P)",
+					fmt.Sprintf("%s <-> %s: measured 31.4 ns intra-P-cluster bounce inside the 16 MiB shared L2 (2.3× faster than N1X X925).", a.Label, b.Label),
+					false
+			}
+			return "252.2 ns / hop (E↔E BG)",
+				fmt.Sprintf("%s <-> %s: measured 252.2 ns E↔E atomic bounce under PRIO_DARWIN_BG inside the 4 MiB E-cluster L2.", a.Label, b.Label),
+				false
+		},
+	}
+}
+
 func n1xTopologySection(ctx context.Context) h.Node {
 	return renderInteractiveTopologySection(ctx, buildN1XTopologySpec(), "cpu15", "cpu15", "cpu5")
 }
 
 func oryonTopologySection(ctx context.Context) h.Node {
 	return renderInteractiveTopologySection(ctx, buildOryonTopologySpec(), "ory_cpu6", "ory_cpu6", "ory_cpu0")
+}
+
+func m4TopologySection(ctx context.Context) h.Node {
+	return renderInteractiveTopologySection(ctx, buildM4TopologySpec(), "m4_p0", "m4_p0", "m4_e0")
 }

@@ -72,7 +72,7 @@ def emit_blur(b, e, TAPS, P_N, P_REC, P_PAD):
             for _ in range(4): [b.prfm_imm(1, 64 * i, 0) for i in range(4)]; b.add_reg(1, 1, 13)
     b.movz(7, 0, w=True)
     def dst_addr():
-        if e["IS_N1X"]: st_ldr(0, e["ST_FB_PTR"]); b.add_reg(0, 0, 5)
+        if e.get("NO_X18", e["IS_N1X"]): st_ldr(0, e["ST_FB_PTR"]); b.add_reg(0, 0, 5)
         else: b.add_reg(0, 18, 5)
 
     # ---- rows, blocks

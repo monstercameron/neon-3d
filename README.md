@@ -8,6 +8,8 @@
 >
 > **Windows 11 ARM64 PE32+ (`build/neon3d_n1x.exe`, `237,056 B` / `231.5 KiB`, [`src/aarch64/neon3d_n1x_pe.hex`](src/aarch64/neon3d_n1x_pe.hex)):** Also **zero C compiler, zero Clang, zero assembler, zero linker, zero CRT** — emitted directly as a standalone `x18`-TEB-pure Windows ARM64 PE32+ binary via [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) with a static 6-DLL Import Table, pure AArch64 Per-Monitor V2 DPI window/Raw Input bridge, VEH crash logger, all 15 rebuilt-range modules, SVE2 hardware gathers, single-pass FP16 NEON NeDO cloth, and live `winmm waveOut` audio (the offline Clang-compiled diagnostic/probe tools remain in [`win32/`](win32/)).
 >
+> **macOS, Apple M4 (`build/neon3d_m4`, `265,520 B` / `259.3 KiB`, [`src/aarch64/neon3d_m4_macho.hex`](src/aarch64/neon3d_m4_macho.hex)):** no Xcode, no Clang, no linker, no `codesign`. [`scripts/emit_macos_macho.py`](scripts/emit_macos_macho.py) writes the Mach-O file with its chained fixups and ad-hoc signature, and the machine code between the engine and AppKit, Core Animation and Core Audio. Benchmarks and still pictures have run on an M4; the current build with window and sound has so far only run in the test loader ([`tests/macos/machorun.c`](tests/macos/machorun.c), devlog section 87).
+>
 > **Core Toolchain:** Emitted with [vercel-labs/zerolang](https://github.com/vercel-labs/zerolang) (`zero verify-leaf` + [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md) SMT-LIB2 VC generation; shipped receipts have `solver: none`) · Interactive report powered by [GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks) + [GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets) · Code licensed under [MIT](LICENSE) (third-party assets documented in [`ASSETS_LICENSES.md`](ASSETS_LICENSES.md))
 
 ### Watch the 4K Showcase on YouTube — Zero GPU, Zero Compiler, Live 20-Core Task Manager Proof
@@ -25,13 +27,15 @@
 
 **Live GitHub Pages Report:** [https://monstercameron.github.io/neon-3d/](https://monstercameron.github.io/neon-3d/)
 
-This repository includes an 8-page interactive **Thesis, `zerolang` Inspiration, Research Journey, Cross-Silicon uArch (Oryon + N1X), Windowing, Cloth & Engine Microarchitecture Report** built with **[GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks)** and **[GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets)** and exported as a static GitHub Pages bundle in [`docs/`](docs/):
+This repository includes a 10-page interactive **Thesis, `zerolang` Inspiration, Research Journey, Cross-Silicon uArch (Oryon + N1X + Apple M4), Windowing, Cloth & Engine Microarchitecture Report** built with **[GoWebFrameWerks](https://github.com/monstercameron/GoWebFrameWerks)** and **[GoWebFrameWidgets](https://github.com/monstercameron/GoWebFrameWidgets)** and exported as a static GitHub Pages bundle in [`docs/`](docs/):
 
 - **[Thesis, 4K Video Showcase & Causal Precedence (`/#/`)](https://monstercameron.github.io/neon-3d/):** Front-and-center 4K YouTube showcase, live flamegraph, real `.hex` vs C evidence, interactive `widgets.NodeEditor` Precedence DAG (`T0 → T4`), searchable `widgets.DataTable`, and full-res `widgets.ImageGallery` Lightbox.
 - **[`zerolang`: The Inspiration & Machine-Code Toolchain (`/#/zerolang`)](https://monstercameron.github.io/neon-3d/#/zerolang):** How [`vercel-labs/zerolang`](https://github.com/vercel-labs/zerolang) sparked NEON-3D, Day-1 `222 B` `hello.hex` & `112.9 GB/s` `popcount_neon.hex` proofs, how we scaled `.hex` emission to `54k+` instructions with `zero lint-offsets` / `zero pack` / `zero verify-leaf`, and our honest `proofs/` `zero prove` receipt ledger.
 - **[Research Journey & Devlog: 10 Built, 7 Thrown Out (`/#/journey`)](https://monstercameron.github.io/neon-3d/#/journey):** The honest benchmarking story behind Waves 10 & 11 — the 8% speedup reverted 34 minutes later after interleaved ABBA exposed a 17% thermal drift swing, why barrier removal & `WFET` backfired on N1X, how 16-bit FP16 shaders + superoptimizer won 25/25 rounds (`+11.44%` 4K), the `FSQRT.8H` big-vs-small-core paradox (`1.30×` A725 vs `0.55×` X925), and our 5 benchmarking rules.
 - **[Qualcomm Oryon 18-Core CPU uArch (`/#/uarch`)](https://monstercameron.github.io/neon-3d/#/uarch):** Interactive 18-core silicon die/cache/cluster topology graph (clickable core inspector, cluster hop arcs, and NEON-3D phase overlay), 18-core hardware PMU flamegraph (`425k` samples), Prime vs Perf 2× core asymmetry, Sattolo 64B cache latency cliffs (`256 KiB` vs `64 KiB` L1d), `DC ZVA` / `STNP Q` bandwidth, 6-core SME vs NEON contention, `FDIV.4S` vs `v_rcp` latency, hot-path ISA replacement speedups, and a searchable 24-instruction PMU matrix.
 - **[NVIDIA RTX Spark N1X 20-Core CPU uArch (`/#/n1x`)](https://monstercameron.github.io/neon-3d/#/n1x):** Interactive 20-core silicon die/cache/cluster topology graph (clickable `20×20` hop latency arcs + 4-mode DSU phase overlay), 20-core PC-sampled flamegraph (`288.5k` samples across 4 DSU clusters), `10× Cortex-X925` + `10× Cortex-A725` 3× SIMD asymmetry, asymmetric `8 MiB` / `16 MiB` L3 cache cliffs, `20×20` inter-cluster bounce heatmap (`71.6 ns` vs `220.1 ns`), 102-instruction ISA matrix, Tasks B–H study, and `--target n1x` Waves 1–13 optimization ledger.
+- **[Apple M4 and macOS (`/#/m4`)](https://monstercameron.github.io/neon-3d/#/m4):** The chip as measured (caches, pages, bandwidth, matrix unit, 72 instructions), what had to change for macOS, the faults found on the way and where a frame's time goes.
+- **[Stock Arm, Oryon and Apple M4 compared (`/#/compare`)](https://monstercameron.github.io/neon-3d/#/compare):** One scene on three processors: speed by resolution and threads, memory, instructions per cycle, and every place where the emitter writes different code.
 - **[Hyprland Wayland vs Windows 11 Win32 Hooks (`/#/windowing`)](https://monstercameron.github.io/neon-3d/#/windowing):** Side-by-side visual blueprints, 15-subsystem comparison ledger, and real code comparing zero-library Hyprland Wayland IPC (`AF_UNIX`, `SCM_RIGHTS` `memfd`, `wp_viewporter`, `zwp_relative_pointer`) against Windows 11 ARM64's standalone `231.5 KiB` pure-`.hex` PE32+ runtime (`scripts/emit_win32_pe.py`, zero C/Clang, `800 B` `Win32RegFrame` `x18` TEB trampoline, dedicated `64 KiB` `OFF_WSTACK` worker stacks, Per-Monitor V2 DPI, `StretchDIBits`, `DwmFlush`, `WM_INPUT`, and `winmm waveOut` audio; legacy C prototype archived in `win32/`).
 - **[Core Engine uArch Infographic (`/#/architecture`)](https://monstercameron.github.io/neon-3d/#/architecture):** Visual SVG blueprints walking through the 10-phase TBDR pipeline, per-phase microsecond budget, `217.9 KiB` ELF64 binary anatomy, 18-core cluster pinning & single-word 64-bit ticket barrier, flat zero-`malloc` `mmap` slabs, and 32-register SIMD pinning.
 - **[Cloth Physics on the CPU (`/#/cloth`)](https://monstercameron.github.io/neon-3d/#/cloth):** How seven banners are moved by a 113,574-parameter neural solver in machine code: what a tick is, SME against FP16 NEON kernels, ticks without a barrier, the drawn mesh, bullets and blasts, the two stability limits and the cost. The main page also has a checked list of every rendering feature.
@@ -178,18 +182,20 @@ Optimizations did not happen independently — each architectural tier strictly 
 
 > The table above is the previous range scene. The rebuilt range below shades far more per pixel, so it is slower; the engine itself is within 3 % of `8dd4859` on Ferrari, Soldier and torus knot, with identical `CRC32C`.
 
-### The Rebuilt Shooting Range (`--fx-ultra`, Qualcomm Oryon, `-j 17`)
+### The Rebuilt Shooting Range on Three Chips (`--fx-ultra --bench`)
 
-18 lights, volumetric beams, streamed virtual texture with parallax, screen-space and probe reflections, 255 ECS entities. Not yet measured on N1X.
+18 lights, volumetric beams, streamed virtual texture with parallax, screen-space and probe reflections, 255 ECS entities.
 
-| Resolution | Median | Frame time |
-| :--- | ---: | ---: |
-| **640×360** | `376 FPS` | `2.65 ms` |
-| **1280×720** | **`145 FPS`** | `6.88 ms` |
-| **1600×900** | `98 FPS` | `10.12 ms` |
-| **1920×1080** | **`69 FPS`** | `14.43 ms` |
-| **2560×1440** | `39 FPS` | `25.21 ms` |
-| **3840×2160** | `17 FPS` | `56.44 ms` |
+| Resolution | Oryon, 17 threads | Apple M4, 10 threads | N1X, 20 threads, older build | Oryon, that older build |
+| :--- | ---: | ---: | ---: | ---: |
+| **640×360** | `311 FPS` (`3.22 ms`) | `152 FPS` (`6.56 ms`) | `132 FPS` (`7.51 ms`) | `279 FPS` (`3.58 ms`) |
+| **1280×720** | `227 FPS` (`4.40 ms`) | `120 FPS` (`8.31 ms`) | `127 FPS` (`7.84 ms`) | `218 FPS` (`4.58 ms`) |
+| **1600×900** | `181 FPS` (`5.53 ms`) | `97 FPS` (`10.26 ms`) | `117 FPS` (`8.53 ms`) | `176 FPS` (`5.69 ms`) |
+| **1920×1080** | `142 FPS` (`7.06 ms`) | `80 FPS` (`12.42 ms`) | `101 FPS` (`9.88 ms`) | `133 FPS` (`7.54 ms`) |
+| **2560×1440** | `93 FPS` (`10.72 ms`) | `53 FPS` (`18.68 ms`) | `72 FPS` (`13.72 ms`) | `90 FPS` (`11.06 ms`) |
+| **3840×2160** | `49 FPS` (`20.22 ms`) | `27 FPS` (`35.96 ms`) | `38 FPS` (`25.73 ms`) | `47 FPS` (`21.48 ms`) |
+
+> Oryon: median of five runs on 27 December with desktop and browser open. The N1X was last measured with `61f0a40` of 25 December. One thread at 720p: Oryon `44.5 ms`, M4 `42.5 ms`.
 
 ### Secondary Scenes & Cross-Silicon Determinism
 
@@ -236,6 +242,10 @@ python3 scripts/emit_m1_hex.py --target n1x     # writes src/aarch64/neon3d_n1x.
 
 # Emit 100% pure-.hex standalone Windows 11 ARM64 PE32+ .exe (207,360 B — ZERO C compiler, ZERO Clang!)
 python3 scripts/emit_win32_pe.py                # writes src/aarch64/neon3d_n1x_pe.hex + build/neon3d_n1x.exe
+
+# Apple M4: engine .hex, then the signed Mach-O program (265,520 B, no Xcode needed; runs with the same arguments)
+python3 scripts/emit_m1_hex.py --target m4      # writes src/aarch64/neon3d_m4.hex
+python3 scripts/emit_macos_macho.py             # writes src/aarch64/neon3d_m4_macho.hex + build/neon3d_m4
 
 # Optional: rebuild Lua gameplay bytecode after editing scripts/range_game.lua
 python3 scripts/luac_nlua.py scripts/range_game.lua assets/range_game.nlua
@@ -309,6 +319,9 @@ go run ./cmd/export   # fw build + fw export, then adds the loading splash and p
 | [`build/neon3d_m1_obj`](build/neon3d_m1_obj) | Reproducible `223,096 B` (`217.9 KiB`) pure-[`zerolang`](https://github.com/vercel-labs/zerolang) Linux AArch64 ELF64 engine binary |
 | [`scripts/emit_m1_hex.py`](scripts/emit_m1_hex.py) | Dual-target AArch64 machine-code emitter (`--target oryon` writes `.hex` + `build/neon3d_m1_obj`; `--target n1x` writes `neon3d_n1x.hex`, `218,936 B`, `x18`-TEB pure, all 15 rebuilt-range modules + SVE2 gathers + single-pass FP16 NeDO cloth + `LDAXR+WFE` + deterministic tile/clip order + half-ray wet floor + row-ahead texel prefetch) |
 | [`scripts/emit_win32_pe.py`](scripts/emit_win32_pe.py) | Pure-`.hex` Windows 11 ARM64 PE32+ emitter (`src/aarch64/neon3d_n1x_pe.hex` + standalone `237,056 B` `build/neon3d_n1x.exe` — zero C compiler, zero Clang, zero linker, automated `0`-write `x18` verifier!) |
+| [`scripts/emit_macos_macho.py`](scripts/emit_macos_macho.py), [`scripts/macho_builder.py`](scripts/macho_builder.py) | macOS: signed Mach-O program for the Apple M4, with the machine code that serves the engine's system calls, window, input and sound |
+| [`scripts/emit_m4_isa_probe.py`](scripts/emit_m4_isa_probe.py), [`emit_m4_mem_probe.py`](scripts/emit_m4_mem_probe.py), [`decode_m4_telemetry.py`](scripts/decode_m4_telemetry.py) | Measuring programs for the M4 and the reader for the Mac's phase timers and samples |
+| [`tests/macos/machorun.c`](tests/macos/machorun.c), [`tests/silicon/ladder.c`](tests/silicon/ladder.c) | Test tools, not shipped: runs the finished Mac file on Linux with stand-ins for Apple's libraries; memory figures of a Linux machine |
 | [`scripts/n1x_superopt.py`](scripts/n1x_superopt.py) | Real-silicon AArch64 micro-superoptimizer (randomized topological scheduling, 16 FP16 ACES variants, exhaustive `0/65536` TAA proof on pinned X925 & A725) |
 | [`scripts/emit_ecs_jolt.py`](scripts/emit_ecs_jolt.py) | `64 B` SoA ECS + `46×–71×` NEON Jolt rigid-body physics emitter |
 | [`scripts/emit_lua_vm.py`](scripts/emit_lua_vm.py) | NLUA bytecode VM + `1.1 KiB` `24-reg` zero-spill native AArch64 Lua JIT emitter (with lock-free `audio.play` / `audio.play_3d` / `audio.mode` syscalls) |
@@ -329,5 +342,5 @@ go run ./cmd/export   # fw build + fw export, then adds the loading splash and p
 | [`win32/`](win32/) | Windows 11 ARM64 silicon uArch, 102-instruction ISA, exotic instruction-abuse (`n1x_exotic_isa_probe.c`), `WFE`/`WFET` wakeup/clock (`n1x_wfet_probe.c`), real `.hex`-vs-C (`bench_c_vs_asm.c`), and legacy C host/debug tools |
 | [`site/`](site/) | Go source for the interactive GitHub Pages thesis & precedence report |
 | [`proofs/`](proofs/) & [`catalog/`](catalog/) | [`zero prove`](https://github.com/vercel-labs/zerolang/blob/main/docs/experimental/prove.md) SMT-LIB2 VCs (`solver: none` in receipts; checked via `zero verify-leaf` + oracle tests) & AArch64 ISA micro-kernels |
-| [`devlog.md`](devlog.md) | Complete 72-section engineering log documenting every experiment, bug, and benchmark across Oryon and N1X |
+| [`devlog.md`](devlog.md) | Complete engineering log (87 sections) of every experiment, bug and benchmark on Oryon, N1X and Apple M4 |
 | [`GOALS.md`](GOALS.md), [`API.md`](API.md), [`ISA_MAP.md`](ISA_MAP.md), [`SHADERS_AND_LAYERS.md`](SHADERS_AND_LAYERS.md) | Engine architecture, ISA mapping, shader layout, and public C-ABI/script API docs |

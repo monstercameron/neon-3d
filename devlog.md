@@ -2450,3 +2450,116 @@ Without a frame limit an almost finished build measured `-5.3 %` at 4K, `-2.1 %`
 - **Sizes:** Oryon `223,096 B` (it was `221,880`), N1X byte for byte the same: it keeps the old blur.
 
 **Where this stands, and what is still open.** The search ends here for now. Not measured yet: frames with shots, explosions, reloading and many particles; aiming shows that such a case can hide a whole phase. Ideas with an estimate of about 1 % each, so below the limit: FP16 eight wide for the start of the lighting record, a tiled shadow map, the brightness plane of the temporal filter worked out twice at tile edges. Whether sections 85 and 86 help on N1X is open as well.
+
+## 87. The Engine on macOS: Apple M4
+
+**The task:** a native Mac program for the Apple M4 from the same emitter, with no C, no compiler and no linker, and first of all a full assessment of what the chip's instructions cost. The machine is a Mac mini (`Mac16,10`, 4 P-cores at 4.41 GHz, 6 E-cores at 2.73 GHz, 16 GB, macOS 26.1) with no developer tools installed. Base: `0bd17b9`.
+
+### 87.1 First the instructions
+
+Two programs written by Python as signed Mach-O files (`scripts/emit_m4_isa_probe.py`, `scripts/emit_m4_mem_probe.py`) measured 35 extensions, about 72 instructions, the cache and page ladders, 33 bandwidths, the way between cores and 16 loops of the engine. Everything is in [`docs/m4_uarch_matrix.md`](docs/m4_uarch_matrix.md). What the engine took from it:
+
+| Measured | P-core | E-core | What follows for `--target m4` |
+| :-- | :-- | :-- | :-- |
+| `FDIV.4S` against estimate and one Newton step | 2.31 times faster | 1.40 times | divide, as on Oryon; N1X must not |
+| `FEAT_RPRES` (`FPCR.AH`) | present, 12 bits | present | the short estimates of the Oryon build stay |
+| Matrix product, `FMOPA` against `FMLAL` | 14.2 times | 6.7 times | cloth on the SME unit |
+| The same on 1, 2, 4 P-cores | 1.28, 2.53, 5.00 ms | 2.04 ms on one | the four P-cores share one unit: one banner at a time |
+| Vector code in the 512-bit mode | 0.22 a cycle | 0.25 | 4.5 times slower than NEON: never |
+| SVE2 outside that mode | absent | absent | none of the N1X gathers |
+| `UMOV`, `INS` | 2.0, 2.8 a cycle | 2.05, 2.0 | gathering with NEON is fine |
+| `DC ZVA` | 64 bytes, 147 GB/s to DRAM | 63 GB/s | clears as on Oryon, although a cache line has 128 bytes |
+| Cache line passed on | 31 ns between P-cores | 269 ns from P to E | two queues, 128 bytes apart |
+| DRAM | 72 to 90 ns | 275 to 289 ns | the P-cores begin with the dear tiles |
+| Pages | 16 KiB, 48 MiB within reach | 32 MiB | no large pages needed |
+
+- **Corrected:** the first version of that file said the whole chip has one SME unit. The figures only show that the four P-cores share one. Whether the E-cores have a small one of their own needs a P-core and an E-core at work at the same time, and was not tried.
+- **E-cores can only be asked for, not chosen.** Their figures come from a background process (`taskpolicy -b`), so the 252 ns between two E-cores may be too high.
+
+### 87.2 How it is built
+
+- **Engine** (`emit_m1_hex.py --target m4`, 217,272 bytes): the Oryon code with SME cloth, exact division and short estimates, but like N1X without `x18`, which belongs to the system on macOS. At most 10 threads. Work is split 40 to 24 between four P-cores and six E-cores, and a cluster that is done takes from the other.
+- **Mach-O** (`emit_macos_macho.py`, `macho_builder.py`): load commands, chained fixups for 48 imports, symbol names and the ad-hoc signature with its SHA-256 page hashes are written by Python. The build stops if an instruction writes `x18` or if a store moves its own register.
+- **System calls:** each `svc` of the engine becomes a jump to one trampoline. It keeps all registers and the floating-point mode, and a table behind it calls `libSystem`: `futex` becomes `os_sync_wait_on_address`, `clone` becomes `pthread_create`, the affinity call becomes a service class (threads 0 to 3 `USER_INTERACTIVE`, the rest `USER_INITIATED`).
+- **Lua compiler:** memory with `MAP_JIT`. macOS lets a thread write such a page or run it, not both, so compiling opens it and the cache flush closes it. Two switches per script.
+- **Window:** the engine keeps speaking Wayland. The host reads its messages in the same process and turns them into AppKit, Core Graphics and Core Animation calls through `objc_msgSend`. Keys go through a table of 128 bytes, the mouse arrives as movement.
+- **Sound:** the engine's mixer fills four Core Audio buffers, 48 kHz stereo.
+
+### 87.3 The Mac was out of reach, so the Mac file had to run here
+
+On the Mac the benchmarks ran at once and still pictures matched. Two things crashed: `--phys-sim --ppm`, and the window. Then the Mac mini stopped answering (three tries on 27 December, and again at the end). Guessing was no option, so there are two ways now to run the port on the Linux laptop:
+
+1. **A test build of the M4 engine for Linux.** `NEON3D_OUT=/tmp/x python3 scripts/emit_m1_hex.py --target m4` writes an ELF file. The engine still speaks Linux before the Mach-O step replaces its calls.
+2. **A loader for the finished Mac file** (`tests/macos/machorun.c`, a test tool, never shipped). It maps the Mach-O with its fixups into a Linux process and gives it stand-ins for all 48 imports. They are strict on purpose: after every library call all registers a callee may destroy are filled with garbage, `x18` included, a `MAP_JIT` page is really either writable or runnable, and an unknown import stops the run. It plays scripted input (`MR_EVENTS`), saves any picture (`MR_SHOT`) and the sound (`MR_PCM`).
+
+Both crashes showed up here at the very instructions from the Mac's crash reports.
+
+| What happened | Why | Now |
+| :-- | :-- | :-- |
+| Illegal instruction in the shading phase (on the Mac) | `stp x6, x7, [x6, #-16]!` stores the register it moves. The architecture leaves the result open; Oryon and N1X accept it, Apple traps | two plain stores, and an audit in the build |
+| Crash with `--phys-sim --ppm` | the colour pass had `x22` twice where `x18` is not used: output address and last row (`emit_grade.py`) | last row in `x25`. `CRC32C=0x575154f4`, as on Oryon |
+| Crash when the window opened | the sound mixer read a table of clips the Mac host had written in another layout, and took a length for an address | the mixer's layout |
+| `_exit` ran C's exit handlers | the builder left the underscore off, so `_exit` was bound to `exit` | every import keeps its name |
+| Showroom with sound, `--no-audio` ignored | the host started sound without asking | same rule as on Linux |
+| Pictures paced by a fixed 4 ms sleep | no link to the screen | the refresh rate is asked for (60 Hz if unknown) and each picture gets its slot |
+| Slow mouse movements lost | cut to whole pixels | fractions of 1/256 are kept |
+| Mouse stayed caught after switching programs | only the window was asked | released when the program is not in front |
+
+- **The crash report pointed at the wrong function.** Its addresses count from the start of the file, `build/neon3d_m4.syms` from `_start`, 0x10b0 later. The first diagnosis therefore named the motion blur and depth of field; it was the mixer. The file now says so in its first line.
+- **A false alarm:** in the play test the first picture after a shot showed the bullet 24 m away instead of 6. The M4 test build needed 20 to 30 ms per picture on this laptop, whatever the number of threads. The host gets the *number* of a thread in the affinity call; Linux takes it as a mask of cores, so ten threads sat on cores 0 to 3. Test builds now ask for one core each and are exactly as fast as Oryon's with four threads (8.6 ms). The Mac file has not changed by a byte.
+- **Another one:** the brass check failed in the first test runs with the M4 engine. It fails in 4 of 10 runs of the released build too (section 80): whether the empty case bounces is luck.
+
+### 87.4 What it does on the Mac
+
+Shoothouse, all effects, `--bench`, on the M4 (engine of `0bd17b9`, before the fixes above, none of which touches these frames):
+
+| | 360p | 720p | 900p | 1080p | 1440p | 4K |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| 10 threads | 6.56 ms, 152 FPS | 8.31 ms, 120 | 10.26 ms, 97 | 12.42 ms, 80 | 18.68 ms, 53 | 35.96 ms, 27 |
+| 4 threads, P-cores only | 7.36 ms, 135 | 12.41 ms, 80 | | 19.96 ms, 50 | | 57.36 ms, 17 |
+
+| 720p, threads | 1 | 2 | 4 | 6 | 8 | 10 |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| M4 | 42.47 ms | 21.04 | 12.60 | 10.33 | 9.25 | 8.34 |
+| Oryon, the same command | 44.47 ms | 22.16 | 12.80 | 10.07 | 7.26 | 5.94 |
+
+Other scenes at 720p: Ferrari 167 FPS (5.95 ms), Soldier 464 (2.15 ms), torus knot 634 (1.57 ms). Pictures without physics match Oryon to the bit: Shoothouse `0x58acdb43`, torus knot `0xb204ecdd`.
+
+**One P-core does as much as one Prime core of the Oryon.** The difference is that there are four of them, not twelve.
+
+Where the frame goes, mean over the run with timers on:
+
+| 720p, ms per frame | shade | cloth | colour pass | temporal filter | sort | fog and marks | vertices | shadows | rest and hand-over | sum |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| M4, 10 threads | 5.21 | 1.70 | 0.58 | 0.49 | 0.33 | 0.37 | 0.18 | 0.08 | **1.05** | 9.99 |
+| Oryon, 17 threads | 3.61 | 1.28 | 0.32 | 0.29 | 0.31 | 0.24 | 0.17 | 0.09 | **0.20** | 6.5 |
+| M4 at 4K | 25.14 | 1.89 | 4.66 | 4.08 | 0.41 | 1.71 | 0.17 | 0.09 | 1.36 | 39.51 |
+
+- **The first thing to tune** is not a phase but the time between them: 1.05 ms against 0.20, and Oryon with 10 threads loses no more than with 17. Of 16,438 samples at 720p 26 % were in Apple's libraries and kernel (13 % at 4K), so waking and waiting through `os_sync_*` is the likely cause. Not proven.
+- **Second the cloth:** 1.7 ms at every resolution. The hottest single place of the whole program at 720p is there (8 % of the samples). Whether the E-cores have a matrix unit of their own decides whether a second banner could be worked out at the same time.
+- `decode_m4_telemetry.py` had names for the timers that did not fit (the cloth was "unknown", the fog "upscale"). They are now the same as in `tests/range/bench.py`.
+
+### 87.5 The three chips side by side
+
+New page `/compare`. For it Oryon was measured the way the other two had been, with `tests/silicon/ladder.c` (test tool):
+
+| Fast core | Oryon Prime | N1X, X925 (16 MiB cluster) | M4, P-core |
+| :-- | :-- | :-- | :-- |
+| One dependent load: 64 KiB, 512 KiB | 0.67, 0.71 ns | 1.10, 1.94 | 1.44, 5.24 |
+| 1, 4, 8, 12, 16 MiB | 3.8, 6.6, 7.5, 10.9, 105.6 ns | 4.5, 6.7, 7.3, 8.1, 7.2 | 5.0, 6.0, 6.7, 9.0, 12.9 |
+| 64, 256 MiB | 147, 155 ns | 146, 132 | 72, 90 |
+| Cache line to a core of the same, the other cluster | 32, 170 ns (197 to the slow one) | 72, 220 | 31, 269 |
+| Reading DRAM: one core, all cores | 67, 157 GB/s | 26, 92 | 69, 105 |
+
+- **New about Oryon:** loads come back in 0.7 to 0.8 ns up to 640 KiB; from 768 KiB on it gets slower. `docs/oryon_isa_matrix.md` calls the first level about 256 KiB because it was only measured that far. A first level of 640 KiB is hard to believe, so perhaps the core foresees the chain; not looked into.
+- **Speed at equal versions:** the N1X was last measured with `61f0a40`. So that version ran on Oryon again, alternating with today's, five rounds with pauses. Old / new in ms: 360p 3.58 / 3.22, 720p 4.58 / 4.40, 900p 5.69 / 5.53, 1080p 7.54 / 7.06, 1440p 11.06 / 10.72, 4K 21.48 / 20.22. A first series without pauses was 5 to 10 % slower throughout (73 °C and more) and was thrown away.
+- **Not comparable, and the page says so:** operating system, cooling, version of the engine on the N1X. Power was not measured anywhere.
+
+### 87.6 Checks and state
+
+- **Play test with the M4 engine** (Linux build, 10 threads): all 145 checks pass. Pictures against the Oryon build at 720p and 1080p, standing, slow and fast turns: the same to the bit but for single pixels that also differ between two runs of Oryon.
+- **The finished Mac file in the loader:** 300 pictures of the range with sound (level 1445, peak 6404, no clipping), a scripted player who looks, walks, aims, shoots, reloads, changes the size of the window, switches programs and closes it, `--phys-sim 2.0 --ppm` with `0x575154f4`, the torus knot, and the showroom without sound.
+- **Oryon and N1X:** both `.hex` files, the ELF and the PE are byte for byte those of `0bd17b9`. The offsets check is clean. In the M4 file no instruction writes `x18`.
+- **Sizes:** M4 engine 217,272 bytes, Mach-O program 265,520.
+- **Not verified on a real Mac:** the window, input, sound and pacing of the fixed build, and `--phys-sim --ppm`. The Mac mini has not answered since the crash reports. The loader proves that the engine's side is right and that calls keep to the rules; it cannot prove what AppKit does with them.
+- **Site:** new pages `/m4` and `/compare`; both looked at in light, dark and at phone width.

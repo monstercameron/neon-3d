@@ -538,7 +538,8 @@ def emit_cloth_engine(b, is_n1x, g):
     arena(20, OFF_CLOTH_CTL)
     b.ldr_u(24, 12, 4, w=True); b.str_u(24, 20, CC_N, w=True); b.str_u(22, 20, CC_V0, w=True)
     if not is_n1x:              # SME with 512-bit vectors?
-        b.emit(0xD5380420, "mrs x0, id_aa64pfr1_el1"); b.lsr_imm(0, 0, 24); b.movz(1, 15); b.and_reg(0, 0, 1); b.cbz(0, "cld_nosme")
+        if not g.get("IS_M4"):  # macOS EL0 traps MRS id_aa64pfr1_el1; M4 guarantees FEAT_SME=1 and rdsvl succeeds
+            b.emit(0xD5380420, "mrs x0, id_aa64pfr1_el1"); b.lsr_imm(0, 0, 24); b.movz(1, 15); b.and_reg(0, 0, 1); b.cbz(0, "cld_nosme")
         b.emit(0x04BF5820, "rdsvl x0, #1"); b.cmp_imm(0, 64); b.bcc("ne", "cld_nosme"); b.movz(0, 1, w=True); b.str_u(0, 20, CC_SME, w=True)
         b.label("cld_nosme")
     b.ldr_u(2, 12, 8, w=True); b.add_imm(1, 12, 16); arena(0, OFF_CLOTH_NET); copy(0, 1, 2); b.mov(12, 1)
@@ -591,6 +592,15 @@ def emit_cloth_engine(b, is_n1x, g):
         st_ldr(5, g["ST_NTHREADS"], w=True); b.cmp_imm(5, 5, w=True); b.bcc("ls", "clw_ok"); b.cmp_imm(28, 5, w=True); b.bcc("lo", "rpw_go"); b.cmp_imm(28, 10, w=True); b.bcc("hs", "rpw_go")
         b.label("clw_ok"); b.stp_pre(0, 1, 31, -16); b.stp_pre(2, 30, 31, -16)
         b.label("clw_l"); b.bl("cloth_run"); b.cbnz(0, "clw_l", w=True); b.ldp_post(2, 30, 31, 16)
+    elif g.get("IS_M4"):        # Apple M4: ONE shared SME unit across 4 P-cores (E-cores are 8.0x slower on SME!)
+        st_ldr(5, g["ST_NTHREADS"], w=True); b.cmp_imm(5, 4, w=True); b.bcc("ls", "clw_any"); b.cmp_imm(28, 4, w=True); b.bcc("hs", "rpw_go"); b.label("clw_any")
+        b.add_imm(5, 3, CC_BUSY)
+        b.ldr_u(6, 3, CC_SME, w=True); b.cbz(6, "clw_ok", w=True)
+        b.mov(4, 31); b.movz(6, 1); b.casal(4, 6, 5); b.cbnz(4, "rpw_go")
+        b.label("clw_ok"); b.stp_pre(0, 1, 31, -16); b.stp_pre(2, 30, 31, -16); b.stp_pre(3, 5, 31, -16)
+        b.label("clw_l"); b.bl("cloth_run"); b.cbnz(0, "clw_l", w=True)
+        b.ldp_post(3, 5, 31, 16); b.ldp_post(2, 30, 31, 16)
+        b.ldr_u(6, 3, CC_SME, w=True); b.cbz(6, "clw_nr", w=True); b.stlr(31, 5); b.label("clw_nr")
     else:                       # one SME unit per cluster: one job at a time on each. The unit of the slow cluster needs 2.2 times as long
         st_ldr(5, g["ST_NTHREADS"], w=True); b.cmp_imm(5, 12, w=True); b.bcc("ls", "clw_any"); b.cmp_imm(28, 12, w=True); b.bcc("hs", "rpw_go"); b.label("clw_any")
         b.movz(5, 6, w=True); b.udiv(5, 28, 5, w=True); b.add_reg(5, 3, 5, lsl=6); b.add_imm(5, 5, CC_BUSY)
@@ -619,7 +629,7 @@ def emit_cloth_engine(b, is_n1x, g):
         b.ldr_u(3, 20, CC_DEFER, w=True); b.cbz(3, "clf_hold", w=True); b.add_imm(9, 20, CC_LEFT); b.ldar(0, 9); b.cbz(0, "clf_hold"); b.movz(1, 20, w=True); b.ldr_u(3, 20, CC_LATE, w=True); b.add_imm(3, 3, 1, w=True); b.str_u(3, 20, CC_LATE, w=True)
         b.label("clf_hold"); b.str_u(1, 20, CC_HOLD, w=True)
     b.label("clf_wait"); b.add_imm(9, 20, CC_LEFT); b.ldar(0, 9); b.cbz(0, "clf_idle"); b.bl("cloth_run")
-    if not is_n1x: b.bl("rescue_poll")
+    if g.get("USE_RESCUE", not is_n1x): b.bl("rescue_poll")
     b.yield_i(); b.b("clf_wait")     # normally long done
     b.label("clf_idle")
     st_ldr_s(0, g["ST_ELAPSED_F32"]); b.ldr_s(1, 20, CC_LAST); b.str_s(0, 20, CC_LAST); b.fsub(0, 0, 1)
