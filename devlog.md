@@ -2561,5 +2561,40 @@ New page `/compare`. For it Oryon was measured the way the other two had been, w
 - **The finished Mac file in the loader:** 300 pictures of the range with sound (level 1445, peak 6404, no clipping), a scripted player who looks, walks, aims, shoots, reloads, changes the size of the window, switches programs and closes it, `--phys-sim 2.0 --ppm` with `0x575154f4`, the torus knot, and the showroom without sound.
 - **Oryon and N1X:** both `.hex` files, the ELF and the PE are byte for byte those of `0bd17b9`. The offsets check is clean. In the M4 file no instruction writes `x18`.
 - **Sizes:** M4 engine 217,272 bytes, Mach-O program 265,520.
-- **Not verified on a real Mac:** the window, input, sound and pacing of the fixed build, and `--phys-sim --ppm`. The Mac mini has not answered since the crash reports. The loader proves that the engine's side is right and that calls keep to the rules; it cannot prove what AppKit does with them.
+- **Not verified on a real Mac** when this was written; 87.7 has what the Mac said an hour later.
 - **Site:** new pages `/m4` and `/compare`; both looked at in light, dark and at phone width.
+
+### 87.7 The Mac answers, and a picture that was not always the same
+
+On the evening of 27 December the Mac mini was back and ran the program of `dc7de25`. The crash with `--phys-sim --ppm` was gone, the speed figures of 87.4 came out again within 2 %, and three new faults showed.
+
+| What the Mac found | Why | Now |
+| :-- | :-- | :-- |
+| The window crashed on every start: after 0.1 s without sound, after 15 s with it (6 of 6) | the name of the run loop mode came from `stringWithUTF8String:`. Such a string belongs to the autorelease pool, and the pool was emptied before the first event was asked for | the string is made with `alloc` and `initWithUTF8String:` and is ours |
+| 15 s of standstill at the start with sound | `AudioQueueStart` came back only then. The Mac was locked and its display asleep; whether that is the reason is not known | a thread of its own starts the queue. A queue that is still starting is not stopped at the end, that would wait for it |
+| `--phys-sim --ppm` gave another checksum in 13 of 15 runs with 10 threads, up to 513 pixels, at most 5 of 255 | see below; not a fault of the Mac port | the same picture in every run |
+
+**Why the loader did not see the first one.** Its pools only counted. Now a string dies with its pool, and using it stops the run: the old file stops at once with "the run loop mode is a string that was freed with its pool". `MR_SOUND_WAIT=4` lets the sound start late; the file now draws its 200 pictures meanwhile.
+
+**The picture.** One run of the loader on this laptop had already printed `0xbecb85ba` instead of `0x575154f4` before the Mac test, and I took it for another number in the output. The Mac then reported the very same value. Section 61 had noted different checksums for this command long ago, without a reason.
+
+- **How often:** the M4 engine on this laptop in 3 of 16, 7 of 20 and 16 of 30 runs; Oryon in 1 of 64, and that one with a *single* thread. With `--no-half` 30 runs of the M4 engine gave 30 pictures, which made the search short. Without shots it never happened (Mac 11 of 11, here 12 of 12).
+- **Where:** always on the wet floor under the bench, in reflections.
+- **Why:** the effects pass painted the bullet marks into the picture of a tile and then followed that tile's reflection rays, which read the picture of *other* tiles. Those had their marks already, or not. The order of the tiles follows the time they took in the frame before, so it changes from run to run even with one thread.
+- **Now** (`p4_marks`): a tile gets its marks at the end of its shading. When the first ray looks, all marks are there, and no extra hand-over between the cores is needed. Marks only read the depth of their own tile.
+- **Checked:** 126 runs with 1, 4, 10 and 17 threads, both engines, with and without `--no-half`: one picture, `0xa6040808`, the new reference for `--phys-sim 2.0 --ppm` at 720p. Against the old one 1,980 pixels differ by at most 6 of 255, because reflections now always show the marks. `0x58acdb43` without shots is unchanged.
+- **Speed, Oryon, old and new in turns:** 720p `-0.3 %` (16 pairs), 4K `-0.4 %` (6 pairs). That is noise.
+- All 145 play-through checks pass, the checks for marks and impacts also with the M4 engine.
+- **N1X** keeps its file byte for byte, and with it the old order, so the fault must be there too (read in the code, not measured).
+
+**More from the Mac:**
+
+- **Memory:** 445 MiB at 720p, 867 MiB at 4K (peak footprint).
+- **Under steady load the M4 gets slower.** In the fourth of five rounds 4K went from 36 to 55 ms, later to 69; the cycle count stayed the same, so the clock had dropped. After pauses it was back at 37 to 38. Heat or a power limit is likely; macOS recorded no warning. Speed tests on it need pauses of 10 s.
+- **Threads at 720p, with such pauses:** 42.67, 21.64, 12.42, 10.24, 8.92, 8.25 ms with 1, 2, 4, 6, 8, 10.
+- **Rest between the phases:** 1.04 ms at 720p, as in 87.4; 0.59 at 4K. Of 13,077 samples at 720p 30.5 % were outside the engine: 12 to 25 % on threads 0 to 3, 19 to 55 % on 4 to 9. Sleeping threads are counted too, so this is a share of thread time, not of the frame.
+- **`FEAT_SME2` is there, `FEAT_SME2p1` is not;** vectors in streaming mode are 64 bytes.
+
+**Sizes:** Oryon 223,224 bytes (it was 223,096), M4 engine 217,464, Mach-O program 265,520 as before (it is padded to whole pages).
+
+**Still not verified on a real Mac:** the window of *this* file with its picture, sound, input, pacing at 100 Hz and a clean end. The Mac went back to sleep before it could run. In the loader all of that works; so it did for the last file, which is why this line stays until the Mac has run it.

@@ -4892,10 +4892,12 @@ st_str(31, ST_AO_EARLY, w=True)
 st_str(31, ST_ANY_VEL, w=True) # cleared before Phase 4; set if any tile has non-zero motion!
 st_ldr(1, ST_NUM_TILES, w=True)
 st_ldr(0, ST_VT_NPEND, w=True); b.add_reg(1, 1, 0, w=True)    # items past the last screen tile: texture tiles to unpack, taken first
+if not IS_N1X:     # the bullet marks go down with the shading of each tile: phase4_tiles calls p4_marks
+    b.stp_pre(0, 1, 31, -16); st_str(31, ST_FX_PASS, w=True); st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "rf_no_marks"); b.bl("fx_prepare"); b.label("rf_no_marks"); b.ldp_post(0, 1, 31, 16)
 b.movz(0, 4, w=True); b.bl("dispatch_phase") # Phase 4: L1d V-Buffer (4-Wide NEON) + Baked Floor LUT + PBR
 # Phase 11 pass 0 (FPS range): surface decals + screen-space wet-floor reflections, before TAA so jitter resolves
 st_ldr(0, ST_FPS_ON, w=True); b.cbz(0, "rf_skip_fx0")
-b.bl("fx_prepare")
+if IS_N1X: b.bl("fx_prepare")
 st_str(31, ST_FX_PASS, w=True)
 b.bl("vol_prepare"); b.bl("refl_prepare")
 b.mov_imm64(0, OFF_VOL); b.add_reg(0, 19, 0); b.ldr_u(0, 0, 0, w=True); st_ldr(1, ST_GTAO_ON, w=True); b.cmp_imm(0, 0, w=True); b.csel(0, 31, 1, 0, w=True); st_str(0, ST_AO_EARLY, w=True)
@@ -8512,6 +8514,7 @@ b.label("p4_dh_ny")
 b.add_reg(1, 1, 2, lsl=1); b.add_reg(4, 4, 3) # src += 2*stride, dst += W
 b.add_imm(7, 7, 1, w=True); b.b("p4_dh_y")
 b.label("p4_dh_skip")
+if not IS_N1X: st_ldr(0, ST_FX_N, w=True); b.cbz(0, "p4_nomarks", w=True); b.bl("p4_marks"); b.label("p4_nomarks")
 SCH.emit_stop(b, globals()); b.label("p4_vt_fin")
 emit_item_done(); b.b("p4_next_tile")
 
@@ -10542,7 +10545,9 @@ b.lsl_imm(26, 3, 6, w=True); b.lsl_imm(28, 2, 6, w=True)                    # ti
 b.add_imm(24, 26, 63, w=True); b.sub_imm(1, 22, 1, w=True); b.cmp_reg(24, 1, w=True); b.csel(24, 24, 1, 9, w=True) # x1 incl
 b.add_imm(25, 28, 63, w=True); b.sub_imm(1, 23, 1, w=True); b.cmp_reg(25, 1, w=True); b.csel(25, 25, 1, 9, w=True) # y1 incl
 st_ldr(0, ST_FX_PASS, w=True); b.cmp_imm(0, 2, w=True); b.bcc("eq", "p11_vol_tile")
+if not IS_N1X: st_ldr(0, ST_FX_PASS, w=True); b.cbz(0, "p11_marked", w=True)     # pass 0: the marks are in the picture already. Painted here, a reflection saw those of another tile or did not, whichever came first
 b.bl("p11_records")
+if not IS_N1X: b.label("p11_marked")
 st_ldr(0, ST_FX_PASS, w=True); b.cbnz(0, "p11_tile_end")
 HALF.emit_lazy(b, globals(), "p11_tile_end")
 FLOOR.emit_pick(b, globals(), "p11_floor")
@@ -10558,6 +10563,17 @@ b.label("p11_done")
 b.add_imm(31, 31, 16)
 b.ldp_post(26, 28, 31, 16); b.ldp_post(24, 25, 31, 16); b.ldp_post(22, 23, 31, 16)
 b.ldp_post(20, 21, 31, 16); b.ldp_post(29, 30, 31, 16); b.ret()
+
+if not IS_N1X:
+    # p4_marks: decals and marks of tile [x26, x28] as soon as it is shaded, so that every one is there before the floor reflections look around
+    b.label("p4_marks")
+    b.stp_pre(29, 30, 31, -16); b.stp_pre(20, 21, 31, -16); b.stp_pre(22, 23, 31, -16); b.stp_pre(24, 25, 31, -16); b.adr(17, "p4q_pool")
+    st_ldr(20, ST_CUR_PTR); st_ldr(0, ST_TAA_ON, w=True); st_ldr(1, ST_SHUTTER_DEG, w=True); b.orr_reg(0, 0, 1, w=True); b.cbnz(0, "p4m_cur"); st_ldr(20, ST_FB_PTR); b.label("p4m_cur")
+    st_ldr(21, ST_DEPTH_PTR); st_ldr(22, ST_RENDER_W, w=True); st_ldr(23, ST_RENDER_H, w=True)
+    b.add_imm(24, 26, 63, w=True); b.sub_imm(1, 22, 1, w=True); b.cmp_reg(24, 1, w=True); b.csel(24, 24, 1, 9, w=True)
+    b.add_imm(25, 28, 63, w=True); b.sub_imm(1, 23, 1, w=True); b.cmp_reg(25, 1, w=True); b.csel(25, 25, 1, 9, w=True)
+    b.bl("p11_records")
+    b.ldp_post(24, 25, 31, 16); b.ldp_post(22, 23, 31, 16); b.ldp_post(20, 21, 31, 16); b.ldp_post(29, 30, 31, 16); b.ret()
 
 # --- p11_records: every FX record of this pass that touches tile [x26..x24] x [x28..x25], 4 px at a time ---
 b.label("p11_records")

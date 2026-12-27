@@ -122,7 +122,7 @@ var windowHookRows = []WindowHookRow{
 		Hyprland:  "wl_seat.get_keyboard(17) -> native Linux evdev keycodes via wl_keyboard.key(op=3) + leave(op=2)",
 		Windows:   "WM_KEYDOWN/KEYUP (filtering bit-30 repeat) -> vk_to_evdev() -> queue_wl_key; WM_KILLFOCUS -> leave",
 		Mechanism: "EVDEV MAP",
-		Note:      "Translates WASD, Shift/Ctrl, Space, Esc, 1-6, F5, Arrows into exact Linux evdev codes expected by the 217.9 KiB engine.",
+		Note:      "Translates WASD, Shift/Ctrl, Space, Esc, 1-6, F5, Arrows into exact Linux evdev codes expected by the 218.0 KiB engine.",
 	},
 	{
 		ID:        "wh12",

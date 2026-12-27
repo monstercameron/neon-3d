@@ -197,6 +197,7 @@ OBJC_SELECTORS = [
     ("sel_layer",         "layer"),
     ("sel_setContents",   "setContents:"),
     ("sel_strUTF8",       "stringWithUTF8String:"),
+    ("sel_initUTF8",      "initWithUTF8String:"),
     ("sel_nextEvent",     "nextEventMatchingMask:untilDate:inMode:dequeue:"),
     ("sel_sendEvent",     "sendEvent:"),
     ("sel_type",          "type"),
@@ -836,12 +837,13 @@ def emit_macos_runtime(b, ns):
     b.label("mew_hz")
     b.mov_imm64(0, 1000000000000); b.udiv(0, 0, 20); store_g64(0, "g_vs_period")
 
-    # Create cached DeviceRGB colorspace & NSDefaultRunLoopMode NSString*
+    # DeviceRGB colorspace and the name of the run loop mode. The string is asked for in every frame, so it has to be ours (alloc + init):
+    # one from stringWithUTF8String: belongs to the pool above and is gone before the first event
     call_got("CGColorSpaceCreateDeviceRGB")
     store_g64(0, "g_colorspace")
-    load_g64(0, "g_cls_nsstr")
+    load_g64(0, "g_cls_nsstr"); objc_send("sel_alloc")
     lea_data(2, "s_runloop_mode")
-    objc_send_keep_x1("sel_strUTF8")
+    objc_send_keep_x1("sel_initUTF8")
     store_g64(0, "g_runloop_mode")
 
     # app = [NSApplication sharedApplication]
@@ -1359,20 +1361,37 @@ def emit_macos_runtime(b, ns):
     b.bl("macos_aq_callback")
     b.sub_imm(20, 20, 1, w=True); b.cbnz(20, "msa_prime", w=True)
     b.label("msa_start")
-    b.mov(0, 19); b.movz(1, 0)
-    call_got("AudioQueueStart")
+    # AudioQueueStart returns when the device runs. With the display asleep that took 15 s, so a thread of its own waits for it
+    b.add_imm(0, 31, 0); b.movz(1, 0); b.adr(2, "macos_audio_starter"); b.mov(3, 19)
+    call_got("pthread_create")
+    b.cbnz(0, "msa_done", w=True)
+    b.ldr_u(0, 31, 0); call_got("pthread_detach")
     b.label("msa_done")
     b.add_imm(31, 31, 16)
     b.ldp_post(19, 20, 31, 16)
     b.ldp_post(29, 30, 31, 16)
     b.ret()
 
-    # macos_stop_audio()
+    # macos_audio_starter(x0 = queue): thread. g_audio_runs = 1 once the device plays
+    b.align(16)
+    b.label("macos_audio_starter")
+    b.stp_pre(29, 30, 31, -16)
+    b.movz(1, 0)
+    call_got("AudioQueueStart")
+    b.cbnz(0, "mas_ret", w=True)
+    lea_data(1, "g_audio_runs"); b.movz(2, 1, w=True); b.stlr(2, 1)
+    b.label("mas_ret")
+    b.movz(0, 0)
+    b.ldp_post(29, 30, 31, 16)
+    b.ret()
+
+    # macos_stop_audio(): a queue that is still starting is left alone, stopping it would wait for the start. The program ends anyway
     b.align(16)
     b.label("macos_stop_audio")
     b.stp_pre(29, 30, 31, -16)
     load_g64(0, "g_aq"); b.cbz(0, "mst_done")
     b.movz(1, 1, w=True); store_g32(1, "g_audio_stop")
+    lea_data(1, "g_audio_runs"); b.ldar(1, 1); b.cbz(1, "mst_done", w=True)
     b.movz(1, 1, w=True); call_got("AudioQueueStop")
     load_g64(0, "g_aq"); b.movz(1, 1, w=True); call_got("AudioQueueDispose")
     store_g64(31, "g_aq")
@@ -1911,7 +1930,7 @@ A64HexBuilder.finalize_hex = _macho_finalize_capture
     for g in (
         "g_win_w", "g_win_h", "g_pending_buf_id", "g_pending_frame_cb",
         "g_serial", "g_mouse_locked", "g_fps_mode", "g_win_closed",
-        "g_audio_stop", "g_flame_cnt", "g_flame_stop", "g_flame_exited",
+        "g_audio_stop", "g_audio_runs", "g_flame_cnt", "g_flame_stop", "g_flame_exited",
     ):
         ds.add_bss(g, 4, align=4)
 

@@ -211,4 +211,4 @@ func m4MatrixSection(ctx context.Context, isa *rx.Signal[[]M4ISARow], ext *rx.Si
 }
 
 // m4Status is the honest state of the port; update it when the Mac has run the current build.
-const m4Status = "On the Mac: all probes, the speed figures on this page and still pictures that match Oryon to the bit. The window and the sound crashed there on the first try. Both crashes were reproduced on Linux with a small test loader that runs the finished Mac file with stand-ins for Apple's libraries, and there the fixed file draws, sounds, takes input and quits. The Mac has been out of reach since, so the fixed window has not run on real macOS yet."
+const m4Status = "On the Mac: all probes, the speed figures on this page and still pictures that match Oryon to the bit. The window crashed there in two rounds of tests, each time for another reason. All causes were reproduced on Linux with a small test loader that runs the finished Mac file with stand-ins for Apple's libraries, and there the current file draws, sounds, takes input and quits. The Mac was asleep again before it could run this file, so a working window on real macOS is still to be shown."

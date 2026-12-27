@@ -3,6 +3,8 @@
  *   - after every library call all registers a callee may destroy ARE destroyed, x18 included
  *   - JIT memory is writable or executable, never both (pthread_jit_write_protect_np)
  *   - an import that has no stand-in stops the run with its name
+ *   - a string from stringWithUTF8String: is dead once its autorelease pool is popped; using it afterwards stops the run
+ *   - MR_SOUND_WAIT=<s>: AudioQueueStart returns only after that many seconds, as with a sleeping display
  *
  *   gcc -O1 -g -o /tmp/machorun tests/macos/machorun.c -lpthread -lm
  *   MR_FRAMES=120 MR_SHOT=60:/tmp/a.ppm MR_PCM=/tmp/a.raw MR_EVENTS=/tmp/ev.txt /tmp/machorun build/neon3d_m4 <game arguments>
@@ -56,8 +58,8 @@ static void pcm_report(void);
 static void m_exit(int c) { pcm_report(); fprintf(stderr, "[mr] _exit(%d) after %d pictures, %.2f s, jit flips %d\n", c, frames, (now_ns() - start_time) / 1e9, jit_flips); _exit(c); }
 
 /* ---- a tiny AppKit ---- */
-struct obj { const char *name; };
-static struct obj O_app = {"NSApplication"}, O_win = {"NSWindow"}, O_str = {"NSString"}, O_cur = {"NSCursor"}, O_tx = {"CATransaction"}, O_view = {"view"}, O_layer = {"layer"}, O_ev = {"event"}, O_s = {"string"}, O_other = {"?"};
+struct obj { const char *name; int dead; };
+static struct obj O_app = {"NSApplication"}, O_win = {"NSWindow"}, O_str = {"NSString"}, O_cur = {"NSCursor"}, O_tx = {"CATransaction"}, O_view = {"view"}, O_layer = {"layer"}, O_ev = {"event"}, O_other = {"?"};
 static double win_w = 1280, win_h = 720; static int pools, cursor_hidden, contents;
 struct ev { int frame, type; u64 code; double dx, dy; int w, h, kind; } evs[4096], cur; static int nev, iev;
 struct img { size_t w, h, stride; const u8 *p; int refs; }; struct prov { const u8 *p; size_t n; int refs; };
@@ -68,6 +70,8 @@ static void shot(struct img *i) {
     fclose(f); LOG("picture %d saved\n", frames);
 }
 static void *m_class(const char *n) { struct obj *t[] = {&O_app, &O_win, &O_str, &O_cur, &O_tx}; for (int i = 0; i < 5; i++) if (!strcmp(n, t[i]->name)) return t[i]; fprintf(stderr, "class %s?\n", n); return &O_other; }
+static struct obj strs[256]; static int nstrs, live0[64];
+static struct obj *new_str(void) { struct obj *o = &strs[nstrs++]; o->name = "string"; return o; }
 static const char *m_sel(const char *n) { return n; }
 static int drops(struct img *i) { if (--i->refs == 0) { free(i); return 1; } return 0; }
 u64 msg_impl(struct obj *o, const char *s, u64 a2, u64 a3, u64 a4, u64 a5, double *d, double d0, double d1, double d2, double d3) {
@@ -75,11 +79,13 @@ u64 msg_impl(struct obj *o, const char *s, u64 a2, u64 a3, u64 a4, u64 a5, doubl
     if (!o) return 0;
 #define S(x) (!strcmp(s, x))
     if (S("sharedApplication")) return (u64)&O_app;
-    if (S("alloc")) return (u64)&O_win;
+    if (o->dead) { fprintf(stderr, "[mr] message %s to a string that was freed with its pool\n", s); abort(); }
+    if (S("alloc")) return o == &O_str ? (u64)new_str() : (u64)&O_win;
+    if (S("initWithUTF8String:")) { ((struct obj *)o)->dead = 0; o->name = "own string"; return (u64)o; }
     if (S("initWithContentRect:styleMask:backing:defer:")) { win_w = d2; win_h = d3; LOG("window %g x %g at %g,%g style %lu backing %lu\n", d2, d3, d0, d1, a2, a3); return (u64)&O_win; }
     if (S("contentView")) return (u64)&O_view;
     if (S("layer")) return (u64)&O_layer;
-    if (S("stringWithUTF8String:")) return (u64)&O_s;
+    if (S("stringWithUTF8String:")) return (u64)new_str();
     if (S("setTitle:")) return 0;
     if (S("isVisible")) return frames < max_frames;
     if (S("isActive")) return !inactive;
@@ -88,6 +94,7 @@ u64 msg_impl(struct obj *o, const char *s, u64 a2, u64 a3, u64 a4, u64 a5, doubl
     if (S("hide")) { cursor_hidden++; return 0; }
     if (S("unhide")) { cursor_hidden--; return 0; }
     if (S("nextEventMatchingMask:untilDate:inMode:dequeue:")) {
+        if (((struct obj *)a4)->dead) { fprintf(stderr, "[mr] the run loop mode is a string that was freed with its pool\n"); abort(); }
         while (iev < nev && evs[iev].frame <= frames) { cur = evs[iev++]; if (cur.kind == 1) { win_w = cur.w; win_h = cur.h; continue; } if (cur.kind == 2) { inactive = 1; continue; } LOG("event type %d code %lx at picture %d\n", cur.type, cur.code, frames); return (u64)&O_ev; }
         return 0; }
     if (S("type")) return cur.type;
@@ -99,8 +106,8 @@ u64 msg_impl(struct obj *o, const char *s, u64 a2, u64 a3, u64 a4, u64 a5, doubl
     return 0;
 }
 __asm__(".globl m_msg\nm_msg:\n stp x29,x30,[sp,#-48]!\n mov x29,sp\n add x6,sp,#16\n bl msg_impl\n ldp d0,d1,[sp,#16]\n ldp d2,d3,[sp,#32]\n ldp x29,x30,[sp],#48\n ret\n"); void m_msg(void);
-static void *m_push(void) { pools++; return (void *)0x7001; }
-static void m_pop(void *p) { if (p != (void *)0x7001) { fprintf(stderr, "autorelease pool %p popped, never pushed\n", p); abort(); } pools--; }
+static void *m_push(void) { live0[pools & 63] = nstrs; pools++; return (void *)0x7001; }
+static void m_pop(void *p) { if (p != (void *)0x7001) { fprintf(stderr, "autorelease pool %p popped, never pushed\n", p); abort(); } pools--; for (int i = live0[pools & 63]; i < nstrs; i++) if (!strcmp(strs[i].name, "string")) strs[i].dead = 1; }
 
 /* ---- CoreGraphics ---- */
 static void *m_cs(void) { return (void *)0x5001; }
@@ -132,7 +139,7 @@ static void *aq_thread(void *x) {
         if (aq.f) fwrite(b->data, 1, b->bytes, aq.f);
         t += b->bytes / 4 * 1000000000ull / 48000; u64 n = now_ns(); if (t > n) usleep((t - n) / 1000); aq.cb(aq.u, &aq, b); }
     return NULL; }
-static int m_aqstart(void *q, void *t) { aq.run = 1; return pthread_create(&aq.t, NULL, aq_thread, NULL); }
+static int m_aqstart(void *q, void *t) { if (getenv("MR_SOUND_WAIT")) sleep(atoi(getenv("MR_SOUND_WAIT"))); aq.run = 1; return pthread_create(&aq.t, NULL, aq_thread, NULL); }
 static int m_aqstop(void *q, int now) { if (aq.run) { aq.run = 0; pthread_join(aq.t, NULL); } return 0; }
 static void pcm_report(void) { if (aq.f) fclose(aq.f); if (aq.n) fprintf(stderr, "[mr] sound: %.2f s, rms %.0f, peak %d, clipped %lu\n", aq.n / 96000.0, __builtin_sqrt(aq.sum / aq.n), aq.peak, aq.clip); fprintf(stderr, "[mr] pools %d, cursor hidden %d\n", pools, cursor_hidden); }
 

@@ -168,7 +168,7 @@ func compareEmitterSection(ctx context.Context) h.Node {
 			{"Which core a thread gets", "Fixed, with a way out when another program takes it", "Any core of its cluster", "Chosen by macOS after a service class"},
 			{"Register x18", "Free to use", "Belongs to Windows", "Belongs to macOS"},
 			{"System", "Linux calls, Wayland, PulseAudio", "Windows libraries, waveOut", "Apple's libraries, AppKit, Core Audio"},
-			{"Program", "ELF, 223,096 bytes", "PE, 237,056 bytes", "Mach-O with signature, 265,520 bytes"},
+			{"Program", "ELF, 223,224 bytes", "PE, 237,056 bytes", "Mach-O with signature, 265,520 bytes"},
 		}),
 		para("Several speedups made for Oryon after 25 December are in the M4 build but switched off for the N1X, because nobody could test them there."),
 		callout(widgets.ToneInfo, "Same picture", "Still pictures of the shoothouse and the torus knot are the same to the bit on Oryon and M4. The N1X differs in the last digits, because it estimates where the others divide."),
