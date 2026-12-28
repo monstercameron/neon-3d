@@ -2598,3 +2598,44 @@ On the evening of 27 December the Mac mini was back and ran the program of `dc7d
 **Sizes:** Oryon 223,224 bytes (it was 223,096), M4 engine 217,464, Mach-O program 265,520 as before (it is padded to whole pages).
 
 **Still not verified on a real Mac:** the window of *this* file with its picture, sound, input, pacing at 100 Hz and a clean end. The Mac went back to sleep before it could run. In the loader all of that works; so it did for the last file, which is why this line stays until the Mac has run it.
+
+### 87.8 Unusual instructions: what is left to use
+
+**Question:** did the assessment find anything exotic that the engine does not use yet? Nothing here has been built. It is a reading of 87.1, a check of the probe and a look at published figures.
+
+**In use already:** `FMOPA` for the cloth, `AESE`/`AESMC` for noise, `UDOT`/`USDOT` for textures and light, `FCMLA`, `TBL`, the short estimates of `FPCR.AH`. Tried on the N1X and dropped (section 59): `BFMMLA`, `EOR3`/`BCAX`, square roots by integer shift.
+
+**Three answers of the probe were worthless.** Every instruction word of its extension list went through `objdump`:
+
+| Said | The word really was | So |
+| :-- | :-- | :-- |
+| `SME2 LUTI2` missing | `LUTI6`, a later extension | unknown. SME2 is there, so `LUTI2` and `LUTI4` should be |
+| `CSSC` missing | no valid instruction | unknown |
+| `LRCPC3` present | `LDAPUR`, which is `LRCPC2` | unknown |
+
+`ZERO {za}` was also listed as proof of SME2, but belongs to the first SME; `sysctl` is the proof (87.7). The words are corrected in `emit_m4_isa_probe.py` and the pages say "not known". The engine uses none of the three.
+
+**The probe never timed an SME2 instruction.** It timed `FMLA` on one streaming vector, which is slow, and from that came "never use the matrix unit for vector work". The [University of Jena](https://scalable.uni-jena.de/opt/sme/micro.html) measured the M4 (32-bit floats, GFLOPS):
+
+| | one P-core | one E-core |
+| :-- | :-- | :-- |
+| `FMLA`, NEON | 107 | 46 |
+| `FMLA`, one streaming vector | 31 | 22 |
+| `FMLA`, SME2 form | **502** | 179 |
+| `FMOPA` | 2,008 | 357 |
+| `FMOPA`, a P-core and an E-core together | 2,371 | |
+
+- **The open question of 87.1 is answered:** the E-cores have a matrix unit of their own.
+- **The SME2 form is as fast as 4.7 P-cores with NEON.** The page does not say which form it is, and [another study](https://github.com/tzakharko/m4-sme-exploration/blob/main/reports/01-sme-overview.md) has 250 for `FMLA` into `ZA`. To be measured here.
+
+**Candidates, with estimates (not measurements):**
+
+| Idea | Where | At best |
+| :-- | :-- | :-- |
+| 8-bit cloth weights with `SMOPA`: 456 products a cycle against 228 | cloth, 1.70 of 9.99 ms at 720p | 0.85 ms, 8 %. The network has to be converted, and small errors may add up from tick to tick |
+| SME2 `FMLA` on groups of vectors | colour pass, 4.66 of 39.5 ms at 4K | about 1.9 ms, 5 %, if arithmetic is the limit and not memory. The cloth needs the same unit |
+| A second banner on the unit of the E-cores | cloth | 0.26 ms, 2.6 % (it adds 18 % to the rate) |
+| `LUTI4` for tables of 16 entries | colour curves | unknown; `TBL` already does four a cycle on each P-core |
+
+- **`SMOPA` would also concern Oryon,** which has `smei8i32`. Its rate there was not measured.
+- **Order:** time SME2 `FMLA`, `LUTI4` and `SMOPA` on the Mac first, since each decides whether its idea is worth building. The time between the phases (1.05 ms) needs no new instruction and stays first.

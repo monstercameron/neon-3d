@@ -20,7 +20,7 @@
    - **LSE Atomics & Barriers Are Generationally Ahead:** `LDADDAL = 7.0c` (**2.6× faster** than Oryon `18.3c`, **1.9× faster** than N1X `13.0c`), **`CASAL = 3.25c`** (**5.6× faster** than Oryon `18.4c`!), and **`DMB ISH = 1.59c`** (**5.0× faster** than N1X `8.0c`!).
    - **512-bit SME / SME2 Bombshell (Two Sides of One Coin):**
      - **HUGE WIN — `FMOPA` Matrix Outer Products:** Single P-core `FMOPA.S` runs at **`0.88 op/c = 225 FP32 FMA/c` (`992 GFLOP/s` FMA = `1.98 TFLOP/s`)** — **1.78× faster per cycle than Oryon Prime**! In our neural cloth GEMM micro-kernel (`K_CLOTH_SME` vs `K_CLOTH_NEON`), **SME `FMOPA.H->S` beats NEON `FMLAL` by `14.20×` single-core (`2.05` vs `29.04 ns / 1024 FMAs`)** — beating all 4 P-cores running NEON combined by **`3.55×`**!
-     - **CRITICAL TRAP 1 — Shared Single SME Unit:** Scaling `FMOPA.S` across `1P → 2P → 4P` takes `1.28 ms → 2.53 ms (1.98×) → 5.00 ms (3.90×)` — **the four P-cores share ONE unit.** From an E-core, SME `FMOPA.S` is **8.0× slower** (whether the E-cluster has a small unit of its own was not tested: that needs a P-core and an E-core at the same time) (`4.92 ms` vs `0.62 ms`). **Rule:** Keep `emit_cloth.py` on SME, and feed it from **1 P-core** (never contend multiple threads or E-cores on SME!).
+     - **CRITICAL TRAP 1 — Shared Single SME Unit:** Scaling `FMOPA.S` across `1P → 2P → 4P` takes `1.28 ms → 2.53 ms (1.98×) → 5.00 ms (3.90×)` — **the four P-cores share ONE unit.** From an E-core, SME `FMOPA.S` is **8.0× slower** (the E-cluster has a small unit of its own: the University of Jena measured [2,371 GFLOPS](https://scalable.uni-jena.de/opt/sme/micro.html) with a P-core and an E-core at work together, against 2,009 for the P unit alone) (`4.92 ms` vs `0.62 ms`). **Rule:** Keep `emit_cloth.py` on SME, and feed it from **1 P-core** (never contend multiple threads or E-cores on SME!).
      - **CRITICAL TRAP 2 — Streaming SVE (`SM=1`, 512-bit) Vector Math:** `SSVE FMLA.S` runs at **`0.22 op/c` (`3.55 FP32/c`)** — **4.5× SLOWER than P-core NEON (`16 FP32/c`)**! Never use SSVE for pixel shading!
    - **No Non-Streaming SVE/SVE2 (`RDVL` Traps):** All SVE2 gather paths (`IS_N1X`) are illegal on Apple M4; instead, M4 has **`2.0/c` `UMOV`** and **`3.0/c` `INS`/`DUP`** (2×–3× wider than N1X's `1.0/c` bottleneck!), so scalar+NEON gathers fly!
    - **16 KiB OS Pages = Massive 48 MiB L2 STLB Reach:** `128 × 16 KiB = 2 MiB` L1 dTLB (`0.68 ns`), **`3,072 × 16 KiB = 48 MiB` L2 STLB (`7.6 ns`)** — **6× N1X's 8 MiB STLB reach** without needing `MADV_HUGEPAGE`!
@@ -52,8 +52,9 @@
 | `CNTFRQ_EL0` / `CNTVCT_EL0` | **`24,000,000 Hz`** (`41.67 ns/tick`), EL0 **OK** | Direct EL0 cycle-free timer (matches `emit_sched.py` & `emit_cloth.py`!) |
 | `DCZID_EL0` | **`0x0000000000000004`** (`DZP=0`, `BS=4` → **64 B**) | **64-byte `DC ZVA`!** Identical stride to Oryon & N1X (even with 128 B cache lines!) |
 | `FPCR` writable mask | `orig=0x0`, **`wr=0x03080007`** (`DN|FZ|FZ16|NEP|AH|FIZ`) | Full `FEAT_AFP` + `FEAT_RPRES`! `FRECPE(1.375)` w/ `AH=1`: 0-NR `0x3f3a2800` (12b), 1-NR `0x3f3a2e8b` (1 ULP / 23b!) |
-| **Present & Executable (EL0)** | **OK** | `FP16 (.8H)`, `FHM (FMLAL)`, `DotProd (UDOT/SDOT)`, `I8MM (USDOT/SMMLA)`, `BF16 (BFDOT/BFMMLA)`, `RDM (SQRDMLAH)`, `FCMA (FCMLA)`, `AES (AESE+AESMC)`, `PMULL`, `SHA3 (EOR3)`, `CRC32CX`, `LSE (LDADDAL/CASAL)`, **`LRCPC` / `LRCPC2` / `LRCPC3`**, **`DC ZVA`**, **`DC CVAU`**, **`IC IVAU`**, **`WFET`**, **`SME` (`RDSVL=64B`, `FMOPA.S`, `FMOPA.H->S`, `BFMOPA`, `SMOPA.I8`)**, **`SME2` (`ZERO {za}`)** |
-| **Hardware Absent (SIGILL)** | **TRAP** | **`SVE / SVE2` (`RDVL` traps!)**, `RNDR`, `SME2 LUTI2`, `CSSC (SMAX)`, `HBC (BC.EQ)` |
+| **Present & Executable (EL0)** | **OK** | `FP16 (.8H)`, `FHM (FMLAL)`, `DotProd (UDOT/SDOT)`, `I8MM (USDOT/SMMLA)`, `BF16 (BFDOT/BFMMLA)`, `RDM (SQRDMLAH)`, `FCMA (FCMLA)`, `AES (AESE+AESMC)`, `PMULL`, `SHA3 (EOR3)`, `CRC32CX`, `LSE (LDADDAL/CASAL)`, **`LRCPC` / `LRCPC2`**, **`DC ZVA`**, **`DC CVAU`**, **`IC IVAU`**, **`WFET`**, **`SME` (`RDSVL=64B`, `FMOPA.S`, `FMOPA.H->S`, `BFMOPA`, `SMOPA.I8`)**, **`SME2`** (from `sysctl`, `FEAT_SME2 = 1`; no SME2 instruction timed yet) |
+| **Hardware Absent (SIGILL)** | **TRAP** | **`SVE / SVE2` (`RDVL` traps!)**, `RNDR`, `HBC (BC.EQ)` |
+| **Unknown: the probe ran the wrong word** | **—** | `LUTI2` (the word was `LUTI6`, a later extension), `CSSC SMAX` (no valid instruction), `LRCPC3 LDIAPP` (the word was `LDAPUR`, `LRCPC2`). Corrected in the probe, not run again yet |
 | **macOS EL0 Policy Trap** | **TRAP** | `MRS CTR_EL0`, `MRS MIDR_EL1` (read hardware info via `sysctlbyname` instead) |
 
 ---
@@ -129,7 +130,7 @@
 | **`SME FMOPA.H->S` (16×16×2 FP16→32)** | **`0.45 op/c`** | **`228 FMA/c` (`1.01 TFLOP/s`)** | `0.10 op/c` (`53 FMA/c`) | **14.20× faster than NEON `FMLAL` on cloth!** |
 | `SME BFMOPA.S` (16×16×2 BF16→32) | `0.44 op/c` | `227 FMA/c` (`1.00 TFLOP/s`) | `0.11 op/c` (`54 FMA/c`) | 28× faster than NEON `BFMMLA`! |
 | **`SME SMOPA.I8->I32` (16×16×4 INT8)** | **`0.45 op/c`** | **`456 MAC/c` (`4.03 TOPS`)** | `0.11 op/c` (`108 MAC/c`) | 7.9× faster than NEON `SMMLA` |
-| **Multi-Core `FMOPA.S` Scaling (`4.8M` ops/thread)** | `1P: 1.28 ms` · `2P: 2.53 ms (1.98×)` · `4P: 5.00 ms (3.90×)` | Shared single unit! | `1E: 2.04 ms (1.60×)` | **The four P-cores share one SME unit.** P and E at the same time: not tested |
+| **Multi-Core `FMOPA.S` Scaling (`4.8M` ops/thread)** | `1P: 1.28 ms` · `2P: 2.53 ms (1.98×)` · `4P: 5.00 ms (3.90×)` | Shared single unit! | `1E: 2.04 ms (1.60×)` | **The four P-cores share one SME unit.** The E-cluster has its own, smaller one (Jena) |
 
 ---
 

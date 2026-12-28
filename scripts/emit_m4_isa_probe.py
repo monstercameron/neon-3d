@@ -333,7 +333,7 @@ def build_isa_probe():
         ("EXT_LSE",     [0xF8E00022]),                        # ldaddal x0, x2, [x1] -> x1=&scratch
         ("EXT_LRCPC",   [0xB8BFC020]),                        # ldapr w0, [x1]
         ("EXT_LRCPC2",  [0x99400020]),                        # ldapur x0, [x1]
-        ("EXT_LRCPC3",  [0xD9410020]),                        # ldiapp x0, x1, [x2] (check!)
+        ("EXT_LRCPC3",  [0xD9431820]),                        # ldiapp x0, x3, [x1]
         ("EXT_DC_ZVA",  [0xD50B7421]),                        # dc zva, x1
         ("EXT_DC_CVAU", [0xD50B7B21]),                        # dc cvau, x1
         ("EXT_IC_IVAU", [0xD50B7522]),                        # ic ivau, x2 (valid code addr!)
@@ -345,9 +345,9 @@ def build_isa_probe():
         ("EXT_SME_F16", [E_SMSTART, E_PTRUE_H, e_fmopa_hs(0, 0, 1), E_SMSTOP]),
         ("EXT_SME_BF16",[E_SMSTART, E_PTRUE_H, e_bfmopa_s(0, 0, 1), E_SMSTOP]),
         ("EXT_SME_I8",  [E_SMSTART, E_PTRUE_B, e_smopa_s(0, 0, 1), E_SMSTOP]),
-        ("EXT_SME2_ZERO",[E_SMSTART, 0xC00800FF, E_SMSTOP]),  # zero {za}
-        ("EXT_SME2_LUTI2",[E_SMSTART, 0xC08A0000, E_SMSTOP]), # luti2 z0.b, zt0, z0[0]
-        ("EXT_CSSC",    [0xDAC06020]),                        # smax x0, x1, x0
+        ("EXT_SME2_ZERO",[E_SMSTART, 0xC00800FF, E_SMSTOP]),  # zero {za}: first SME, says nothing about SME2
+        ("EXT_SME2_LUTI2",[E_SMSTART, 0xC0CC0000, E_SMSTOP]), # luti2 z0.b, zt0, z0[0]
+        ("EXT_CSSC",    [0x9AC06020]),                        # smax x0, x1, x0
         ("EXT_HBC",     [0x54000030]),                        # bc.eq +4
     ]
 
